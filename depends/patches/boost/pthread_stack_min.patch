@@ -1,0 +1,9 @@
+--- a/boost/thread/pthread/thread_data.hpp
++++ b/boost/thread/pthread/thread_data.hpp
+@@ -60,2 +60,4 @@
+-#if PTHREAD_STACK_MIN > 0
+-          if (size<PTHREAD_STACK_MIN) size=PTHREAD_STACK_MIN;
++#ifdef PTHREAD_STACK_MIN
++          // On glibc 2.34+ the minimum can be a runtime expression.
++          const long minimum = PTHREAD_STACK_MIN;
++          if (minimum > 0 && size < static_cast<std::size_t>(minimum)) size = minimum;
