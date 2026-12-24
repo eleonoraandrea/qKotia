@@ -25,6 +25,7 @@ class CoinJoinPage;
 QT_BEGIN_NAMESPACE
 class QModelIndex;
 class QProgressDialog;
+class QScrollArea;
 QT_END_NAMESPACE
 
 /*
@@ -64,6 +65,11 @@ private:
     QWidget *transactionsPage;
     ReceiveCoinsDialog *receiveCoinsPage;
     SendCoinsDialog *sendCoinsPage;
+    QScrollArea *overviewScroll;
+    QScrollArea *transactionsScroll;
+    QScrollArea *receiveCoinsScroll;
+    QScrollArea *sendCoinsScroll;
+    QScrollArea *coinJoinScroll;
     AddressBookPage *usedSendingAddressesPage;
     AddressBookPage *usedReceivingAddressesPage;
     CoinJoinPage *coinJoinPage;

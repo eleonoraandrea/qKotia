@@ -157,7 +157,7 @@ UniValue getnewpqaddress(const UniValue& params, bool fHelp)
         throw runtime_error(
             "getnewpqaddress ( \"account\" )\n"
             "\nReturns a new Q address protected only by an ML-DSA-44 signature.\n"
-            "Q-address generation is available only after the post-quantum rule activates.\n"
+            "Q-address generation is active in this build.\n"
             "\nArguments:\n"
             "1. \"account\" (string, optional) Deprecated address-book label.\n"
             "\nResult:\n"
@@ -170,7 +170,7 @@ UniValue getnewpqaddress(const UniValue& params, bool fHelp)
     const string account = params.size() ? AccountFromValue(params[0]) : "";
 
     if (VersionBitsTipState(Params().GetConsensus(), Consensus::DEPLOYMENT_PQ) != THRESHOLD_ACTIVE)
-        throw JSONRPCError(RPC_WALLET_ERROR, "Q-address rule is not active on this network");
+        throw JSONRPCError(RPC_WALLET_ERROR, "Q-address rule is not active in this build");
     if (!MLDSA44Available())
         throw JSONRPCError(RPC_WALLET_ERROR, "This build requires OpenSSL 3.5 or later with ML-DSA-44 support");
 
@@ -994,7 +994,7 @@ UniValue sendmany(const UniValue& params, bool fHelp)
 
         CScript scriptPubKey = GetScriptForDestination(dest);
         CAmount nAmount = AmountFromValue(sendTo[name_]);
-        if (nAmount <= 0)
+        if (nAmount <= 0 || nAmount > MAX_MONEY - totalAmount)
             throw JSONRPCError(RPC_TYPE_ERROR, "Invalid amount for send");
         totalAmount += nAmount;
 

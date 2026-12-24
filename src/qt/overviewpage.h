@@ -72,6 +72,7 @@ private Q_SLOTS:
     void handleTransactionClicked(const QModelIndex &index);
     void updateAlerts(const QString &warnings);
     void updateWatchOnlyLabels(bool showWatchOnly);
+    void updateQuantumStatus(bool enabled);
     void handleOutOfSyncWarningClicks();
     void toggleStaking(bool checked);
     void updateStakingControls(bool enabled);

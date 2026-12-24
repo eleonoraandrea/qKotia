@@ -636,7 +636,7 @@ bool PaymentServer::processPaymentRequest(const PaymentRequestPlus& request, Sen
             // Append destination address
             addresses.append(QString::fromStdString(EncodeDestination(dest)));
         }
-        else if (!recipient.authenticatedMerchant.isEmpty())
+        else if (recipient.authenticatedMerchant.isEmpty())
         {
             // Unauthenticated payment requests to custom bitcoin addresses are
             // not supported (there is no good way to tell the user where they
@@ -650,7 +650,7 @@ bool PaymentServer::processPaymentRequest(const PaymentRequestPlus& request, Sen
         // Bitcoin amounts are stored as (optional) uint64 in the protobuf messages (see paymentrequest.proto),
         // but CAmount is defined as int64_t. Because of that we need to verify that amounts are in a valid range
         // and no overflow has happened.
-        if (!verifyAmount(sendingTo.second)) {
+        if (!verifyAmount(sendingTo.second) || sendingTo.second > MAX_MONEY - recipient.amount) {
             Q_EMIT message(tr("Payment request rejected"), tr("Invalid payment request."), CClientUIInterface::MSG_ERROR);
             return false;
         }
@@ -666,11 +666,6 @@ bool PaymentServer::processPaymentRequest(const PaymentRequestPlus& request, Sen
         }
 
         recipient.amount += sendingTo.second;
-        // Also verify that the final amount is still in a valid range after adding additional amounts.
-        if (!verifyAmount(recipient.amount)) {
-            Q_EMIT message(tr("Payment request rejected"), tr("Invalid payment request."), CClientUIInterface::MSG_ERROR);
-            return false;
-        }
     }
     // Store addresses and format them to fit nicely into the GUI
     recipient.address = addresses.join("<br />");

@@ -41,7 +41,7 @@ ThresholdState AbstractThresholdConditionChecker::GetStateFor(const CBlockIndex*
             cache[pindexPrev] = THRESHOLD_DEFINED;
             break;
         }
-        if (pindexPrev->GetPastTimeLimit() < nTimeStart) {
+        if (BlockTime(pindexPrev) < nTimeStart) {
             // Optimizaton: don't recompute down further, as we know every earlier block will be before the start time
             cache[pindexPrev] = THRESHOLD_DEFINED;
             break;
@@ -62,15 +62,15 @@ ThresholdState AbstractThresholdConditionChecker::GetStateFor(const CBlockIndex*
 
         switch (state) {
             case THRESHOLD_DEFINED: {
-                if (pindexPrev->GetPastTimeLimit() >= nTimeTimeout) {
+                if (BlockTime(pindexPrev) >= nTimeTimeout) {
                     stateNext = THRESHOLD_FAILED;
-                } else if (pindexPrev->GetPastTimeLimit() >= nTimeStart) {
+                } else if (BlockTime(pindexPrev) >= nTimeStart) {
                     stateNext = THRESHOLD_STARTED;
                 }
                 break;
             }
             case THRESHOLD_STARTED: {
-                if (pindexPrev->GetPastTimeLimit() >= nTimeTimeout) {
+                if (BlockTime(pindexPrev) >= nTimeTimeout) {
                     stateNext = THRESHOLD_FAILED;
                     break;
                 }
@@ -119,6 +119,12 @@ protected:
     int64_t EndTime(const Consensus::Params& params) const { return params.vDeployments[id].nTimeout; }
     int Period(const Consensus::Params& params) const { return params.nMinerConfirmationWindow; }
     int Threshold(const Consensus::Params& params) const { return params.nRuleChangeActivationThreshold; }
+    int64_t BlockTime(const CBlockIndex* pindex) const
+    {
+        // Preserve the historical behavior of other deployments. The new Q
+        // deployment follows BIP9 median-time-past semantics explicitly.
+        return id == Consensus::DEPLOYMENT_PQ ? pindex->GetMedianTimePast() : pindex->GetPastTimeLimit();
+    }
 
     bool Condition(const CBlockIndex* pindex, const Consensus::Params& params) const
     {
@@ -134,6 +140,11 @@ public:
 
 ThresholdState VersionBitsState(const CBlockIndex* pindexPrev, const Consensus::Params& params, Consensus::DeploymentPos pos, VersionBitsCache& cache)
 {
+    // This release enables the Q-address rule immediately on every network.
+    // Keep the deployment entry and BIP9 status RPC for compatibility, but do
+    // not wait for start time, signaling, lock-in or timeout.
+    if (pos == Consensus::DEPLOYMENT_PQ)
+        return THRESHOLD_ACTIVE;
     return VersionBitsConditionChecker(pos).GetStateFor(pindexPrev, params, cache.caches[pos]);
 }
 

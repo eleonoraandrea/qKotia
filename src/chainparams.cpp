@@ -106,7 +106,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 1199145601; // January 1, 2008
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nTimeout = 1230767999; // December 31, 2008
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ].bit = 1;
-        consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nStartTime = 999999999999LL;
+        consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nStartTime = 0; // Q rule always active in this release
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nTimeout = 9999999999999LL;
 
         /*
@@ -220,13 +220,13 @@ public:
         consensus.fPowAllowMinDifficultyBlocks = true;
         consensus.fPowNoRetargeting = false;
         consensus.fPoSNoRetargeting = false;
-        consensus.nRuleChangeActivationThreshold = 1512; // 75% for testchains
+        consensus.nRuleChangeActivationThreshold = 4; // At least 75% of a 5-block window
         consensus.nMinerConfirmationWindow = 5; // nPowTargetTimespan / nPowTargetSpacing
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 28;
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 1199145601; // January 1, 2008
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nTimeout = 1230767999; // December 31, 2008
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ].bit = 1;
-        consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nStartTime = 999999999999LL;
+        consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nStartTime = 0; // Q rule always active in this release
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nTimeout = 9999999999999LL;
 
         consensus.nProtocolV1RetargetingFixedTime = 1635954624;
@@ -340,7 +340,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 1199145601; // January 1, 2008
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nTimeout = 1230767999; // December 31, 2008
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ].bit = 1;
-        consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nStartTime = 0;
+        consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nStartTime = 0; // Q rule always active in this release
         consensus.vDeployments[Consensus::DEPLOYMENT_PQ].nTimeout = 9999999999999LL;
 
         // The best chain should have at least this much work.
@@ -419,6 +419,12 @@ public:
         consensus.vDeployments[d].nTimeout = nTimeout;
     }
 
+    void UpdateBIP9Window(int nWindow, int nThreshold)
+    {
+        consensus.nMinerConfirmationWindow = nWindow;
+        consensus.nRuleChangeActivationThreshold = nThreshold;
+    }
+
     void UpdateScryptReactivationParameters(int nLastPOWBlock, int64_t nActivationTime)
     {
         consensus.nLastPOWBlock = nLastPOWBlock;
@@ -455,6 +461,11 @@ void SelectParams(const std::string& network)
 void UpdateRegtestBIP9Parameters(Consensus::DeploymentPos d, int64_t nStartTime, int64_t nTimeout)
 {
     regTestParams.UpdateBIP9Parameters(d, nStartTime, nTimeout);
+}
+
+void UpdateRegtestBIP9Window(int nWindow, int nThreshold)
+{
+    regTestParams.UpdateBIP9Window(nWindow, nThreshold);
 }
 
 void UpdateRegtestScryptReactivationParameters(int nLastPOWBlock, int64_t nActivationTime)

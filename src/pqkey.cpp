@@ -49,30 +49,6 @@ EVP_PKEY* CreateMLDSA44Key(const unsigned char* seed, size_t seedSize)
     return key;
 }
 
-EVP_PKEY* ImportMLDSA44PublicKey(const std::vector<unsigned char>& pubkey)
-{
-    if (pubkey.size() != MLDSA44_PUBLIC_KEY_SIZE)
-        return NULL;
-
-    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-DSA-44", NULL);
-    if (!ctx)
-        return NULL;
-
-    EVP_PKEY* key = NULL;
-    OSSL_PARAM params[] = {
-        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
-            const_cast<unsigned char*>(pubkey.data()), pubkey.size()),
-        OSSL_PARAM_END
-    };
-
-    if (EVP_PKEY_fromdata_init(ctx) <= 0 ||
-        EVP_PKEY_fromdata(ctx, &key, EVP_PKEY_PUBLIC_KEY, params) <= 0) {
-        EVP_PKEY_free(key);
-        key = NULL;
-    }
-    EVP_PKEY_CTX_free(ctx);
-    return key;
-}
 #endif
 
 }
@@ -175,32 +151,20 @@ bool CPQKey::Sign(const uint256& hash, std::vector<unsigned char>& signature) co
 #endif
 }
 
-bool VerifyMLDSA44(const std::vector<unsigned char>& pubkey,
-                   const uint256& hash,
-                   const std::vector<unsigned char>& signature)
+bool MLDSA44SanityCheck()
 {
-#if OPENSSL_VERSION_NUMBER >= 0x30500000L
-    if (signature.size() != MLDSA44_SIGNATURE_SIZE)
+    // This is a public test seed, never a wallet key.
+    const CPQSeed seed(MLDSA44_SEED_SIZE, 0);
+    CPQKey key;
+    std::vector<unsigned char> pubkey;
+    std::vector<unsigned char> signature;
+    const uint256 message;
+    if (!key.SetSeed(seed) || !key.GetPubKey(pubkey) ||
+        !key.Sign(message, signature) || !VerifyMLDSA44(pubkey, message, signature))
         return false;
 
-    EVP_PKEY* key = ImportMLDSA44PublicKey(pubkey);
-    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
-    if (!key || !ctx) {
-        EVP_PKEY_free(key);
-        EVP_MD_CTX_free(ctx);
-        return false;
-    }
-
-    const unsigned char* message = reinterpret_cast<const unsigned char*>(hash.begin());
-    const bool valid = EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, key) > 0 &&
-        EVP_DigestVerify(ctx, signature.data(), signature.size(),
-                         message, hash.size()) == 1;
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(key);
-    return valid;
-#else
-    return false;
-#endif
+    signature[0] ^= 1;
+    return !VerifyMLDSA44(pubkey, message, signature);
 }
 
 CPQKeyID GetPQKeyID(const std::vector<unsigned char>& pubkey)

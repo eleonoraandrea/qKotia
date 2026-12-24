@@ -453,7 +453,8 @@ public:
     void Clear()
     {
         std::vector<int>().swap(vRandom);
-        nKey = GetRandHash();
+        // The global address manager can be initialized before OpenSSL is checked.
+        GetOSRand(nKey.begin());
         for (size_t bucket = 0; bucket < ADDRMAN_NEW_BUCKET_COUNT; bucket++) {
             for (size_t entry = 0; entry < ADDRMAN_BUCKET_SIZE; entry++) {
                 vvNew[bucket][entry] = -1;

@@ -27,6 +27,8 @@ void InitLogging();
 //!Parameter interaction: change current parameters depending on various rules
 void InitParameterInteraction();
 bool AppInit2(Config& config, boost::thread_group& threadGroup, CScheduler& scheduler);
+/** Check OpenSSL before starting the node or forking a background daemon. */
+bool AppInitCrypto();
 
 /** The help message mode determines what help message to show */
 enum HelpMessageMode {

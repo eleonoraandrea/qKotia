@@ -213,6 +213,21 @@ void PaymentServerTests::paymentServerTests()
     QCOMPARE(PaymentServer::verifyAmount(MAX_MONEY), true);
     QCOMPARE(PaymentServer::verifyAmount(-1), false);
 
+    // Individually valid outputs must still have a representable total.
+    payments::PaymentDetails details;
+    details.set_time(1422748800);
+    const CScript script = GetScriptForDestination(CKeyID(uint160S("01")));
+    for (const CAmount amount : {MAX_MONEY, CAmount(100000)}) {
+        payments::Output* output = details.add_outputs();
+        output->set_script(std::string(script.begin(), script.end()));
+        output->set_amount(amount);
+    }
+    payments::PaymentRequest request;
+    request.set_serialized_payment_details(details.SerializeAsString());
+    const std::string encoded = request.SerializeAsString();
+    data.assign(encoded.begin(), encoded.end());
+    QVERIFY(!handleRequest(server, data).paymentRequest.IsInitialized());
+
     delete server;
 }
 

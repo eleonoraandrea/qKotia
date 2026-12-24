@@ -300,6 +300,7 @@ libbitcoin_consensus_a_SOURCES = \
   primitives/block.h \
   primitives/transaction.cpp \
   primitives/transaction.h \
+  pqverify.cpp \
   pubkey.cpp \
   pubkey.h \
   script/bitcoinconsensus.cpp \
@@ -343,6 +344,7 @@ libbitcoin_common_a_SOURCES = \
   primitives/transaction.cpp \
   protocol.cpp \
   pqkey.cpp \
+  pqverify.cpp \
   pubkey.cpp \
   scheduler.cpp \
   script/interpreter.cpp \

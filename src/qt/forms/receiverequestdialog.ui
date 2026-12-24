@@ -6,118 +6,180 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>487</width>
-    <height>597</height>
+    <width>800</width>
+    <height>440</height>
    </rect>
   </property>
+  <property name="minimumSize">
+   <size>
+    <width>760</width>
+    <height>410</height>
+   </size>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">QDialog#ReceiveRequestDialog {
+ background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #071523, stop:0.5 #091c2e, stop:1 #0b2738);
+}
+QFrame#qrCard { background: #ffffff; border: 1px solid #2d5570; border-radius: 16px; }
+QLabel#qrHint { color: #425a70; font-size: 8pt; font-weight: 600; }
+QLabel#requestBadge {
+ background: rgba(135,255,236,34); color: #9dfbef; border: 1px solid #31877e;
+ border-radius: 10px; padding: 4px 10px; font-size: 8pt; font-weight: 800;
+}
+QLabel#requestBadge[quantumRequest="false"] { background: #172c3f; color: #b4cce0; border-color: #2e4e67; }
+QTextEdit#outUri {
+ background-color: #0a1827; color: #dcebf7; border: 1px solid #203c52;
+ border-radius: 12px; padding: 10px; selection-background-color: #2f9f92; selection-color: white;
+}
+QPushButton#btnCopyAddress {
+ background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #8ef9e7, stop:1 #2ec6b1);
+ color: #03201e; border: 1px solid #b2fff3; font-weight: 800;
+}
+QPushButton#btnCopyAddress:hover {
+ background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #a5fff1, stop:1 #44dcc6);
+ border-color: #d2fff9;
+}
+QPushButton#btnCopyAddress:pressed { background: #21ad9c; border-color: #7eecdd; }
+QPushButton#btnCopyAddress:focus { border-color: #e3fffb; }
+QDialog#ReceiveRequestDialog QDialogButtonBox QPushButton {
+ background-color: #102a3d; color: #d9eefc; border: 1px solid #3b6783; font-weight: 600;
+}
+QDialog#ReceiveRequestDialog QDialogButtonBox QPushButton:hover {
+ background-color: #163b53; border-color: #5b93b4;
+}
+QDialog#ReceiveRequestDialog QDialogButtonBox QPushButton:pressed { background-color: #0b1d2d; }
+QDialog#ReceiveRequestDialog QDialogButtonBox QPushButton:focus { border-color: #7ce8ff; }</string>
+  </property>
   <layout class="QVBoxLayout" name="verticalLayout_3">
+   <property name="spacing"><number>14</number></property>
+   <property name="leftMargin"><number>24</number></property>
+   <property name="topMargin"><number>20</number></property>
+   <property name="rightMargin"><number>24</number></property>
+   <property name="bottomMargin"><number>18</number></property>
    <item>
-    <widget class="QRImageWidget" name="lblQRCode">
-     <property name="sizePolicy">
-      <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-       <horstretch>0</horstretch>
-       <verstretch>0</verstretch>
-      </sizepolicy>
-     </property>
-     <property name="minimumSize">
-      <size>
-       <width>300</width>
-       <height>320</height>
-      </size>
-     </property>
-     <property name="toolTip">
-      <string>QR Code</string>
-     </property>
-     <property name="textFormat">
-      <enum>Qt::PlainText</enum>
-     </property>
-     <property name="alignment">
-      <set>Qt::AlignCenter</set>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
-    </widget>
+    <layout class="QHBoxLayout" name="headerLayout" stretch="1,0">
+     <property name="spacing"><number>12</number></property>
+     <item>
+      <layout class="QVBoxLayout" name="titleLayout">
+       <property name="spacing"><number>3</number></property>
+       <item>
+        <widget class="QLabel" name="dialogTitle">
+         <property name="walletHeading" stdset="0"><bool>true</bool></property>
+         <property name="text"><string>Payment request ready</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="dialogSubtitle">
+         <property name="walletSupporting" stdset="0"><bool>true</bool></property>
+         <property name="text"><string>Share this payment request or QR code with the payer.</string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+     <item alignment="Qt::AlignTop">
+      <widget class="QLabel" name="requestBadge">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="text"><string>CLASSIC</string></property>
+       <property name="alignment"><set>Qt::AlignCenter</set></property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
-    <widget class="QTextEdit" name="outUri">
-     <property name="sizePolicy">
-      <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
-       <horstretch>0</horstretch>
-       <verstretch>0</verstretch>
-      </sizepolicy>
-     </property>
-     <property name="minimumSize">
-      <size>
-       <width>0</width>
-       <height>50</height>
-      </size>
-     </property>
-     <property name="frameShape">
-      <enum>QFrame::NoFrame</enum>
-     </property>
-     <property name="frameShadow">
-      <enum>QFrame::Plain</enum>
-     </property>
-     <property name="tabChangesFocus">
-      <bool>true</bool>
-     </property>
-     <property name="textInteractionFlags">
-      <set>Qt::TextSelectableByKeyboard|Qt::TextSelectableByMouse</set>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="horizontalLayout">
+    <layout class="QHBoxLayout" name="contentLayout" stretch="0,1">
+     <property name="spacing"><number>18</number></property>
      <item>
-      <widget class="QPushButton" name="btnCopyURI">
-       <property name="text">
-        <string>Copy &amp;URI</string>
-       </property>
-       <property name="autoDefault">
-        <bool>false</bool>
-       </property>
+      <widget class="QFrame" name="qrCard">
+       <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+       <layout class="QVBoxLayout" name="qrLayout">
+        <property name="spacing"><number>8</number></property>
+        <property name="leftMargin"><number>12</number></property>
+        <property name="topMargin"><number>12</number></property>
+        <property name="rightMargin"><number>12</number></property>
+        <property name="bottomMargin"><number>10</number></property>
+        <item alignment="Qt::AlignCenter">
+         <widget class="QRImageWidget" name="lblQRCode">
+          <property name="minimumSize"><size><width>250</width><height>250</height></size></property>
+          <property name="maximumSize"><size><width>250</width><height>250</height></size></property>
+          <property name="toolTip"><string>QR Code</string></property>
+          <property name="styleSheet"><string notr="true">color: #425a70;</string></property>
+          <property name="textFormat"><enum>Qt::PlainText</enum></property>
+          <property name="alignment"><set>Qt::AlignCenter</set></property>
+          <property name="wordWrap"><bool>true</bool></property>
+         </widget>
+        </item>
+        <item alignment="Qt::AlignCenter">
+         <widget class="QLabel" name="qrHint">
+          <property name="text"><string>Scan with a compatible wallet</string></property>
+          <property name="alignment"><set>Qt::AlignCenter</set></property>
+         </widget>
+        </item>
+       </layout>
       </widget>
      </item>
      <item>
-      <widget class="QPushButton" name="btnCopyAddress">
-       <property name="text">
-        <string>Copy &amp;Address</string>
-       </property>
-       <property name="autoDefault">
-        <bool>false</bool>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="btnSaveAs">
-       <property name="text">
-        <string>&amp;Save Image...</string>
-       </property>
-       <property name="autoDefault">
-        <bool>false</bool>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <spacer name="horizontalSpacer_2">
-       <property name="orientation">
-        <enum>Qt::Horizontal</enum>
-       </property>
-       <property name="sizeHint" stdset="0">
-        <size>
-         <width>40</width>
-         <height>20</height>
-        </size>
-       </property>
-      </spacer>
-     </item>
-     <item>
-      <widget class="QDialogButtonBox" name="buttonBox">
-       <property name="standardButtons">
-        <set>QDialogButtonBox::Close</set>
-       </property>
-      </widget>
+      <layout class="QVBoxLayout" name="detailsLayout">
+       <property name="spacing"><number>10</number></property>
+       <item>
+        <widget class="QTextEdit" name="outUri">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+           <horstretch>0</horstretch>
+           <verstretch>1</verstretch>
+          </sizepolicy>
+         </property>
+         <property name="minimumSize"><size><width>0</width><height>170</height></size></property>
+         <property name="readOnly"><bool>true</bool></property>
+         <property name="tabChangesFocus"><bool>true</bool></property>
+         <property name="textInteractionFlags"><set>Qt::TextSelectableByKeyboard|Qt::TextSelectableByMouse</set></property>
+        </widget>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="actionsLayout">
+         <property name="spacing"><number>8</number></property>
+         <item>
+          <widget class="QPushButton" name="btnCopyAddress">
+           <property name="text"><string>Copy &amp;Address</string></property>
+           <property name="autoDefault"><bool>false</bool></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnCopyURI">
+           <property name="text"><string>Copy &amp;URI</string></property>
+           <property name="autoDefault"><bool>false</bool></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnSaveAs">
+           <property name="text"><string>&amp;Save Image...</string></property>
+           <property name="autoDefault"><bool>false</bool></property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="footerLayout">
+         <property name="spacing"><number>8</number></property>
+         <item>
+          <spacer name="horizontalSpacer_2">
+           <property name="orientation"><enum>Qt::Horizontal</enum></property>
+           <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QDialogButtonBox" name="buttonBox">
+           <property name="standardButtons"><set>QDialogButtonBox::Close</set></property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
      </item>
     </layout>
    </item>
@@ -137,32 +199,12 @@
    <signal>rejected()</signal>
    <receiver>ReceiveRequestDialog</receiver>
    <slot>reject()</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>452</x>
-     <y>573</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>243</x>
-     <y>298</y>
-    </hint>
-   </hints>
   </connection>
   <connection>
    <sender>buttonBox</sender>
    <signal>accepted()</signal>
    <receiver>ReceiveRequestDialog</receiver>
    <slot>accept()</slot>
-   <hints>
-    <hint type="sourcelabel">
-     <x>452</x>
-     <y>573</y>
-    </hint>
-    <hint type="destinationlabel">
-     <x>243</x>
-     <y>298</y>
-    </hint>
-   </hints>
   </connection>
  </connections>
 </ui>

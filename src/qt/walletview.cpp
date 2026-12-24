@@ -28,12 +28,19 @@
 #include <QHBoxLayout>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QVBoxLayout>
 
 WalletView::WalletView(const PlatformStyle *_platformStyle, const Config *cfg, QWidget *parent):
     QStackedWidget(parent),
     clientModel(0),
     walletModel(0),
+    overviewScroll(nullptr),
+    transactionsScroll(nullptr),
+    receiveCoinsScroll(nullptr),
+    sendCoinsScroll(nullptr),
+    coinJoinScroll(nullptr),
     platformStyle(_platformStyle)
 {
     // Create tabs
@@ -61,11 +68,24 @@ WalletView::WalletView(const PlatformStyle *_platformStyle, const Config *cfg, Q
     usedReceivingAddressesPage = new AddressBookPage(platformStyle, AddressBookPage::ForEditing, AddressBookPage::ReceivingTab, this);
     coinJoinPage = new CoinJoinPage(platformStyle, this);
 
-    addWidget(overviewPage);
-    addWidget(transactionsPage);
-    addWidget(receiveCoinsPage);
-    addWidget(sendCoinsPage);
-    addWidget(coinJoinPage);
+    // Keep every wallet page reachable on small displays. Individual pages
+    // keep their natural height; only pages that need more room scroll.
+    auto addScrollablePage = [this](QWidget *page) {
+        QScrollArea *scroll = new QScrollArea(this);
+        scroll->setObjectName(QStringLiteral("walletPage"));
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        scroll->setWidget(page);
+        addWidget(scroll);
+        return scroll;
+    };
+    overviewScroll = addScrollablePage(overviewPage);
+    transactionsScroll = addScrollablePage(transactionsPage);
+    receiveCoinsScroll = addScrollablePage(receiveCoinsPage);
+    sendCoinsScroll = addScrollablePage(sendCoinsPage);
+    coinJoinScroll = addScrollablePage(coinJoinPage);
 
     // Clicking on a transaction on the overview pre-selects the transaction on the transaction history page
     connect(overviewPage, SIGNAL(transactionClicked(QModelIndex)), transactionView, SLOT(focusTransaction(QModelIndex)));
@@ -181,22 +201,22 @@ void WalletView::processNewTransaction(const QModelIndex& parent, int start, int
 
 void WalletView::gotoOverviewPage()
 {
-    setCurrentWidget(overviewPage);
+    setCurrentWidget(overviewScroll);
 }
 
 void WalletView::gotoHistoryPage()
 {
-    setCurrentWidget(transactionsPage);
+    setCurrentWidget(transactionsScroll);
 }
 
 void WalletView::gotoReceiveCoinsPage()
 {
-    setCurrentWidget(receiveCoinsPage);
+    setCurrentWidget(receiveCoinsScroll);
 }
 
 void WalletView::gotoSendCoinsPage(QString addr)
 {
-    setCurrentWidget(sendCoinsPage);
+    setCurrentWidget(sendCoinsScroll);
 
     if (!addr.isEmpty())
         sendCoinsPage->setAddress(addr);
@@ -204,7 +224,7 @@ void WalletView::gotoSendCoinsPage(QString addr)
 
 void WalletView::gotoCoinJoinPage()
 {
-    setCurrentWidget(coinJoinPage);
+    setCurrentWidget(coinJoinScroll);
 }
 
 void WalletView::gotoSignMessageTab(QString addr)

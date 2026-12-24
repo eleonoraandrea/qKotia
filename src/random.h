@@ -21,6 +21,9 @@ uint64_t GetRand(uint64_t nMax);
 int GetRandInt(int nMax);
 uint256 GetRandHash();
 
+/** Read 32 bytes from the operating system, without using OpenSSL. */
+void GetOSRand(unsigned char* ent32);
+
 /**
  * Function to gather random data from multiple sources, failing whenever any
  * of those source fail to provide a result.

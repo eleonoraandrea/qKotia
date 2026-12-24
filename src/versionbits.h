@@ -49,6 +49,7 @@ protected:
     virtual int64_t EndTime(const Consensus::Params& params) const =0;
     virtual int Period(const Consensus::Params& params) const =0;
     virtual int Threshold(const Consensus::Params& params) const =0;
+    virtual int64_t BlockTime(const CBlockIndex* pindex) const { return pindex->GetPastTimeLimit(); }
 
 public:
     // Note that the function below takes a pindexPrev as input: they compute information for block B based on its parent.

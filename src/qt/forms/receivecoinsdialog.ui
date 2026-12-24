@@ -6,213 +6,239 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>776</width>
-    <height>364</height>
+    <width>1000</width>
+    <height>660</height>
    </rect>
   </property>
-  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,1">
+  <property name="styleSheet">
+   <string notr="true">QFrame#quantumCard {
+ background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0d3e45, stop:0.48 #0d3144, stop:1 #0c2235);
+ border: 1px solid #2f8f87; border-radius: 14px;
+}
+QFrame#quantumCard[quantumActive="false"] { background: #0f2234; border-color: #29475e; }
+QLabel#quantumGlyph {
+ background: qradialgradient(cx:0.5, cy:0.42, radius:0.78, fx:0.5, fy:0.42, stop:0 #a8fff1, stop:0.45 #49ddc8, stop:1 #158c86);
+ color: #03201e; border: 1px solid #b9fff5; border-radius: 11px;
+ font-family: 'Lato'; font-size: 19pt; font-weight: 900;
+}
+QLabel#quantumGlyph[quantumActive="false"] { background: #1b3348; color: #6d879e; border-color: #2a465d; }
+QLabel#pqStatusTitle { color: #f4fffd; font-family: 'Lato'; font-size: 12pt; font-weight: 900; }
+QLabel#pqStatusTitle[quantumActive="false"] { color: #c6d6e4; }
+QLabel#pqBadge {
+ background: rgba(135,255,236,34); color: #9dfbef; border: 1px solid #31877e;
+ border-radius: 9px; padding: 2px 8px; font-size: 7pt; font-weight: 800;
+}
+QLabel#pqBadge[quantumActive="false"] { background: #172c3f; color: #7e99b0; border-color: #29455c; }
+QLabel#pqStatus { color: #a6d2d2; }
+QLabel#pqStatus[quantumActive="false"] { color: #8ca8bf; }
+QLabel#requestHistoryTitle { font-family: 'Lato'; font-size: 13pt; font-weight: 800; color: #f3faff; padding-left: 2px; }
+QWidget#ReceiveCoinsDialog QPushButton#generatePQButton {
+ background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #8ef9e7, stop:1 #2ec6b1);
+ color: #03201e; border: 1px solid #b2fff3; font-weight: 800;
+}
+QWidget#ReceiveCoinsDialog QPushButton#generatePQButton:hover {
+ background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #a5fff1, stop:1 #44dcc6);
+ border-color: #d2fff9;
+}
+QWidget#ReceiveCoinsDialog QPushButton#generatePQButton:pressed { background: #21ad9c; border-color: #7eecdd; }
+QWidget#ReceiveCoinsDialog QPushButton#generatePQButton:disabled {
+ background-color: #0d1e2e; border-color: #1c354a; color: #5d7a92;
+}
+QWidget#ReceiveCoinsDialog QPushButton#generatePQButton:focus { border-color: #e3fffb; }
+QWidget#ReceiveCoinsDialog QPushButton#receiveButton {
+ background-color: #102a3d; border: 1px solid #3b6783; color: #d9eefc; font-weight: 700;
+}
+QWidget#ReceiveCoinsDialog QPushButton#receiveButton:hover { background-color: #163b53; border-color: #5b93b4; }
+QWidget#ReceiveCoinsDialog QPushButton#receiveButton:pressed { background-color: #0b1d2d; }
+QWidget#ReceiveCoinsDialog QPushButton#receiveButton:focus { border-color: #7ce8ff; }
+QTableView#recentRequestsView { background-color: transparent; border: none; }</string>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,0,1">
+   <property name="spacing"><number>10</number></property>
+   <property name="leftMargin"><number>24</number></property>
+   <property name="topMargin"><number>16</number></property>
+   <property name="rightMargin"><number>24</number></property>
+   <property name="bottomMargin"><number>16</number></property>
+   <item>
+    <widget class="QLabel" name="receiveTitle">
+     <property name="walletHeading" stdset="0"><bool>true</bool></property>
+     <property name="text"><string>Receive payment</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="receiveSubtitle">
+     <property name="walletSupporting" stdset="0"><bool>true</bool></property>
+     <property name="text"><string>Create a classic payment request or generate a quantum-resistant Q address. All fields are optional.</string></property>
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
+   </item>
    <item>
     <widget class="QFrame" name="frame2">
+     <property name="walletPanel" stdset="0"><bool>true</bool></property>
      <property name="sizePolicy">
-      <sizepolicy hsizetype="Preferred" vsizetype="Expanding">
+      <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
        <horstretch>0</horstretch>
        <verstretch>0</verstretch>
       </sizepolicy>
      </property>
-     <property name="frameShape">
-      <enum>QFrame::StyledPanel</enum>
-     </property>
-     <property name="frameShadow">
-      <enum>QFrame::Sunken</enum>
-     </property>
      <layout class="QVBoxLayout" name="verticalLayout_3">
+      <property name="spacing"><number>12</number></property>
+      <property name="leftMargin"><number>18</number></property>
+      <property name="topMargin"><number>14</number></property>
+      <property name="rightMargin"><number>18</number></property>
+      <property name="bottomMargin"><number>16</number></property>
       <item>
-       <layout class="QGridLayout" name="gridLayout">
-        <item row="7" column="2">
-         <widget class="QCheckBox" name="reuseAddress">
-          <property name="toolTip">
-           <string>Reuse one of the previously used receiving addresses. Reusing addresses has security and privacy issues. Do not use this unless re-generating a payment request made before.</string>
-          </property>
-          <property name="text">
-           <string>R&amp;euse an existing receiving address (not recommended)</string>
-          </property>
-         </widget>
-        </item>
-        <item row="7" column="0">
-         <widget class="QLabel" name="label_4">
-          <property name="text">
-           <string/>
-          </property>
-         </widget>
-        </item>
-        <item row="6" column="0">
-         <widget class="QLabel" name="label_3">
-          <property name="toolTip">
-           <string>An optional message to attach to the payment request, which will be displayed when the request is opened. Note: The message will not be sent with the payment over the Kotia network.</string>
-          </property>
-          <property name="text">
-           <string>&amp;Message:</string>
-          </property>
-          <property name="alignment">
-           <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
-          </property>
-          <property name="buddy">
-           <cstring>reqMessage</cstring>
-          </property>
-         </widget>
-        </item>
-        <item row="4" column="2">
-         <widget class="QLineEdit" name="reqLabel">
-          <property name="toolTip">
-           <string>An optional label to associate with the new receiving address.</string>
-          </property>
-         </widget>
-        </item>
-        <item row="6" column="2">
-         <widget class="QLineEdit" name="reqMessage">
-          <property name="toolTip">
-           <string>An optional message to attach to the payment request, which will be displayed when the request is opened. Note: The message will not be sent with the payment over the Kotia network.</string>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="2">
-         <widget class="QLabel" name="label_5">
-          <property name="text">
-           <string>Use this form to request payments. All fields are &lt;b&gt;optional&lt;/b&gt;.</string>
-          </property>
-         </widget>
-        </item>
-        <item row="3" column="2">
-          <widget class="QLabel" name="pqStatus">
-           <property name="text">
-            <string>Q addresses require network activation.</string>
-           </property>
-           <property name="wordWrap">
-            <bool>true</bool>
-           </property>
+       <widget class="QFrame" name="quantumCard">
+        <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+        <layout class="QHBoxLayout" name="quantumLayout">
+         <property name="spacing"><number>13</number></property>
+         <property name="leftMargin"><number>14</number></property>
+         <property name="topMargin"><number>10</number></property>
+         <property name="rightMargin"><number>14</number></property>
+         <property name="bottomMargin"><number>10</number></property>
+         <item>
+          <widget class="QLabel" name="quantumGlyph">
+           <property name="minimumSize"><size><width>44</width><height>44</height></size></property>
+           <property name="maximumSize"><size><width>44</width><height>44</height></size></property>
+           <property name="text"><string notr="true">Q</string></property>
+           <property name="alignment"><set>Qt::AlignCenter</set></property>
           </widget>
-        </item>
-        <item row="4" column="0">
-         <widget class="QLabel" name="label_2">
-          <property name="toolTip">
-           <string>An optional label to associate with the new receiving address.</string>
-          </property>
-          <property name="text">
-           <string>&amp;Label:</string>
-          </property>
-          <property name="alignment">
-           <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
-          </property>
-          <property name="buddy">
-           <cstring>reqLabel</cstring>
-          </property>
-         </widget>
-        </item>
-        <item row="5" column="0">
-         <widget class="QLabel" name="label">
-          <property name="toolTip">
-           <string>An optional amount to request. Leave this empty or zero to not request a specific amount.</string>
-          </property>
-          <property name="text">
-           <string>&amp;Amount:</string>
-          </property>
-          <property name="alignment">
-           <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
-          </property>
-          <property name="buddy">
-           <cstring>reqAmount</cstring>
-          </property>
-         </widget>
-        </item>
-        <item row="5" column="2">
-         <widget class="BitcoinAmountField" name="reqAmount">
-          <property name="minimumSize">
-           <size>
-            <width>80</width>
-            <height>0</height>
-           </size>
-          </property>
-          <property name="toolTip">
-           <string>An optional amount to request. Leave this empty or zero to not request a specific amount.</string>
-          </property>
-         </widget>
-        </item>
-        <item row="8" column="2">
-         <layout class="QHBoxLayout" name="horizontalLayout">
-          <item>
-           <widget class="QPushButton" name="receiveButton">
-            <property name="minimumSize">
-             <size>
-              <width>150</width>
-              <height>0</height>
-             </size>
-            </property>
-            <property name="text">
-             <string>&amp;Request payment</string>
-            </property>
-            <property name="icon">
-             <iconset resource="../bitcoin.qrc">
-              <normaloff>:/icons/receiving_addresses</normaloff>:/icons/receiving_addresses</iconset>
-            </property>
-           </widget>
+         </item>
+         <item>
+          <layout class="QVBoxLayout" name="quantumTextLayout">
+           <property name="spacing"><number>3</number></property>
+           <item>
+            <layout class="QHBoxLayout" name="quantumTitleRow">
+             <property name="spacing"><number>8</number></property>
+             <item>
+              <widget class="QLabel" name="pqStatusTitle">
+               <property name="text"><string>Quantum Q active</string></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QLabel" name="pqBadge">
+               <property name="text"><string notr="true">ML-DSA-44</string></property>
+               <property name="alignment"><set>Qt::AlignCenter</set></property>
+              </widget>
+             </item>
+             <item>
+              <spacer name="quantumTitleSpacer">
+               <property name="orientation"><enum>Qt::Horizontal</enum></property>
+               <property name="sizeHint" stdset="0"><size><width>20</width><height>10</height></size></property>
+              </spacer>
+             </item>
+            </layout>
            </item>
            <item>
-            <widget class="QPushButton" name="generatePQButton">
-             <property name="text">
-              <string>Generate &amp;Q address</string>
-             </property>
-             <property name="toolTip">
-              <string>Create a new receiving address protected by an ML-DSA-44 signature.</string>
-             </property>
-             <property name="autoDefault">
-              <bool>false</bool>
-             </property>
+            <widget class="QLabel" name="pqStatus">
+             <property name="text"><string>Generate a post-quantum address protected by ML-DSA-44. Back up the full wallet after creating it.</string></property>
+             <property name="wordWrap"><bool>true</bool></property>
             </widget>
            </item>
-           <item>
-            <widget class="QPushButton" name="clearButton">
-            <property name="sizePolicy">
-             <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
-              <horstretch>0</horstretch>
-              <verstretch>0</verstretch>
-             </sizepolicy>
-            </property>
-            <property name="toolTip">
-             <string>Clear all fields of the form.</string>
-            </property>
-            <property name="text">
-             <string>Clear</string>
-            </property>
-            <property name="icon">
-             <iconset resource="../bitcoin.qrc">
-              <normaloff>:/icons/remove</normaloff>:/icons/remove</iconset>
-            </property>
-            <property name="autoDefault">
-             <bool>false</bool>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <spacer name="horizontalSpacer">
-            <property name="orientation">
-             <enum>Qt::Horizontal</enum>
-            </property>
-            <property name="sizeHint" stdset="0">
-             <size>
-              <width>40</width>
-              <height>20</height>
-             </size>
-            </property>
-           </spacer>
-          </item>
-         </layout>
-        </item>
-        <item row="8" column="0">
-         <widget class="QLabel" name="label_7">
-          <property name="text">
-           <string/>
-          </property>
+          </layout>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <layout class="QGridLayout" name="gridLayout">
+        <property name="horizontalSpacing"><number>14</number></property>
+        <property name="verticalSpacing"><number>10</number></property>
+        <item row="0" column="0">
+         <widget class="QLabel" name="label_2">
+          <property name="toolTip"><string>An optional label to associate with the new receiving address.</string></property>
+          <property name="text"><string>&amp;Label:</string></property>
+          <property name="alignment"><set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set></property>
+          <property name="buddy"><cstring>reqLabel</cstring></property>
          </widget>
+        </item>
+        <item row="0" column="1">
+         <widget class="QLineEdit" name="reqLabel">
+          <property name="minimumHeight"><number>34</number></property>
+          <property name="toolTip"><string>An optional label to associate with the new receiving address.</string></property>
+         </widget>
+        </item>
+        <item row="1" column="0">
+         <widget class="QLabel" name="label">
+          <property name="toolTip"><string>An optional amount to request. Leave this empty or zero to not request a specific amount.</string></property>
+          <property name="text"><string>&amp;Amount:</string></property>
+          <property name="alignment"><set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set></property>
+          <property name="buddy"><cstring>reqAmount</cstring></property>
+         </widget>
+        </item>
+        <item row="1" column="1">
+         <widget class="BitcoinAmountField" name="reqAmount">
+          <property name="minimumSize"><size><width>80</width><height>34</height></size></property>
+          <property name="toolTip"><string>An optional amount to request. Leave this empty or zero to not request a specific amount.</string></property>
+         </widget>
+        </item>
+        <item row="2" column="0">
+         <widget class="QLabel" name="label_3">
+          <property name="toolTip"><string>An optional message to attach to the payment request, which will be displayed when the request is opened. Note: The message will not be sent with the payment over the Kotia network.</string></property>
+          <property name="text"><string>&amp;Message:</string></property>
+          <property name="alignment"><set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set></property>
+          <property name="buddy"><cstring>reqMessage</cstring></property>
+         </widget>
+        </item>
+        <item row="2" column="1">
+         <widget class="QLineEdit" name="reqMessage">
+          <property name="minimumHeight"><number>34</number></property>
+          <property name="toolTip"><string>An optional message to attach to the payment request, which will be displayed when the request is opened. Note: The message will not be sent with the payment over the Kotia network.</string></property>
+         </widget>
+        </item>
+        <item row="3" column="1">
+         <widget class="QCheckBox" name="reuseAddress">
+          <property name="toolTip"><string>Reuse one of the previously used receiving addresses for a classic payment request. Reusing addresses has security and privacy issues. Do not use this unless re-generating a payment request made before.</string></property>
+          <property name="text"><string>R&amp;euse existing address for standard requests (not recommended)</string></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="horizontalLayout">
+        <property name="spacing"><number>10</number></property>
+        <item>
+         <widget class="QPushButton" name="generatePQButton">
+          <property name="minimumSize"><size><width>190</width><height>38</height></size></property>
+          <property name="text"><string>Generate &amp;Q address</string></property>
+          <property name="toolTip"><string>Create a new Q receiving address protected by ML-DSA-44 and show its QR code.</string></property>
+          <property name="icon">
+           <iconset resource="../bitcoin.qrc">
+            <normaloff>:/icons/quantum</normaloff>:/icons/quantum</iconset>
+          </property>
+          <property name="iconSize"><size><width>19</width><height>19</height></size></property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="receiveButton">
+          <property name="minimumSize"><size><width>150</width><height>38</height></size></property>
+          <property name="text"><string>Create &amp;request</string></property>
+          <property name="icon">
+           <iconset resource="../bitcoin.qrc">
+            <normaloff>:/icons/receiving_addresses</normaloff>:/icons/receiving_addresses</iconset>
+          </property>
+          <property name="iconSize"><size><width>18</width><height>18</height></size></property>
+          <property name="default"><bool>false</bool></property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="clearButton">
+          <property name="toolTip"><string>Clear all fields of the form.</string></property>
+          <property name="text"><string>&amp;Clear</string></property>
+          <property name="icon">
+           <iconset resource="../bitcoin.qrc">
+            <normaloff>:/icons/remove</normaloff>:/icons/remove</iconset>
+          </property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="horizontalSpacer">
+          <property name="orientation"><enum>Qt::Horizontal</enum></property>
+          <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+         </spacer>
         </item>
        </layout>
       </item>
@@ -220,112 +246,65 @@
     </widget>
    </item>
    <item>
-    <spacer name="verticalSpacer_2">
-     <property name="orientation">
-      <enum>Qt::Vertical</enum>
-     </property>
-     <property name="sizeHint" stdset="0">
-      <size>
-       <width>20</width>
-       <height>10</height>
-      </size>
-     </property>
-    </spacer>
+    <widget class="QLabel" name="requestHistoryTitle">
+     <property name="text"><string>Payment requests</string></property>
+    </widget>
    </item>
    <item>
     <widget class="QFrame" name="frame">
+     <property name="walletPanel" stdset="0"><bool>true</bool></property>
      <property name="sizePolicy">
       <sizepolicy hsizetype="Preferred" vsizetype="Expanding">
        <horstretch>0</horstretch>
-       <verstretch>0</verstretch>
+       <verstretch>1</verstretch>
       </sizepolicy>
      </property>
-     <property name="frameShape">
-      <enum>QFrame::StyledPanel</enum>
-     </property>
-     <property name="frameShadow">
-      <enum>QFrame::Raised</enum>
-     </property>
      <layout class="QVBoxLayout" name="verticalLayout_2">
-      <item>
-       <widget class="QLabel" name="label_6">
-        <property name="font">
-         <font>
-          <weight>75</weight>
-          <bold>true</bold>
-         </font>
-        </property>
-        <property name="text">
-         <string>Requested payments history</string>
-        </property>
-       </widget>
-      </item>
+      <property name="spacing"><number>10</number></property>
+      <property name="leftMargin"><number>16</number></property>
+      <property name="topMargin"><number>14</number></property>
+      <property name="rightMargin"><number>16</number></property>
+      <property name="bottomMargin"><number>14</number></property>
       <item>
        <widget class="QTableView" name="recentRequestsView">
-        <property name="contextMenuPolicy">
-         <enum>Qt::CustomContextMenu</enum>
-        </property>
-        <property name="tabKeyNavigation">
-         <bool>false</bool>
-        </property>
-        <property name="sortingEnabled">
-         <bool>true</bool>
-        </property>
+        <property name="accessibleName"><string>Payment requests</string></property>
+        <property name="minimumHeight"><number>140</number></property>
+        <property name="contextMenuPolicy"><enum>Qt::CustomContextMenu</enum></property>
+        <property name="tabKeyNavigation"><bool>false</bool></property>
+        <property name="sortingEnabled"><bool>true</bool></property>
        </widget>
       </item>
       <item>
        <layout class="QHBoxLayout" name="horizontalLayout_2">
+        <property name="spacing"><number>8</number></property>
         <item>
          <widget class="QPushButton" name="showRequestButton">
-          <property name="enabled">
-           <bool>false</bool>
-          </property>
-          <property name="toolTip">
-           <string>Show the selected request (does the same as double clicking an entry)</string>
-          </property>
-          <property name="text">
-           <string>Show</string>
-          </property>
+          <property name="enabled"><bool>false</bool></property>
+          <property name="toolTip"><string>Show the selected request (does the same as double clicking an entry)</string></property>
+          <property name="text"><string>Show</string></property>
           <property name="icon">
            <iconset resource="../bitcoin.qrc">
             <normaloff>:/icons/edit</normaloff>:/icons/edit</iconset>
           </property>
-          <property name="autoDefault">
-           <bool>false</bool>
-          </property>
+          <property name="autoDefault"><bool>false</bool></property>
          </widget>
         </item>
         <item>
          <widget class="QPushButton" name="removeRequestButton">
-          <property name="enabled">
-           <bool>false</bool>
-          </property>
-          <property name="toolTip">
-           <string>Remove the selected entries from the list</string>
-          </property>
-          <property name="text">
-           <string>Remove</string>
-          </property>
+          <property name="enabled"><bool>false</bool></property>
+          <property name="toolTip"><string>Remove the selected entries from the list</string></property>
+          <property name="text"><string>Remove</string></property>
           <property name="icon">
            <iconset resource="../bitcoin.qrc">
             <normaloff>:/icons/remove</normaloff>:/icons/remove</iconset>
           </property>
-          <property name="autoDefault">
-           <bool>false</bool>
-          </property>
+          <property name="autoDefault"><bool>false</bool></property>
          </widget>
         </item>
         <item>
          <spacer name="horizontalSpacer_2">
-          <property name="orientation">
-           <enum>Qt::Horizontal</enum>
-          </property>
-          <property name="sizeHint" stdset="0">
-           <size>
-            <width>40</width>
-            <height>20</height>
-           </size>
-          </property>
+          <property name="orientation"><enum>Qt::Horizontal</enum></property>
+          <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
          </spacer>
         </item>
        </layout>
@@ -348,6 +327,7 @@
   <tabstop>reqAmount</tabstop>
   <tabstop>reqMessage</tabstop>
   <tabstop>reuseAddress</tabstop>
+  <tabstop>generatePQButton</tabstop>
   <tabstop>receiveButton</tabstop>
   <tabstop>clearButton</tabstop>
   <tabstop>recentRequestsView</tabstop>

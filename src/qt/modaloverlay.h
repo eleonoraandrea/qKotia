@@ -6,7 +6,7 @@
 #define BITCOIN_QT_MODALOVERLAY_H
 
 #include <QDateTime>
-#include <QWidget>
+#include <QDialog>
 
 //! The required delta of headers to the estimated number of available headers until we show the IBD progress
 static const int REQ_HEADER_HEIGHT_DELTA_SYNC = 24;
@@ -15,8 +15,8 @@ namespace Ui {
     class ModalOverlay;
 }
 
-/** Modal overlay to display information about the chain-sync state */
-class ModalOverlay : public QWidget
+/** Display chain synchronization details without blocking wallet navigation. */
+class ModalOverlay : public QDialog
 {
     Q_OBJECT
 
@@ -28,22 +28,12 @@ public Q_SLOTS:
     void tipUpdate(int count, const QDateTime& blockDate, double nVerificationProgress);
     void setKnownBestHeight(int count, const QDateTime& blockDate);
 
-    // will show or hide the modal layer
-    void showHide(bool hide = false, bool userRequested = false);
-    void closeClicked();
-
-protected:
-    bool eventFilter(QObject * obj, QEvent * ev);
-    bool event(QEvent* ev);
-
 private:
     Ui::ModalOverlay *ui;
     int bestHeaderHeight; //best known height (based on the headers)
     QDateTime bestHeaderDate;
     QVector<QPair<qint64, double> > blockProcessTime;
     QVector<QPair<qint64, int> > blockHeightTime;
-    bool layerIsVisible;
-    bool userClosed;
 };
 
 #endif // BITCOIN_QT_MODALOVERLAY_H

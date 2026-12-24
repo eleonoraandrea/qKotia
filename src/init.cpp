@@ -25,6 +25,7 @@
 #include "netbase.h"
 #include "net.h"
 #include "policy/policy.h"
+#include "pqkey.h"
 #include "rpc/server.h"
 #include "rpc/register.h"
 #include "script/standard.h"
@@ -59,6 +60,7 @@
 #include <boost/interprocess/sync/file_lock.hpp>
 #include <boost/thread.hpp>
 #include <openssl/crypto.h>
+#include <openssl/rand.h>
 
 #if ENABLE_ZMQ
 #include "zmq/zmqnotificationinterface.h"
@@ -413,6 +415,7 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-limitdescendantcount=<n>", strprintf("Do not accept transactions if any ancestor would have <n> or more in-mempool descendants (default: %u)", DEFAULT_DESCENDANT_LIMIT));
         strUsage += HelpMessageOpt("-limitdescendantsize=<n>", strprintf("Do not accept transactions if any ancestor would have more than <n> kilobytes of in-mempool descendants (default: %u).", DEFAULT_DESCENDANT_SIZE_LIMIT));
         strUsage += HelpMessageOpt("-bip9params=deployment:start:end", "Use given start/end times for specified bip9 deployment (regtest-only)");
+        strUsage += HelpMessageOpt("-regtestbip9window=window:threshold", "Override the BIP9 confirmation window and threshold (regtest-only)");
         strUsage += HelpMessageOpt("-regtestpowfork=height:time", "Set the last legacy PoW height and Scrypt reactivation Unix time (regtest-only)");
     }
     string debugCategories = "addrman, alert, bench, cmpctblock, coindb, db, http, libevent, lock, mempool, mempoolrej, net, proxy, prune, rand, reindex, rpc, selectcoins, tor, zmq"; // Don't translate these and qt below
@@ -658,10 +661,15 @@ void ThreadImport(std::vector<boost::filesystem::path> vImportFiles)
     }
 }
 
-/** Sanity checks
- *  Ensure that Bitcoin is running in a usable environment with all
- *  necessary library support.
- */
+bool AppInitCrypto()
+{
+    unsigned char randomProbe;
+    if (RAND_bytes(&randomProbe, sizeof(randomProbe)) != 1 || !MLDSA44SanityCheck())
+        return InitError(_("OpenSSL initialization failed. Check OPENSSL_CONF and use OpenSSL 3.5 or later with a provider supporting randomness and ML-DSA-44."));
+    return true;
+}
+
+/** Ensure that the runtime has the remaining library support it needs. */
 bool InitSanityCheck(void)
 {
     if(!ECC_InitSanityCheck()) {
@@ -999,6 +1007,23 @@ bool AppInit2(Config& config, boost::thread_group& threadGroup, CScheduler& sche
 
     nMaxTipAge = GetArg("-maxtipage", DEFAULT_MAX_TIP_AGE);
 
+    if (mapArgs.count("-regtestbip9window")) {
+        if (!Params().MineBlocksOnDemand())
+            return InitError("BIP9 window may only be overridden on regtest.");
+
+        const std::string option = GetArg("-regtestbip9window", "");
+        std::vector<std::string> values;
+        boost::split(values, option, boost::is_any_of(":"));
+        int32_t window;
+        int32_t threshold;
+        if (values.size() != 2 || !ParseInt32(values[0], &window) ||
+            !ParseInt32(values[1], &threshold) || window < 1 || window > 100000 ||
+            threshold < 1 || threshold > window)
+            return InitError("Invalid -regtestbip9window: expected window:threshold with 1 <= threshold <= window <= 100000.");
+
+        UpdateRegtestBIP9Window(window, threshold);
+    }
+
     if (mapArgs.count("-regtestpowfork")) {
         if (!Params().MineBlocksOnDemand())
             return InitError("Scrypt reactivation parameters may only be overridden on regtest.");
@@ -1052,6 +1077,10 @@ bool AppInit2(Config& config, boost::thread_group& threadGroup, CScheduler& sche
     }
 
     // ********************************************************* Step 4: application initialization: dir lock, daemonize, pidfile, debug log
+
+    // Check before ECC_Start(), which aborts if OpenSSL cannot provide randomness.
+    if (!AppInitCrypto())
+        return false;
 
     // Initialize elliptic curve code
     ECC_Start();

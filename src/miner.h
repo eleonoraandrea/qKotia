@@ -10,6 +10,7 @@
 #include "txmempool.h"
 
 #include <stdint.h>
+#include <atomic>
 #include <memory>
 
 class CBlockIndex;
@@ -24,7 +25,7 @@ namespace Consensus { struct Params; };
 static const bool DEFAULT_PRINTPRIORITY = false;
 
 /** Runtime staking toggle - can be changed from UI */
-extern bool fEnableStaking;
+extern std::atomic<bool> fEnableStaking;
 
 CAmount GetProofOfWorkReward();
 

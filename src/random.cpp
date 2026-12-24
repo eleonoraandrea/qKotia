@@ -16,6 +16,7 @@
 #include "utilstrencodings.h" // for GetTime()
 
 #include <stdlib.h>
+#include <cerrno>
 #include <limits>
 
 #ifndef WIN32
@@ -93,7 +94,7 @@ static void RandAddSeedPerfmon()
 }
 
 /** Get 32 bytes of system entropy. */
-static void GetOSRand(unsigned char *ent32)
+void GetOSRand(unsigned char *ent32)
 {
 #ifdef WIN32
     HCRYPTPROV hProvider;
@@ -114,6 +115,8 @@ static void GetOSRand(unsigned char *ent32)
     int have = 0;
     do {
         ssize_t n = read(f, ent32 + have, 32 - have);
+        if (n < 0 && errno == EINTR)
+            continue;
         if (n <= 0 || n + have > 32) {
             RandFailure();
         }

@@ -120,6 +120,7 @@ void SelectParams(const std::string& chain);
  * Allows modifying the BIP9 regtest parameters.
  */
 void UpdateRegtestBIP9Parameters(Consensus::DeploymentPos d, int64_t nStartTime, int64_t nTimeout);
+void UpdateRegtestBIP9Window(int nWindow, int nThreshold);
 void UpdateRegtestScryptReactivationParameters(int nLastPOWBlock, int64_t nActivationTime);
 
 #endif // BITCOIN_CHAINPARAMS_H

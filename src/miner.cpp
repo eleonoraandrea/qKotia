@@ -50,9 +50,9 @@ using namespace std;
 
 uint64_t nLastBlockTx = 0;
 uint64_t nLastBlockSize = 0;
-int64_t nLastCoinStakeSearchInterval = 0;
+std::atomic<int64_t> nLastCoinStakeSearchInterval{0};
 unsigned int nMinerSleep = 500;
-bool fEnableStaking = true;
+std::atomic<bool> fEnableStaking{true};
 
 class ScoreCompare
 {

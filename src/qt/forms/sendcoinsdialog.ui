@@ -13,12 +13,28 @@
   <property name="windowTitle">
    <string>Send Coins</string>
   </property>
-   <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,1,0,0">
-   <property name="bottomMargin">
-    <number>8</number>
-   </property>
+    <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,0,0,1,0,0">
+    <property name="spacing"><number>10</number></property>
+    <property name="leftMargin"><number>22</number></property>
+    <property name="topMargin"><number>20</number></property>
+    <property name="rightMargin"><number>22</number></property>
+    <property name="bottomMargin"><number>20</number></property>
+    <item>
+     <widget class="QLabel" name="sendTitle">
+      <property name="walletHeading" stdset="0"><bool>true</bool></property>
+      <property name="text"><string>Send payment</string></property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QLabel" name="sendDescription">
+      <property name="walletSupporting" stdset="0"><bool>true</bool></property>
+      <property name="text"><string>Enter a recipient and amount. Review the payment and fee before confirming.</string></property>
+      <property name="wordWrap"><bool>true</bool></property>
+     </widget>
+    </item>
    <item>
-    <widget class="QFrame" name="frameCoinControl">
+     <widget class="QFrame" name="frameCoinControl">
+      <property name="walletPanel" stdset="0"><bool>true</bool></property>
      <property name="sizePolicy">
       <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
        <horstretch>0</horstretch>
@@ -653,7 +669,8 @@
     </widget>
    </item>
    <item>
-    <widget class="QFrame" name="frameFee">
+     <widget class="QFrame" name="frameFee">
+      <property name="walletPanel" stdset="0"><bool>true</bool></property>
      <property name="sizePolicy">
       <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
        <horstretch>0</horstretch>

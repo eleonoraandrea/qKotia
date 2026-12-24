@@ -10,8 +10,10 @@
 #include "main.h"
 #include "pqkey.h"
 #include "policy/policy.h"
+#include "script/bitcoinconsensus.h"
 #include "script/sign.h"
 #include "script/standard.h"
+#include "streams.h"
 #include "test/test_bitcoin.h"
 #include "wallet/crypter.h"
 #include "wallet/wallet.h"
@@ -41,6 +43,12 @@ public:
 } // namespace
 
 BOOST_FIXTURE_TEST_SUITE(pqkey_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(mldsa44_provider_sanity)
+{
+    BOOST_REQUIRE_MESSAGE(MLDSA44Available(), "ML-DSA-44 provider is required for consensus");
+    BOOST_CHECK(MLDSA44SanityCheck());
+}
 
 BOOST_AUTO_TEST_CASE(mldsa44_seed_sign_and_verify)
 {
@@ -101,22 +109,10 @@ BOOST_AUTO_TEST_CASE(q_address_and_output_script)
     BOOST_CHECK_EQUAL(solutions.size(), 1U);
     BOOST_CHECK_EQUAL(solutions[0].size(), 20U);
 
-    CMutableTransaction prematurePayment;
-    prematurePayment.vout.push_back(CTxOut(1, scriptPubKey));
+    CMutableTransaction standardPayment;
+    standardPayment.vout.push_back(CTxOut(COIN, scriptPubKey));
     std::string reason;
-    BOOST_CHECK(!IsStandardTx(CTransaction(prematurePayment), reason));
-    BOOST_CHECK_EQUAL(reason, "pq-not-active");
-
-    prematurePayment.vin.push_back(CTxIn());
-    prematurePayment.vin[0].prevout.hash = uint256S("01");
-    prematurePayment.vin[0].prevout.n = 0;
-    {
-        LOCK(cs_main);
-        CValidationState state;
-        BOOST_CHECK(!AcceptToMemoryPool(mempool, state, CTransaction(prematurePayment),
-                                        false, NULL, true, 0));
-        BOOST_CHECK_EQUAL(state.GetRejectReason(), "premature-q-output");
-    }
+    BOOST_CHECK(IsStandardTx(CTransaction(standardPayment), reason));
 
     CMutableTransaction tx;
     tx.vin.push_back(CTxIn());
@@ -130,15 +126,31 @@ BOOST_AUTO_TEST_CASE(q_address_and_output_script)
                                  SCRIPT_VERIFY_CLEANSTACK,
                              checker));
 
+    // The public consensus API must expose and enforce the same Q rule.
+    CDataStream serialized(SER_NETWORK, PROTOCOL_VERSION);
+    serialized << signedTx;
+    const unsigned int publicFlags = bitcoinconsensus_SCRIPT_FLAGS_VERIFY_P2SH |
+                                     bitcoinconsensus_SCRIPT_FLAGS_VERIFY_CHECKPQ;
+    BOOST_CHECK_EQUAL(bitcoinconsensus_verify_script_with_amount(
+                          &scriptPubKey[0], scriptPubKey.size(), 1,
+                          reinterpret_cast<const unsigned char*>(&serialized[0]),
+                          serialized.size(), 0, publicFlags, NULL), 1);
+
     CMutableTransaction corruptedTx(tx);
     corruptedTx.vin[0].scriptSig[corruptedTx.vin[0].scriptSig.size() - 1] ^= 1;
     BOOST_CHECK(!VerifyScript(corruptedTx.vin[0].scriptSig, scriptPubKey,
                               SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_CHECKPQ |
                                   SCRIPT_VERIFY_CLEANSTACK,
                               checker));
+    CDataStream corruptedSerialized(SER_NETWORK, PROTOCOL_VERSION);
+    corruptedSerialized << CTransaction(corruptedTx);
+    BOOST_CHECK_EQUAL(bitcoinconsensus_verify_script_with_amount(
+                          &scriptPubKey[0], scriptPubKey.size(), 1,
+                          reinterpret_cast<const unsigned char*>(&corruptedSerialized[0]),
+                          corruptedSerialized.size(), 0, publicFlags, NULL), 0);
 
-    // Before activation, NOP4 retains its legacy no-op behavior. Q receive
-    // issuance is separately gated until upgraded nodes enforce the rule.
+    // Without the consensus flag NOP4 keeps its legacy no-op behavior; the
+    // active Q rule is enforced when SCRIPT_VERIFY_CHECKPQ is set.
     BOOST_CHECK(VerifyScript(CScript(), scriptPubKey, SCRIPT_VERIFY_NONE, checker));
     BOOST_CHECK(!VerifyScript(CScript(), scriptPubKey, SCRIPT_VERIFY_CHECKPQ, checker));
 }
@@ -179,18 +191,33 @@ BOOST_AUTO_TEST_CASE(crypted_q_keys_survive_lock_and_unlock)
     BOOST_CHECK(!keystore.GetPQKey(keyID, recovered));
 }
 
-BOOST_AUTO_TEST_CASE(q_address_generation_waits_for_activation)
+BOOST_AUTO_TEST_CASE(q_address_generation_available_immediately)
 {
     const Consensus::Params& params = Params().GetConsensus();
-    BOOST_CHECK(VersionBitsTipState(params, Consensus::DEPLOYMENT_PQ) != THRESHOLD_ACTIVE);
+    BOOST_CHECK_EQUAL(VersionBitsTipState(params, Consensus::DEPLOYMENT_PQ), THRESHOLD_ACTIVE);
 
     CWallet wallet;
     CPQKeyID keyID;
-    BOOST_CHECK(!wallet.GenerateNewPQKey(keyID));
+    BOOST_REQUIRE(wallet.GenerateNewPQKey(keyID));
+    BOOST_CHECK(!keyID.IsNull());
 
     std::set<CPQKeyID> keys;
     wallet.GetPQKeys(keys);
-    BOOST_CHECK(keys.empty());
+    BOOST_CHECK_EQUAL(keys.count(keyID), 1U);
+}
+
+BOOST_AUTO_TEST_CASE(q_payment_commit_allowed_when_active)
+{
+    CWallet wallet;
+    CReserveKey change(&wallet);
+    CMutableTransaction transaction;
+    const CPQKeyID destination(uint160S("01"));
+    transaction.vout.emplace_back(COIN, GetScriptForDestination(destination));
+    CWalletTx payment(&wallet, CTransaction(transaction));
+
+    BOOST_REQUIRE_EQUAL(VersionBitsTipState(Params().GetConsensus(), Consensus::DEPLOYMENT_PQ), THRESHOLD_ACTIVE);
+    BOOST_CHECK(wallet.CommitTransaction(payment, change));
+    BOOST_CHECK_EQUAL(wallet.mapWallet.count(payment.GetHash()), 1U);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

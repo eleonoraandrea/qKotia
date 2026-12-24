@@ -136,7 +136,6 @@ private:
     int prevBlocks;
     int spinnerFrame;
 
-    uint64_t nWeight;
 
     const PlatformStyle *platformStyle;
     const Config *cfg;
@@ -246,7 +245,6 @@ private Q_SLOTS:
     /** Simply calls showNormalIfMinimized(true) for use in SLOT() macro */
     void toggleHidden();
 	
-	void updateWeight();
 
     void updateStakingIcon();
 

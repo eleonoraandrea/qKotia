@@ -17,6 +17,7 @@ using namespace boost::placeholders;
 #include "dstencode.h"
 #include "keystore.h"
 #include "main.h"
+#include "miner.h"
 #include "pqkey.h"
 #include "sync.h"
 #include "ui_interface.h"
@@ -27,7 +28,6 @@ using namespace boost::placeholders;
 #include <stdint.h>
 
 #include <QDebug>
-#include <QSet>
 #include <QTimer>
 
 #include <boost/foreach.hpp>
@@ -44,12 +44,14 @@ WalletModel::WalletModel(const PlatformStyle *platformStyle, CWallet *wallet, Op
 	cachedWatchUnconfBalance(0),
 	cachedWatchImmatureBalance(0),
 	cachedWatchOnlyStake(0),
-    cachedEncryptionStatus(Unencrypted),
-	cachedNumBlocks(0)
+    cachedEncryptionStatus(Unencrypted)
 
 {
     fHaveWatchOnly = wallet->HaveWatchOnly();
-    fForceCheckBalanceChanged = false;
+    fForceCheckBalanceChanged = true;
+    cachedPQReceivingEnabled =
+        VersionBitsTipState(Params().GetConsensus(), Consensus::DEPLOYMENT_PQ) == THRESHOLD_ACTIVE &&
+        MLDSA44Available();
 
     addressTableModel = new AddressTableModel(wallet, this);
     transactionTableModel = new TransactionTableModel(platformStyle, wallet, this);
@@ -118,8 +120,7 @@ CAmount WalletModel::getWatchBalance() const
 // Staking control
 bool WalletModel::isStakingEnabled() const
 {
-    extern bool fEnableStaking;
-    return fEnableStaking;
+    return fEnableStaking.load();
 }
 
 bool WalletModel::isStakingAllowed() const
@@ -131,40 +132,36 @@ bool WalletModel::isStakingAllowed() const
 
 void WalletModel::setStakingEnabled(bool enabled)
 {
-    extern bool fEnableStaking;
     if (enabled && !isStakingAllowed())
     {
         LogPrintf("Staking cannot be enabled: started with -staking=0\n");
         return;
     }
-    if (fEnableStaking == enabled)
+    if (fEnableStaking.exchange(enabled) == enabled)
         return;
-    fEnableStaking = enabled;
     LogPrintf("Staking %s\n", enabled ? "enabled" : "disabled");
     Q_EMIT stakingStatusChanged(enabled);
 }
 
-uint64_t WalletModel::getStakeWeight() const
+bool WalletModel::getStakingMetrics(uint64_t& walletWeight, uint64_t& networkWeight, bool& locked) const
 {
-    return wallet->GetStakeWeight();
-}
+    TRY_LOCK(cs_main, chainLock);
+    if (!chainLock)
+        return false;
+    TRY_LOCK(wallet->cs_wallet, walletLock);
+    if (!walletLock)
+        return false;
 
-uint64_t WalletModel::getNetworkStakeWeight() const
-{
     extern double GetPoSKernelPS();
-    return (uint64_t)GetPoSKernelPS();
-}
-
-bool WalletModel::isStakingActive() const
-{
-    extern int64_t nLastCoinStakeSearchInterval;
-    return nLastCoinStakeSearchInterval && wallet->GetStakeWeight();
+    walletWeight = wallet->GetStakeWeight();
+    networkWeight = static_cast<uint64_t>(GetPoSKernelPS());
+    locked = wallet->IsLocked();
+    return true;
 }
 
 int64_t WalletModel::getStakingSearchInterval() const
 {
-    extern int64_t nLastCoinStakeSearchInterval;
-    return nLastCoinStakeSearchInterval;
+    return nLastCoinStakeSearchInterval.load();
 }
 
 CAmount WalletModel::getWatchUnconfirmedBalance() const
@@ -181,14 +178,14 @@ void WalletModel::updateStatus()
 {
     EncryptionStatus newEncryptionStatus = getEncryptionStatus();
 
-    if(cachedEncryptionStatus != newEncryptionStatus)
+    if (cachedEncryptionStatus != newEncryptionStatus) {
+        cachedEncryptionStatus = newEncryptionStatus;
         Q_EMIT encryptionStatusChanged(newEncryptionStatus);
+    }
 }
 
 void WalletModel::pollBalanceChanged()
 {
-    static int64_t nLastHeavyBalanceCheck = 0;
-
     // Get required locks upfront. This avoids the GUI from getting stuck on
     // periodical polls if the core is holding the locks for a longer time -
     // for example, during a wallet rescan.
@@ -207,21 +204,21 @@ void WalletModel::pollBalanceChanged()
     if(!lockWallet)
         return;
 
-    if(fForceCheckBalanceChanged || chainActive.Height() != cachedNumBlocks)
+    const uint256 tip = chainActive.Tip() ? chainActive.Tip()->GetBlockHash() : uint256();
+    if (fForceCheckBalanceChanged || tip != cachedChainTip)
     {
         bool fInitialSync = IsInitialBlockDownload();
         int64_t nNow = GetTimeMillis();
 
-        if (fInitialSync && !fForceCheckBalanceChanged && nNow - nLastHeavyBalanceCheck < 5000) {
-            cachedNumBlocks = chainActive.Height();
+        if (fInitialSync && !fForceCheckBalanceChanged && nNow - lastHeavyBalanceCheck < 5000) {
             return;
         }
-        nLastHeavyBalanceCheck = nNow;
+        lastHeavyBalanceCheck = nNow;
 
         fForceCheckBalanceChanged = false;
 
         // Balance and number of transactions might have changed
-        cachedNumBlocks = chainActive.Height();
+        cachedChainTip = tip;
 
         checkBalanceChanged();
         if(transactionTableModel)
@@ -296,8 +293,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
         return OK;
     }
 
-    QSet<QString> setAddress; // Used to detect duplicates
-    int nAddresses = 0;
+    std::set<CTxDestination> destinations;
 
     // Pre-check input data for validity
     Q_FOREACH(const SendCoinsRecipient &rcp, recipients)
@@ -312,12 +308,15 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
             for (int i = 0; i < details.outputs_size(); i++)
             {
                 const payments::Output& out = details.outputs(i);
-                if (out.amount() <= 0) continue;
-                subtotal += out.amount();
+                if (out.amount() == 0)
+                    continue;
+                if (out.amount() > static_cast<uint64_t>(MAX_MONEY - total - subtotal))
+                    return InvalidAmount;
+                const CAmount amount = static_cast<CAmount>(out.amount());
+                subtotal += amount;
                 const unsigned char* scriptStr = (const unsigned char*)out.script().data();
                 CScript scriptPubKey(scriptStr, scriptStr+out.script().size());
-                CAmount nAmount = out.amount();
-                CRecipient recipient = {scriptPubKey, nAmount, rcp.fSubtractFeeFromAmount};
+                CRecipient recipient = {scriptPubKey, amount, rcp.fSubtractFeeFromAmount};
                 vecSend.push_back(recipient);
             }
             if (subtotal <= 0)
@@ -328,29 +327,25 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
         }
         else
         {   // User-entered bitcoin address / amount:
-            if(!validateAddress(rcp.address))
+            const CTxDestination destination = DecodeDestination(rcp.address.toStdString());
+            if (!IsValidDestination(destination))
             {
                 return InvalidAddress;
             }
-            if(rcp.amount <= 0)
+            if (rcp.amount <= 0 || rcp.amount > MAX_MONEY - total)
             {
                 return InvalidAmount;
             }
-            setAddress.insert(rcp.address);
-            ++nAddresses;
+            if (!destinations.insert(destination).second)
+                return DuplicateAddress;
 
-            CScript scriptPubKey = GetScriptForDestination(DecodeDestination(rcp.address.toStdString()));
+            CScript scriptPubKey = GetScriptForDestination(destination);
             CRecipient recipient = {scriptPubKey, rcp.amount, rcp.fSubtractFeeFromAmount};
             vecSend.push_back(recipient);
 
             total += rcp.amount;
         }
     }
-    if (setAddress.size() != nAddresses)
-    {
-        return DuplicateAddress;
-    }
-
     CAmount nBalance = getBalance(coinControl);
 
     if(total > nBalance)
@@ -376,7 +371,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
 
         if(!fCreated)
         {
-            if(!fSubtractFeeFromAmount && (total + nFeeRequired) > nBalance)
+            if (!fSubtractFeeFromAmount && nFeeRequired > nBalance - total)
             {
                 return SendCoinsReturn(AmountWithFeeExceedsBalance);
             }
@@ -424,8 +419,6 @@ WalletModel::SendCoinsReturn WalletModel::sendCoins(WalletModelTransaction &tran
                 // (kotia:123...?message=example)
                 newTx->vOrderForm.push_back(make_pair("Message", rcp.message.toStdString()));
             }
-            else if (!rcp.message.isEmpty()) // Message from normal kotia:URI (kotia:123...?message=example)
-                newTx->vOrderForm.push_back(make_pair("Message", rcp.message.toStdString()));
         }
 
         CReserveKey *keyChange = transaction.getPossibleKeyChange();

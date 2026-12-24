@@ -14,14 +14,14 @@
    <string>CoinJoin &amp; Staking</string>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
+   <property name="spacing"><number>12</number></property>
+   <property name="leftMargin"><number>22</number></property>
+   <property name="topMargin"><number>20</number></property>
+   <property name="rightMargin"><number>22</number></property>
+   <property name="bottomMargin"><number>20</number></property>
    <item>
     <widget class="QLabel" name="titleLabel">
-     <property name="font">
-      <font>
-       <pointsize>16</pointsize>
-       <weight>700</weight>
-      </font>
-     </property>
+     <property name="walletHeading" stdset="0"><bool>true</bool></property>
      <property name="text">
       <string>CoinJoin - Anonymous Transactions</string>
      </property>

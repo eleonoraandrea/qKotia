@@ -148,9 +148,7 @@ public:
     bool isStakingEnabled() const;
     bool isStakingAllowed() const;
     void setStakingEnabled(bool enabled);
-    uint64_t getStakeWeight() const;
-    uint64_t getNetworkStakeWeight() const;
-    bool isStakingActive() const;
+    bool getStakingMetrics(uint64_t& walletWeight, uint64_t& networkWeight, bool& locked) const;
     int64_t getStakingSearchInterval() const;
 
     // Check address for validity
@@ -243,7 +241,8 @@ private:
     CAmount cachedWatchImmatureBalance;
     CAmount cachedWatchOnlyStake;
     EncryptionStatus cachedEncryptionStatus;
-    int cachedNumBlocks;
+    uint256 cachedChainTip;
+    int64_t lastHeavyBalanceCheck = 0;
     bool cachedPQReceivingEnabled = false;
 
     QTimer *pollTimer;

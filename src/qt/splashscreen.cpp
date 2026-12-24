@@ -121,7 +121,7 @@ SplashScreen::SplashScreen(Qt::WindowFlags f, const NetworkStyle *networkStyle) 
     pixPaint.setPen(QColor(170, 190, 210));
     pixPaint.drawText(QRect(textX, 168, textW, 22), Qt::AlignLeft | Qt::AlignVCenter, taglineText);
     pixPaint.drawText(QRect(textX, 198, textW, 44), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-                      pqText + QStringLiteral("\n") + tr("Q addresses require network activation."));
+                      pqText + QStringLiteral("\n") + tr("Q addresses active with ML-DSA-44."));
 
     if (!titleAddText.isEmpty()) {
         QFont badgeFont(font, 10);

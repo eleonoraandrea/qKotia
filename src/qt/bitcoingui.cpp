@@ -37,6 +37,8 @@ using namespace boost::placeholders;
 #endif
 
 #include "init.h"
+#include "main.h"
+#include "miner.h"
 #include "ui_interface.h"
 #include "util.h"
 
@@ -51,6 +53,9 @@ using namespace boost::placeholders;
 #include <QDesktopWidget>
 #endif
 #include <QDragEnterEvent>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -77,9 +82,6 @@ const std::string BitcoinGUI::DEFAULT_UIPLATFORM =
         ;
 
 const QString BitcoinGUI::DEFAULT_WALLET = "~Default";
-
-extern int64_t nLastCoinStakeSearchInterval;
-double GetPoSKernelPS();
 
 BitcoinGUI::BitcoinGUI(const Config *cfg, const PlatformStyle *platformStyle, const NetworkStyle *networkStyle, QWidget *parent) :
     QMainWindow(parent),
@@ -128,7 +130,7 @@ BitcoinGUI::BitcoinGUI(const Config *cfg, const PlatformStyle *platformStyle, co
     platformStyle(platformStyle),
     cfg(cfg)
 {
-    GUIUtil::restoreWindowGeometry("nWindow", QSize(850, 550), this);
+    GUIUtil::restoreWindowGeometry("nWindow", QSize(1000, 660), this);
 
     QString windowTitle = QStringLiteral("Kotia ") + KOTIA_QT_DISPLAY_VERSION + " - ";
 #ifdef ENABLE_WALLET
@@ -147,38 +149,6 @@ BitcoinGUI::BitcoinGUI(const Config *cfg, const PlatformStyle *platformStyle, co
     QApplication::setWindowIcon(networkStyle->getTrayAndWindowIcon());
     setWindowIcon(networkStyle->getTrayAndWindowIcon());
     setWindowTitle(windowTitle);
-
-    // Blue theme for Kotia wallet
-    setStyleSheet(
-        "QMainWindow { background-color: #f0f5ff; }"
-        "QMenuBar { background-color: #3b82f6; color: white; }"
-        "QMenuBar::item:selected { background-color: #2563eb; }"
-        "QMenuBar::item:pressed { background-color: #1d4ed8; }"
-        "QToolBar { background-color: #dbeafe; border-bottom: 1px solid #93c5fd; spacing: 3px; }"
-        "QToolBar QToolButton { background-color: transparent; border: 1px solid transparent; border-radius: 4px; padding: 4px; }"
-        "QToolBar QToolButton:hover { background-color: #bfdbfe; border-color: #3b82f6; }"
-        "QToolBar QToolButton:checked { background-color: #3b82f6; color: white; }"
-        "QStatusBar { background-color: #dbeafe; color: #1e40af; }"
-        "QTabWidget::pane { border: 1px solid #93c5fd; border-radius: 4px; background-color: #f0f5ff; }"
-        "QTabBar::tab { background-color: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; border-bottom: none; border-top-left-radius: 4px; border-top-right-radius: 4px; padding: 6px 12px; }"
-        "QTabBar::tab:selected { background-color: #3b82f6; color: white; }"
-        "QTabBar::tab:hover { background-color: #bfdbfe; }"
-        "QFrame { background-color: transparent; }"
-        "QLabel { color: #1e3a5f; }"
-        "QPushButton { background-color: #3b82f6; color: white; border: none; border-radius: 4px; padding: 6px 16px; }"
-        "QPushButton:hover { background-color: #2563eb; }"
-        "QPushButton:pressed { background-color: #1d4ed8; }"
-        "QPushButton:disabled { background-color: #93c5fd; color: #bfdbfe; }"
-        "QLineEdit { border: 1px solid #93c5fd; border-radius: 4px; padding: 4px; background-color: white; }"
-        "QLineEdit:focus { border-color: #3b82f6; }"
-        "QComboBox { border: 1px solid #93c5fd; border-radius: 4px; padding: 4px; background-color: white; }"
-        "QComboBox::drop-down { border: none; background-color: #dbeafe; }"
-        "QHeaderView::section { background-color: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; padding: 4px; }"
-        "QTreeView { border: 1px solid #93c5fd; background-color: white; alternate-background-color: #f0f5ff; }"
-        "QTableView { border: 1px solid #93c5fd; background-color: white; alternate-background-color: #f0f5ff; }"
-        "QProgressBar { background-color: #dbeafe; border: 1px solid #93c5fd; border-radius: 7px; padding: 1px; text-align: center; }"
-        "QProgressBar::chunk { background: QLinearGradient(x1: 0, y1: 0, x2: 1, y2: 0, stop: 0 #3b82f6, stop: 1 #1d4ed8); border-radius: 7px; margin: 0px; }"
-    );
 
     rpcConsole = new RPCConsole(platformStyle, 0);
     helpMessageDialog = new HelpMessageDialog(this, false);
@@ -249,7 +219,7 @@ BitcoinGUI::BitcoinGUI(const Config *cfg, const PlatformStyle *platformStyle, co
     frameBlocksLayout->addWidget(labelBlocksIcon);
     frameBlocksLayout->addStretch();
 	
-	if (GetBoolArg("-staking", true))
+    if (enableWallet && GetBoolArg("-staking", true))
     {
         QTimer *timerStakingIcon = new QTimer(labelStakingIcon);
         connect(timerStakingIcon, SIGNAL(timeout()), this, SLOT(updateStakingIcon()));
@@ -265,15 +235,6 @@ BitcoinGUI::BitcoinGUI(const Config *cfg, const PlatformStyle *platformStyle, co
     progressBar->setAlignment(Qt::AlignCenter);
     progressBar->setVisible(false);
 
-    // Override style sheet for progress bar for styles that have a segmented progress bar,
-    // as they make the text unreadable (workaround for issue #1071)
-    // See https://doc.qt.io/qt-5/gallery.html
-    QString curStyle = QApplication::style()->metaObject()->className();
-    if(curStyle == "QWindowsStyle" || curStyle == "QWindowsXPStyle")
-    {
-        progressBar->setStyleSheet("QProgressBar { background-color: #e0e7ff; border: 1px solid #3b82f6; border-radius: 7px; padding: 1px; text-align: center; } QProgressBar::chunk { background: QLinearGradient(x1: 0, y1: 0, x2: 1, y2: 0, stop: 0 #3b82f6, stop: 1 #1d4ed8); border-radius: 7px; margin: 0px; }");
-    }
-
     statusBar()->addWidget(progressBarLabel);
     statusBar()->addWidget(progressBar);
     statusBar()->addPermanentWidget(frameBlocks);
@@ -287,7 +248,7 @@ BitcoinGUI::BitcoinGUI(const Config *cfg, const PlatformStyle *platformStyle, co
     // Subscribe to notifications from core
     subscribeToCoreSignals();
 
-    modalOverlay = new ModalOverlay(this->centralWidget());
+    modalOverlay = new ModalOverlay(this);
 #ifdef ENABLE_WALLET
     if(enableWallet)
         connect(walletFrame, SIGNAL(requestedSyncWarningInfo()), this, SLOT(showModalOverlay()));
@@ -514,9 +475,41 @@ void BitcoinGUI::createToolBars()
 {
     if(walletFrame)
     {
-        QToolBar *toolbar = addToolBar(tr("Tabs toolbar"));
+        QToolBar *toolbar = addToolBar(tr("Wallet navigation"));
+        toolbar->setObjectName(QStringLiteral("walletNavigation"));
+        toolbar->setIconSize(QSize(19, 19));
         toolbar->setMovable(false);
         toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+
+        // Compact brand block at the start of the navigation bar.
+        QWidget *brand = new QWidget(toolbar);
+        brand->setObjectName(QStringLiteral("walletBrand"));
+        brand->setFixedWidth(176);
+        QHBoxLayout *brandLayout = new QHBoxLayout(brand);
+        brandLayout->setContentsMargins(0, 0, 0, 0);
+        brandLayout->setSpacing(9);
+        QLabel *brandMark = new QLabel(QStringLiteral("Q"), brand);
+        brandMark->setObjectName(QStringLiteral("walletBrandMark"));
+        brandMark->setAlignment(Qt::AlignCenter);
+        brandMark->setFixedSize(34, 34);
+        brandLayout->addWidget(brandMark);
+        QVBoxLayout *brandTextLayout = new QVBoxLayout();
+        brandTextLayout->setContentsMargins(0, 0, 0, 0);
+        brandTextLayout->setSpacing(0);
+        QLabel *brandName = new QLabel(QStringLiteral("KOTIA"), brand);
+        brandName->setObjectName(QStringLiteral("walletBrandName"));
+        QLabel *brandSub = new QLabel(tr("QUANTUM WALLET"), brand);
+        brandSub->setObjectName(QStringLiteral("walletBrandSub"));
+        brandTextLayout->addWidget(brandName);
+        brandTextLayout->addWidget(brandSub);
+        brandLayout->addLayout(brandTextLayout);
+        brandLayout->addStretch(1);
+        toolbar->addWidget(brand);
+        QFrame *brandDivider = new QFrame(toolbar);
+        brandDivider->setObjectName(QStringLiteral("walletBrandDivider"));
+        brandDivider->setFixedSize(1, 26);
+        toolbar->addWidget(brandDivider);
+
         toolbar->addAction(overviewAction);
         toolbar->addAction(sendCoinsAction);
         toolbar->addAction(receiveCoinsAction);
@@ -541,9 +534,6 @@ void BitcoinGUI::setClientModel(ClientModel *clientModel)
 
         setNumBlocks(clientModel->getNumBlocks(), clientModel->getLastBlockDate(), clientModel->getVerificationProgress(NULL), false);
         connect(clientModel, SIGNAL(numBlocksChanged(int,QDateTime,double,bool)), this, SLOT(setNumBlocks(int,QDateTime,double,bool)));
-
-        // Receive and report messages from client model
-        connect(clientModel, SIGNAL(message(QString,QString,unsigned int)), this, SLOT(message(QString,QString,unsigned int)));
 
         // Show progress dialog
         connect(clientModel, SIGNAL(showProgress(QString,int)), this, SLOT(showProgress(QString,int)));
@@ -897,7 +887,7 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
         if(walletFrame)
         {
             walletFrame->showOutOfSyncWarning(false);
-            modalOverlay->showHide(true, true);
+            modalOverlay->hide();
         }
 #endif // ENABLE_WALLET
 
@@ -925,11 +915,8 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
         prevBlocks = count;
 
 #ifdef ENABLE_WALLET
-        if(walletFrame)
-        {
+        if (walletFrame)
             walletFrame->showOutOfSyncWarning(true);
-            modalOverlay->showHide();
-        }
 #endif // ENABLE_WALLET
 
         tooltip += QString("<br>");
@@ -1190,76 +1177,40 @@ void BitcoinGUI::toggleHidden()
     showNormalIfMinimized(true);
 }
 
-void BitcoinGUI::updateWeight()
-{
-    if(!pwalletMain)
-        return;
-
-    TRY_LOCK(cs_main, lockMain);
-    if (!lockMain)
-        return;
-
-    TRY_LOCK(pwalletMain->cs_wallet, lockWallet);
-    if (!lockWallet)
-        return;
-
-#ifdef ENABLE_WALLET
-    if (pwalletMain)
-    nWeight = pwalletMain->GetStakeWeight();
-#endif
-}
-
-
 void BitcoinGUI::updateStakingIcon()
 {
-	updateWeight();
+#ifdef ENABLE_WALLET
+    if (!clientModel || !pwalletMain)
+        return;
 
-    if (nLastCoinStakeSearchInterval && nWeight)
-    {
-    	uint64_t nWeight = this->nWeight;
-    	uint64_t nNetworkWeight = GetPoSKernelPS();
-    bool staking = nLastCoinStakeSearchInterval && nWeight;
-    const Consensus::Params& consensusParams = Params().GetConsensus();
-    int64_t nTargetSpacing = consensusParams.nTargetSpacing;
-    uint64_t nEstimateTime = staking ? (nTargetSpacing * nNetworkWeight / nWeight) : 0;
+    TRY_LOCK(cs_main, chainLock);
+    if (!chainLock)
+        return;
+    TRY_LOCK(pwalletMain->cs_wallet, walletLock);
+    if (!walletLock)
+        return;
 
-        QString text;
-        if (nEstimateTime < 60)
-        {
-            text = tr("%n second(s)", "", nEstimateTime);
-        }
-        else if (nEstimateTime < 60*60)
-        {
-            text = tr("%n minute(s)", "", nEstimateTime/60);
-        }
-        else if (nEstimateTime < 24*60*60)
-        {
-            text = tr("%n hour(s)", "", nEstimateTime/(60*60));
-        }
-        else
-        {
-            text = tr("%n day(s)", "", nEstimateTime/(60*60*24));
-        }
-
-        nWeight /= COIN;
-        nNetworkWeight /= COIN;
-        labelStakingIcon->setPixmap(platformStyle->SingleColorIcon(":/icons/staking_on").pixmap(STATUSBAR_ICONSIZE,STATUSBAR_ICONSIZE));
-        labelStakingIcon->setToolTip(tr("Staking.<br>Your weight is %1<br>Network weight is %2<br>Expected time to earn reward is %3").arg(nWeight).arg(nNetworkWeight).arg(text));
+    QString status;
+    bool active = false;
+    if (!fEnableStaking)
+        status = tr("Staking is off");
+    else if (clientModel->inInitialBlockDownload())
+        status = tr("Staking is waiting for synchronization");
+    else if (pwalletMain->IsLocked())
+        status = tr("Staking is waiting for the wallet to be unlocked");
+    else if (pwalletMain->GetStakeWeight() == 0)
+        status = tr("Staking is waiting for mature coins");
+    else if (nLastCoinStakeSearchInterval.load() <= 0)
+        status = tr("Staking is waiting for the next search round");
+    else {
+        status = tr("Staking is active. See Wallet overview for details.");
+        active = true;
     }
-    else
-    {
-        labelStakingIcon->setPixmap(platformStyle->SingleColorIcon(":/icons/staking_off").pixmap(STATUSBAR_ICONSIZE,STATUSBAR_ICONSIZE));
-        if (vNodes.empty())
-            labelStakingIcon->setToolTip(tr("Not staking because wallet is offline"));
-        else if (clientModel && clientModel->inInitialBlockDownload())
-            labelStakingIcon->setToolTip(tr("Not staking because wallet is syncing"));
-        else if (!nWeight)
-            labelStakingIcon->setToolTip(tr("Not staking because you don't have mature coins"));
-		else if (pwalletMain && pwalletMain->IsLocked())
-            labelStakingIcon->setToolTip(tr("Not staking because wallet is locked"));
-        else
-            labelStakingIcon->setToolTip(tr("Not staking"));
-    }
+    labelStakingIcon->setPixmap(platformStyle->SingleColorIcon(active ? ":/icons/staking_on" : ":/icons/staking_off")
+        .pixmap(STATUSBAR_ICONSIZE, STATUSBAR_ICONSIZE));
+    labelStakingIcon->setToolTip(status);
+    labelStakingIcon->setAccessibleName(status);
+#endif
 }
 
 void BitcoinGUI::detectShutdown()
@@ -1305,8 +1256,11 @@ void BitcoinGUI::setTrayIconVisible(bool fHideTrayIcon)
 
 void BitcoinGUI::showModalOverlay()
 {
-    if (modalOverlay)
-        modalOverlay->showHide(false, true);
+    if (modalOverlay) {
+        modalOverlay->show();
+        modalOverlay->raise();
+        modalOverlay->activateWindow();
+    }
 }
 
 static bool ThreadSafeMessageBox(BitcoinGUI *gui, const std::string& message, const std::string& caption, unsigned int style)

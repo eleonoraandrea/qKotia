@@ -276,6 +276,11 @@ CAmount BitcoinAmountField::value(bool *valid_out) const
     return amount->value(valid_out);
 }
 
+bool BitcoinAmountField::isEmpty() const
+{
+    return amount->text().trimmed().isEmpty();
+}
+
 void BitcoinAmountField::setValue(const CAmount& value)
 {
     amount->setValue(value);

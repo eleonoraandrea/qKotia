@@ -374,17 +374,19 @@ void CoinJoinPage::updateStakingInfo()
     if (!walletModel)
         return;
 
-    bool enabled = walletModel->isStakingEnabled();
-    bool active = walletModel->isStakingActive();
-    uint64_t weight = walletModel->getStakeWeight();
-    uint64_t netWeight = walletModel->getNetworkStakeWeight();
-    int64_t interval = walletModel->getStakingSearchInterval();
+    uint64_t weight, netWeight;
+    bool locked;
+    if (!walletModel->getStakingMetrics(weight, netWeight, locked))
+        return;
+    const bool enabled = walletModel->isStakingEnabled();
+    const int64_t interval = walletModel->getStakingSearchInterval();
+    const bool active = interval > 0 && weight > 0;
 
     // Staking status
     if (!enabled) {
         ui->stakingStatusLabel->setText(tr("Staking: Disabled"));
     } else if (!active) {
-        if (walletModel->getEncryptionStatus() == WalletModel::Locked) {
+        if (locked) {
             ui->stakingStatusLabel->setText(tr("Staking: Wallet locked"));
         } else if (weight == 0) {
             ui->stakingStatusLabel->setText(tr("Staking: Waiting for mature coins..."));

@@ -1221,9 +1221,10 @@ bool CWallet::AddToWallet(const CWalletTx& wtxIn, bool fFromLoadWallet, CWalletD
         //// debug print
         LogPrintf("AddToWallet %s  %s%s\n", wtxIn.GetHash().ToString(), (fInsertedNew ? "new" : ""), (fUpdated ? "update" : ""));
 
-        // Write to disk
-        if (fInsertedNew || fUpdated)
-            if (!pwalletdb->WriteTx(wtx))
+        // Write to disk when the wallet has a backing file. In-memory wallets
+        // keep the transaction only in mapWallet.
+        if ((fInsertedNew || fUpdated) && fFileBacked)
+            if (!pwalletdb || !pwalletdb->WriteTx(wtx))
                 return false;
 
         // Break debit/credit balance caches:
@@ -2567,6 +2568,13 @@ bool CWallet::FundTransaction(CMutableTransaction& tx, CAmount& nFeeRet, bool ov
     return true;
 }
 
+static bool IsQOutput(const CScript& scriptPubKey)
+{
+    txnouttype type;
+    vector<vector<unsigned char> > solutions;
+    return Solver(scriptPubKey, type, solutions) && type == TX_PQKEYHASH;
+}
+
 bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRet,
                                 int& nChangePosInOut, std::string& strFailReason, const CCoinControl* coinControl, bool sign)
 {
@@ -2575,9 +2583,9 @@ bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wt
     unsigned int nSubtractFeeFromAmount = 0;
     BOOST_FOREACH (const CRecipient& recipient, vecSend)
     {
-        if (nValue < 0 || recipient.nAmount < 0)
+        if (recipient.nAmount < 0 || recipient.nAmount > MAX_MONEY - nValue)
         {
-            strFailReason = _("Transaction amounts must be positive");
+            strFailReason = _("Transaction amount is out of range");
             return false;
         }
         nValue += recipient.nAmount;
@@ -2585,7 +2593,7 @@ bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wt
         if (recipient.fSubtractFeeFromAmount)
             nSubtractFeeFromAmount++;
     }
-    if (vecSend.empty() || nValue < 0)
+    if (vecSend.empty())
     {
         strFailReason = _("Transaction amounts must be positive");
         return false;
@@ -2633,21 +2641,14 @@ bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wt
         LOCK2(cs_main, cs_wallet);
         if (VersionBitsTipState(Params().GetConsensus(), Consensus::DEPLOYMENT_PQ) != THRESHOLD_ACTIVE) {
             BOOST_FOREACH(const CRecipient& recipient, vecSend) {
-                txnouttype type;
-                vector<vector<unsigned char> > solutions;
-                if (Solver(recipient.scriptPubKey, type, solutions) && type == TX_PQKEYHASH) {
-                    strFailReason = _("Q-address payments are disabled until the post-quantum rule activates");
+                if (IsQOutput(recipient.scriptPubKey)) {
+                    strFailReason = _("Q-address payments are unavailable in this build");
                     return false;
                 }
             }
-            if (coinControl && IsValidDestination(coinControl->destChange)) {
-                const CScript changeScript = GetScriptForDestination(coinControl->destChange);
-                txnouttype type;
-                vector<vector<unsigned char> > solutions;
-                if (Solver(changeScript, type, solutions) && type == TX_PQKEYHASH) {
-                    strFailReason = _("Q-address payments are disabled until the post-quantum rule activates");
-                    return false;
-                }
+            if (coinControl && boost::get<CPQKeyID>(&coinControl->destChange)) {
+                strFailReason = _("Q-address payments are unavailable in this build");
+                return false;
             }
         }
         {
@@ -2665,8 +2666,13 @@ bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wt
                 bool fFirst = true;
 
                 CAmount nValueToSelect = nValue;
-                if (nSubtractFeeFromAmount == 0)
+                if (nSubtractFeeFromAmount == 0) {
+                    if (nFeeRet > MAX_MONEY - nValue) {
+                        strFailReason = _("Transaction amount plus fee is out of range");
+                        return false;
+                    }
                     nValueToSelect += nFeeRet;
+                }
                 double dPriority = 0;
                 // vouts to the payees
                 BOOST_FOREACH (const CRecipient& recipient, vecSend)
@@ -2921,6 +2927,13 @@ bool CWallet::CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey)
 {
     {
         LOCK2(cs_main, cs_wallet);
+        // The active tip can change between preparing a payment and confirming it.
+        if (VersionBitsTipState(Params().GetConsensus(), Consensus::DEPLOYMENT_PQ) != THRESHOLD_ACTIVE) {
+            for (const CTxOut& output : wtxNew.vout) {
+                if (IsQOutput(output.scriptPubKey))
+                    return false;
+            }
+        }
         LogPrintf("CommitTransaction:\n%s", wtxNew.ToString());
         {
             // This is only to keep the database open to defeat the auto-flush for the

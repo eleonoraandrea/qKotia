@@ -7,7 +7,9 @@
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#include "paymentrequest.pb.h"
+// Resolve the protobuf header from the build directory, not a stale
+// generated copy beside this source header from a different protoc version.
+#include <qt/paymentrequest.pb.h>
 #pragma GCC diagnostic pop
 
 #include "base58.h"

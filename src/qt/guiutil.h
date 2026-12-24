@@ -35,6 +35,13 @@ QT_END_NAMESPACE
  */
 namespace GUIUtil
 {
+    // QString::SplitBehavior moved to the Qt namespace in Qt 5.14.
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+    static const auto SkipEmptyParts = Qt::SkipEmptyParts;
+#else
+    static const auto SkipEmptyParts = QString::SkipEmptyParts;
+#endif
+
     // Create human-readable string from date
     QString dateTimeStr(const QDateTime &datetime);
     QString dateTimeStr(qint64 nTime);

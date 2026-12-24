@@ -136,6 +136,8 @@ bool AppInit(int argc, char* argv[])
         fDaemon = GetBoolArg("-daemon", false);
         if (fDaemon)
         {
+            if (!AppInitCrypto())
+                return false;
             fprintf(stdout, "kotia server starting\n");
 
             // Daemonize

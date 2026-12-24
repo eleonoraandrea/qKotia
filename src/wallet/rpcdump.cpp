@@ -443,6 +443,7 @@ UniValue importwallet(const UniValue& params, bool fHelp)
         throw runtime_error(
             "importwallet \"filename\"\n"
             "\nImports keys from a wallet dump file (see dumpwallet).\n"
+            "Q keys are not supported by this format; use a full wallet backup for them.\n"
             "\nArguments:\n"
             "1. \"filename\"    (string, required) The wallet file\n"
             "\nExamples:\n"
@@ -576,6 +577,8 @@ UniValue dumpprivkey(const UniValue& params, bool fHelp)
     	throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Wallet is unlocked for staking only.");
     const CKeyID *keyID = boost::get<CKeyID>(&dest);
     if (!keyID) {
+        if (boost::get<CPQKeyID>(&dest))
+            throw JSONRPCError(RPC_TYPE_ERROR, "Q private keys cannot be exported with dumpprivkey; use backupwallet");
         throw JSONRPCError(RPC_TYPE_ERROR, "Address does not refer to a key");
     }
     CKey vchSecret;
@@ -593,7 +596,8 @@ UniValue dumpwallet(const UniValue& params, bool fHelp)
     if (fHelp || params.size() != 1)
         throw runtime_error(
             "dumpwallet \"filename\"\n"
-            "\nDumps all wallet keys in a human-readable format.\n"
+            "\nDumps classical wallet keys in a human-readable format.\n"
+            "This command refuses wallets containing Q keys; use backupwallet instead.\n"
             "\nArguments:\n"
             "1. \"filename\"    (string, required) The filename\n"
             "\nExamples:\n"
@@ -604,6 +608,13 @@ UniValue dumpwallet(const UniValue& params, bool fHelp)
     LOCK2(cs_main, pwalletMain->cs_wallet);
 
     EnsureWalletIsUnlocked();
+
+    // A traditional dump cannot represent Q keys. Do not silently create a
+    // partial backup that would leave the user unable to recover Q funds.
+    std::set<CPQKeyID> pqKeys;
+    pwalletMain->GetPQKeys(pqKeys);
+    if (!pqKeys.empty())
+        throw JSONRPCError(RPC_WALLET_ERROR, "dumpwallet does not include Q keys; use backupwallet for a complete backup");
 
     ofstream file;
     file.open(params[0].get_str().c_str());

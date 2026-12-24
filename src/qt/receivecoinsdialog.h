@@ -64,6 +64,7 @@ private:
 
     QModelIndex selectedRow();
     void createPaymentRequest(bool postQuantum);
+    bool canShareAddress(const QString& address);
     void copyColumnToClipboard(int column);
     virtual void resizeEvent(QResizeEvent *event);
 

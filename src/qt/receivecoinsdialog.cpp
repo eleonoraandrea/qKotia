@@ -22,8 +22,30 @@
 #include <QCursor>
 #include <QItemSelection>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QScrollBar>
+#include <QStyle>
 #include <QTextDocument>
+
+namespace {
+QIcon quantumActionIcon()
+{
+    QPixmap base(QStringLiteral(":/icons/quantum"));
+    const auto colorized = [](const QPixmap& source, const QColor& color) {
+        QPixmap pixmap = source;
+        QPainter painter(&pixmap);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(pixmap.rect(), color);
+        painter.end();
+        return pixmap;
+    };
+    QIcon icon;
+    icon.addPixmap(colorized(base, QColor("#03201e")));
+    icon.addPixmap(colorized(base, QColor("#5d7a92")), QIcon::Disabled);
+    return icon;
+}
+}
 
 ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *platformStyle, const Config *cfg, QWidget *parent) :
     QDialog(parent),
@@ -34,15 +56,18 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *platformStyle, const
     cfg(cfg)
 {
     ui->setupUi(this);
+    ui->gridLayout->setColumnStretch(1, 1);
     updatePQReceiving(false);
 
     if (!platformStyle->getImagesOnButtons()) {
         ui->clearButton->setIcon(QIcon());
+        ui->generatePQButton->setIcon(QIcon());
         ui->receiveButton->setIcon(QIcon());
         ui->showRequestButton->setIcon(QIcon());
         ui->removeRequestButton->setIcon(QIcon());
     } else {
         ui->clearButton->setIcon(platformStyle->SingleColorIcon(":/icons/remove"));
+        ui->generatePQButton->setIcon(quantumActionIcon());
         ui->receiveButton->setIcon(platformStyle->SingleColorIcon(":/icons/receiving_addresses"));
         ui->showRequestButton->setIcon(platformStyle->SingleColorIcon(":/icons/edit"));
         ui->removeRequestButton->setIcon(platformStyle->SingleColorIcon(":/icons/remove"));
@@ -73,8 +98,16 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *platformStyle, const
 
 void ReceiveCoinsDialog::setModel(WalletModel *model)
 {
-    if (this->model)
+    if (this->model) {
         disconnect(this->model, SIGNAL(pqReceivingEnabledChanged(bool)), this, SLOT(updatePQReceiving(bool)));
+        if (this->model->getOptionsModel())
+            disconnect(this->model->getOptionsModel(), SIGNAL(displayUnitChanged(int)), this, SLOT(updateDisplayUnit()));
+    }
+    delete columnResizingFixer;
+    columnResizingFixer = nullptr;
+    ui->recentRequestsView->setModel(nullptr);
+    ui->showRequestButton->setEnabled(false);
+    ui->removeRequestButton->setEnabled(false);
     this->model = model;
     updatePQReceiving(model && model->isPQReceivingEnabled());
     if (model)
@@ -140,13 +173,31 @@ void ReceiveCoinsDialog::updateDisplayUnit()
 
 void ReceiveCoinsDialog::updatePQReceiving(bool enabled)
 {
-    ui->generatePQButton->setVisible(enabled);
-    if (enabled)
-        ui->pqStatus->setText(tr("ML-DSA-44 enabled. You can generate a Q address to receive funds."));
-    else if (MLDSA44Available())
-        ui->pqStatus->setText(tr("ML-DSA-44 enabled. Q addresses require network activation."));
-    else
-        ui->pqStatus->setText(tr("ML-DSA-44 unavailable. Q addresses require OpenSSL 3.5 or later with ML-DSA-44 support."));
+    ui->generatePQButton->setEnabled(enabled);
+    if (enabled) {
+        ui->pqStatusTitle->setText(tr("Quantum Q active"));
+        ui->pqStatus->setText(tr("Generate a post-quantum address protected by ML-DSA-44. Back up the full wallet after creating it."));
+        ui->generatePQButton->setToolTip(tr("Create a new Q receiving address protected by ML-DSA-44 and show its QR code."));
+    } else if (MLDSA44Available()) {
+        ui->pqStatusTitle->setText(tr("Quantum Q inactive"));
+        ui->pqStatus->setText(tr("Q addresses are inactive on this chain. You can still create a classic payment request."));
+        ui->generatePQButton->setToolTip(tr("Q addresses are unavailable on this chain."));
+    } else {
+        ui->pqStatusTitle->setText(tr("Quantum Q unavailable"));
+        ui->pqStatus->setText(tr("ML-DSA-44 is unavailable. Q addresses require OpenSSL 3.5 or later with ML-DSA-44 support."));
+        ui->generatePQButton->setToolTip(tr("ML-DSA-44 is unavailable in this build."));
+    }
+
+    const auto refreshState = [enabled](QWidget *widget) {
+        widget->setProperty("quantumActive", enabled);
+        widget->style()->unpolish(widget);
+        widget->style()->polish(widget);
+    };
+    refreshState(ui->quantumCard);
+    refreshState(ui->quantumGlyph);
+    refreshState(ui->pqStatusTitle);
+    refreshState(ui->pqBadge);
+    refreshState(ui->pqStatus);
 }
 
 void ReceiveCoinsDialog::on_receiveButton_clicked()
@@ -156,14 +207,33 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
 
 void ReceiveCoinsDialog::on_generatePQButton_clicked()
 {
-    if (model && model->isPQReceivingEnabled())
-        createPaymentRequest(true);
+    if (!model)
+        return;
+    if (!model->isPQReceivingEnabled()) {
+        QMessageBox::warning(this, tr("Q addresses unavailable"),
+            tr("Q addresses are not active on this chain. Create a classic payment request instead."));
+        return;
+    }
+    createPaymentRequest(true);
 }
 
 void ReceiveCoinsDialog::createPaymentRequest(bool postQuantum)
 {
     if(!model || !model->getOptionsModel() || !model->getAddressTableModel() || !model->getRecentRequestsTableModel())
         return;
+
+    if (postQuantum && !model->isPQReceivingEnabled()) {
+        QMessageBox::warning(this, tr("Q addresses unavailable"),
+            tr("Q addresses are not active on this chain. Create a classic payment request instead."));
+        return;
+    }
+
+    if (!ui->reqAmount->isEmpty() && !ui->reqAmount->validate()) {
+        QMessageBox::warning(this, tr("Invalid request amount"),
+            tr("Enter a valid amount or leave the amount empty."));
+        ui->reqAmount->setFocus();
+        return;
+    }
 
     QString address;
     QString label = ui->reqLabel->text();
@@ -175,12 +245,8 @@ void ReceiveCoinsDialog::createPaymentRequest(bool postQuantum)
         if(dlg.exec())
         {
             address = dlg.getReturnValue();
-            const CTxDestination destination = DecodeDestination(address.toStdString());
-            if (boost::get<CPQKeyID>(&destination) && !model->isPQReceivingEnabled()) {
-                QMessageBox::warning(this, tr("Q address unavailable"),
-                    tr("Q-address payments require network activation and ML-DSA-44 support."));
+            if (!canShareAddress(address))
                 return;
-            }
             if(label.isEmpty()) /* If no label provided, use the previously used label */
             {
                 label = model->getAddressTableModel()->labelForAddress(address);
@@ -194,8 +260,13 @@ void ReceiveCoinsDialog::createPaymentRequest(bool postQuantum)
         address = model->getAddressTableModel()->addRow(type, label, "");
         if (address.isEmpty()) {
             if (postQuantum) {
-                QMessageBox::warning(this, tr("Unable to create address"),
-                    tr("A Q address can be created only after the post-quantum rule is active and while the wallet is unlocked."));
+                if (model->getAddressTableModel()->getEditStatus() == AddressTableModel::WALLET_UNLOCK_FAILURE) {
+                    QMessageBox::warning(this, tr("Wallet locked"),
+                        tr("Unlock the wallet to generate a Q address, then try again."));
+                } else {
+                    QMessageBox::warning(this, tr("Unable to create Q address"),
+                        tr("The wallet could not generate a Q key. Make sure ML-DSA-44 is available and try again."));
+                }
             }
             return;
         }
@@ -215,10 +286,15 @@ void ReceiveCoinsDialog::createPaymentRequest(bool postQuantum)
 
 void ReceiveCoinsDialog::on_recentRequestsView_doubleClicked(const QModelIndex &index)
 {
+    if (!model || !index.isValid())
+        return;
     const RecentRequestsTableModel *submodel = model->getRecentRequestsTableModel();
+    const SendCoinsRecipient& recipient = submodel->entry(index.row()).recipient;
+    if (!canShareAddress(recipient.address))
+        return;
     ReceiveRequestDialog *dialog = new ReceiveRequestDialog(cfg, this);
     dialog->setModel(model->getOptionsModel());
-    dialog->setInfo(submodel->entry(index.row()).recipient);
+    dialog->setInfo(recipient);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->show();
 }
@@ -259,17 +335,18 @@ void ReceiveCoinsDialog::on_removeRequestButton_clicked()
 void ReceiveCoinsDialog::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    columnResizingFixer->stretchColumnWidth(RecentRequestsTableModel::Message);
+    if (columnResizingFixer)
+        columnResizingFixer->stretchColumnWidth(RecentRequestsTableModel::Message);
 }
 
 void ReceiveCoinsDialog::keyPressEvent(QKeyEvent *event)
 {
-    if (event->key() == Qt::Key_Return)
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
     {
         // press return -> submit form
         if (ui->reqLabel->hasFocus() || ui->reqAmount->hasFocus() || ui->reqMessage->hasFocus())
         {
-            event->ignore();
+            event->accept();
             on_receiveButton_clicked();
             return;
         }
@@ -323,8 +400,20 @@ void ReceiveCoinsDialog::copyURI()
     }
 
     const RecentRequestsTableModel *const submodel = model->getRecentRequestsTableModel();
-    const QString uri = GUIUtil::formatBitcoinURI(*cfg, submodel->entry(sel.row()).recipient);
-    GUIUtil::setClipboard(uri);
+    const SendCoinsRecipient& recipient = submodel->entry(sel.row()).recipient;
+    if (canShareAddress(recipient.address))
+        GUIUtil::setClipboard(GUIUtil::formatBitcoinURI(*cfg, recipient));
+}
+
+bool ReceiveCoinsDialog::canShareAddress(const QString& address)
+{
+    const CTxDestination destination = DecodeDestination(address.toStdString());
+    if (!boost::get<CPQKeyID>(&destination) || model->isPQReceivingEnabled())
+        return true;
+
+    QMessageBox::warning(this, tr("Q address unavailable"),
+        tr("Q addresses are inactive on this chain. Share a classic payment request instead."));
+    return false;
 }
 
 // context menu action: copy label

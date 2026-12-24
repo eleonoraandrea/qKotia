@@ -65,11 +65,13 @@ double GetDifficulty(const CBlockIndex* blockindex)
 
 double GetPoSKernelPS()
 {
+    LOCK(cs_main);
     int nPoSInterval = 72;
     double dStakeKernelsTriedAvg = 0;
-    int nStakesHandled = 0, nStakesTime = 0;
+    int nStakesHandled = 0;
+    int64_t nStakesTime = 0;
 
-    CBlockIndex* pindex = chainActive.Tip();;
+    CBlockIndex* pindex = chainActive.Tip();
     CBlockIndex* pindexPrevStake = NULL;
 
     while (pindex && nStakesHandled < nPoSInterval)
@@ -79,7 +81,7 @@ double GetPoSKernelPS()
             if (pindexPrevStake)
             {
                 dStakeKernelsTriedAvg += GetDifficulty(pindexPrevStake) * 4294967296.0;
-                nStakesTime += pindexPrevStake->nTime - pindex->nTime;
+                nStakesTime += pindexPrevStake->GetBlockTime() - pindex->GetBlockTime();
                 nStakesHandled++;
             }
             pindexPrevStake = pindex;
@@ -90,7 +92,7 @@ double GetPoSKernelPS()
 
     double result = 0;
 
-    if (nStakesTime)
+    if (nStakesTime > 0)
         result = dStakeKernelsTriedAvg / nStakesTime;
 
     result *= 16;

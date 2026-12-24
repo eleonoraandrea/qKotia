@@ -21,6 +21,10 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPixmap>
+#include <QPushButton>
+#include <QStyle>
+
+#include <boost/variant/get.hpp>
 #if QT_VERSION < 0x050000
 #include <QUrl>
 #endif
@@ -109,11 +113,18 @@ ReceiveRequestDialog::ReceiveRequestDialog(const Config *cfg, QWidget *parent) :
     ui->setupUi(this);
 
 #ifndef USE_QRCODE
+    ui->qrCard->setVisible(false);
     ui->btnSaveAs->setVisible(false);
     ui->lblQRCode->setVisible(false);
 #endif
 
     connect(ui->btnSaveAs, SIGNAL(clicked()), ui->lblQRCode, SLOT(saveImage()));
+
+    if (QPushButton *closeButton = ui->buttonBox->button(QDialogButtonBox::Close)) {
+        closeButton->setIcon(QIcon());
+        closeButton->setDefault(false);
+        closeButton->setAutoDefault(false);
+    }
 }
 
 ReceiveRequestDialog::~ReceiveRequestDialog()
@@ -159,30 +170,54 @@ void ReceiveRequestDialog::update()
 {
     if(!model)
         return;
+
+    const CTxDestination destination = DecodeDestination(info.address.toStdString());
+    const bool isQuantum = boost::get<CPQKeyID>(&destination) != nullptr;
+
     QString target = info.label;
     if(target.isEmpty())
         target = info.address;
-    setWindowTitle(tr("Request payment to %1").arg(target));
+    if (isQuantum)
+        setWindowTitle(tr("Quantum Q address"));
+    else
+        setWindowTitle(tr("Request payment to %1").arg(target));
+
+    ui->dialogTitle->setText(isQuantum ? tr("Quantum address ready") : tr("Payment request ready"));
+    ui->dialogSubtitle->setText(isQuantum
+        ? tr("Share this Q address or QR code. Payments are protected by ML-DSA-44.")
+        : tr("Share this payment request or QR code with the payer."));
+    ui->requestBadge->setText(isQuantum ? tr("QUANTUM Q") : tr("CLASSIC"));
+    ui->requestBadge->setProperty("quantumRequest", isQuantum);
+    ui->requestBadge->style()->unpolish(ui->requestBadge);
+    ui->requestBadge->style()->polish(ui->requestBadge);
 
     QString uri = GUIUtil::formatBitcoinURI(*cfg, info);
     ui->btnSaveAs->setEnabled(false);
+
+    const QString accent = isQuantum ? QStringLiteral("#8ef9e7") : QStringLiteral("#9fd4f5");
+    const QString mono = QStringLiteral("font-family:'DejaVu Sans Mono',monospace; font-size:9pt;");
     QString html;
-    html += "<html><font face='verdana, arial, helvetica, sans-serif'>";
-    html += "<b>"+tr("Payment information")+"</b><br>";
-    html += "<b>"+tr("URI")+"</b>: ";
-    html += "<a href=\""+uri+"\">" + GUIUtil::HtmlEscape(uri) + "</a><br>";
-    html += "<b>"+tr("Address")+"</b>: " + GUIUtil::HtmlEscape(info.address) + "<br>";
+    html += "<html><body style=\"color:#dcebf7; font-family:'Noto Sans',sans-serif; font-size:10pt;\">";
+    html += "<table cellspacing=\"0\" cellpadding=\"4\">";
+    const auto addRow = [&html](const QString& label, const QString& value) {
+        html += QString("<tr><td style=\"color:#8faec4; padding-right:12px; vertical-align:top;\"><b>%1</b></td>"
+                        "<td style=\"color:#eef7ff;\">%2</td></tr>")
+            .arg(GUIUtil::HtmlEscape(label), value);
+    };
+    addRow(tr("Address"), QString("<span style=\"%1 color:#eef7ff;\">%2</span>")
+        .arg(mono, GUIUtil::HtmlEscape(info.address)));
+    addRow(tr("URI"), QString("<span style=\"%1\"><a href=\"%2\" style=\"color:%3;\">%4</a></span>")
+        .arg(mono, GUIUtil::HtmlEscape(uri), accent, GUIUtil::HtmlEscape(uri)));
     if(info.amount)
-        html += "<b>"+tr("Amount")+"</b>: " + BitcoinUnits::formatHtmlWithUnit(model->getDisplayUnit(), info.amount) + "<br>";
+        addRow(tr("Amount"), BitcoinUnits::formatHtmlWithUnit(model->getDisplayUnit(), info.amount));
     if(!info.label.isEmpty())
-        html += "<b>"+tr("Label")+"</b>: " + GUIUtil::HtmlEscape(info.label) + "<br>";
+        addRow(tr("Label"), GUIUtil::HtmlEscape(info.label));
     if(!info.message.isEmpty())
-        html += "<b>"+tr("Message")+"</b>: " + GUIUtil::HtmlEscape(info.message) + "<br>";
-    ui->outUri->setText(html);
+        addRow(tr("Message"), GUIUtil::HtmlEscape(info.message));
+    html += "</table></body></html>";
+    ui->outUri->setHtml(html);
 
 #ifdef USE_QRCODE
-    int fontSize = cfg->UseCashAddrEncoding() ? 10 : 12;
-
     ui->lblQRCode->setText("");
     if(!uri.isEmpty())
     {
@@ -197,29 +232,36 @@ void ReceiveRequestDialog::update()
                 ui->lblQRCode->setText(tr("Error encoding URI into QR Code."));
                 return;
             }
-            QImage qrImage = QImage(code->width + 8, code->width + 8, QImage::Format_RGB32);
+
+            // Render crisp, integer-scaled QR modules with a quiet zone.
+            const int quietZone = 4;
+            const int modules = code->width + 2 * quietZone;
+            const int scale = qMax(1, QR_IMAGE_SIZE / modules);
+            const int dimension = modules * scale;
+            QImage qrImage(dimension, dimension, QImage::Format_RGB32);
             qrImage.fill(0xffffff);
-            unsigned char *p = code->data;
             for (int y = 0; y < code->width; y++)
             {
                 for (int x = 0; x < code->width; x++)
                 {
-                    qrImage.setPixel(x + 4, y + 4, ((*p & 1) ? 0x0 : 0xffffff));
-                    p++;
+                    if (code->data[y * code->width + x] & 1)
+                    {
+                        for (int dy = 0; dy < scale; dy++)
+                        {
+                            QRgb *line = reinterpret_cast<QRgb *>(qrImage.scanLine((y + quietZone) * scale + dy));
+                            for (int dx = 0; dx < scale; dx++)
+                                line[(x + quietZone) * scale + dx] = qRgb(0, 0, 0);
+                        }
+                    }
                 }
             }
             QRcode_free(code);
 
-            QImage qrAddrImage = QImage(QR_IMAGE_SIZE, QR_IMAGE_SIZE+20, QImage::Format_RGB32);
+            QImage qrAddrImage(QR_IMAGE_SIZE, QR_IMAGE_SIZE, QImage::Format_RGB32);
             qrAddrImage.fill(0xffffff);
             QPainter painter(&qrAddrImage);
-            painter.drawImage(0, 0, qrImage.scaled(QR_IMAGE_SIZE, QR_IMAGE_SIZE));
-            QFont font = GUIUtil::fixedPitchFont();
-            font.setPixelSize(fontSize);
-            painter.setFont(font);
-            QRect paddedRect = qrAddrImage.rect();
-            paddedRect.setHeight(QR_IMAGE_SIZE+12);
-            painter.drawText(paddedRect, Qt::AlignBottom|Qt::AlignCenter, info.address);
+            const int offset = (QR_IMAGE_SIZE - dimension) / 2;
+            painter.drawImage(offset, offset, qrImage);
             painter.end();
 
             ui->lblQRCode->setPixmap(QPixmap::fromImage(qrAddrImage));

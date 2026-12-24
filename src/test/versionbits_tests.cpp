@@ -254,27 +254,27 @@ BOOST_AUTO_TEST_CASE(versionbits_computeblockversion)
     checkVersion(secondChain, 0);
 }
 
-BOOST_AUTO_TEST_CASE(pq_regtest_activation)
+BOOST_AUTO_TEST_CASE(pq_is_active_immediately)
 {
-    const CChainParams& regtest = Params(CBaseChainParams::REGTEST);
-    const Consensus::Params& params = regtest.GetConsensus();
-    const auto deployment = Consensus::DEPLOYMENT_PQ;
-    const unsigned int period = params.nMinerConfirmationWindow;
-    const uint32_t signaling = VERSIONBITS_TOP_BITS | VersionBitsMask(params, deployment);
-    const int32_t time = regtest.GenesisBlock().nTime;
-    VersionBitsTester chain;
-    VersionBitsCache cache;
+    const std::string networks[] = {
+        CBaseChainParams::MAIN,
+        CBaseChainParams::TESTNET,
+        CBaseChainParams::REGTEST,
+    };
+    for (const std::string& network : networks) {
+        const Consensus::Params& params = Params(network).GetConsensus();
+        const auto deployment = Consensus::DEPLOYMENT_PQ;
+        VersionBitsCache cache;
+        VersionBitsTester chain;
 
-    chain.Mine(period - 1, time, VERSIONBITS_TOP_BITS);
-    BOOST_CHECK_EQUAL(VersionBitsState(chain.Tip(), params, deployment, cache), THRESHOLD_DEFINED);
-    chain.Mine(period, time, VERSIONBITS_TOP_BITS);
-    BOOST_CHECK_EQUAL(VersionBitsState(chain.Tip(), params, deployment, cache), THRESHOLD_STARTED);
-    chain.Mine(2 * period, time, signaling);
-    BOOST_CHECK_EQUAL(VersionBitsState(chain.Tip(), params, deployment, cache), THRESHOLD_LOCKED_IN);
-    chain.Mine(3 * period - 1, time, VERSIONBITS_TOP_BITS);
-    BOOST_CHECK_EQUAL(VersionBitsState(chain.Tip(), params, deployment, cache), THRESHOLD_LOCKED_IN);
-    chain.Mine(3 * period, time, VERSIONBITS_TOP_BITS);
-    BOOST_CHECK_EQUAL(VersionBitsState(chain.Tip(), params, deployment, cache), THRESHOLD_ACTIVE);
+        BOOST_CHECK_EQUAL(params.vDeployments[deployment].nStartTime, 0);
+        BOOST_CHECK(params.vDeployments[deployment].nTimeout > 0);
+        BOOST_CHECK_EQUAL(VersionBitsState(NULL, params, deployment, cache), THRESHOLD_ACTIVE);
+        chain.Mine(1, 0, VERSIONBITS_TOP_BITS);
+        BOOST_CHECK_EQUAL(VersionBitsState(chain.Tip(), params, deployment, cache), THRESHOLD_ACTIVE);
+        chain.Mine(100, 1000000, VERSIONBITS_TOP_BITS);
+        BOOST_CHECK_EQUAL(VersionBitsState(chain.Tip(), params, deployment, cache), THRESHOLD_ACTIVE);
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

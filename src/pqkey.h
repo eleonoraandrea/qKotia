@@ -44,6 +44,8 @@ public:
 };
 
 bool MLDSA44Available();
+/** Verify that the configured provider can generate, sign and verify ML-DSA-44. */
+bool MLDSA44SanityCheck();
 bool VerifyMLDSA44(const std::vector<unsigned char>& pubkey,
                    const uint256& hash,
                    const std::vector<unsigned char>& signature);

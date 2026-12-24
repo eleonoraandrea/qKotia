@@ -29,6 +29,7 @@ public:
     explicit BitcoinAmountField(QWidget *parent = 0);
 
     CAmount value(bool *value=0) const;
+    bool isEmpty() const;
     void setValue(const CAmount& value);
 
     /** Set single step in satoshis **/
