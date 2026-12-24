@@ -117,19 +117,26 @@ per-denomination progress, live status, stop button). **RPC**:
 
 ---
 
-## Previous release packages
+## Previous release packages and GitHub Releases
 
-The older packages under `releases/` are artifacts from the previous
-powpos2027 build, not 2.0.27 binaries. They are retained as historical
-reference. Experimental 2.0.27 builds are in `releases/2027-candidate/`
-and are not ready for distribution. The updated wallet candidates and critical
-fixes are in `releases/2027-candidate-wallet/`; the candidate with the Q rule
-active immediately from genesis is in
-`releases/2027-candidate-q-immediate/`; the newest candidate, with the
-redesigned dark UI and explicit Q address creation in Receive, is in
-`releases/2027-candidate-q-immediate-wallet/` (Linux Qt5/Qt6 tested, plus
-Windows and macOS headless cross builds not executed on their platforms). See
-its `BUILD-INFO.md` for exactly which tests and platforms were verified.
+The binary packages are published as GitHub Releases in the repository
+[`eleonoraandrea/qKotia`](https://github.com/eleonoraandrea/qKotia/releases).
+They remain experimental candidates, not production releases.
+
+| Release tag | Content |
+|---|---|
+| [`v2.0.27-candidate-q-immediate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate-wallet) | Newest candidate: Q rule active from genesis, redesigned wallet UI, explicit Q address creation in Receive; Linux Qt5/Qt6 and Windows/macOS headless cross builds |
+| [`v2.0.27-candidate-q-immediate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate) | Previous candidate with Q active from genesis |
+| [`v2.0.27-candidate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet) | Earlier wallet and critical-fix candidate (BIP9 scheduling) |
+| [`v2.0.27-candidate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate) | First 2.0.27 experimental candidate |
+| [`qKotia-2.027-linux-legacy`](https://github.com/eleonoraandrea/qKotia/releases/tag/qKotia-2.027-linux-legacy) | Historical qKotia 2.027 Linux x86_64 binaries |
+| [`powpos2027`](https://github.com/eleonoraandrea/qKotia/releases/tag/powpos2027) | Historical powpos2027 packages for Windows, macOS and Linux |
+
+Each release archive preserves the original binaries, checksums and
+documentation. The local `releases/` folder remains as historical reference and
+is not tracked directly in Git because binary files exceed the GitHub 100 MB
+per-file limit. See the newest candidate's `BUILD-INFO.md` (inside its archive)
+for exactly which tests and platforms were verified.
 
 ---
 
