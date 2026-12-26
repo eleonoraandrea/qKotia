@@ -83,17 +83,7 @@ int64_t UpdateTime(CBlock* pblock, const Consensus::Params& consensusParams, con
 // miner's coin base reward (POW)
 CAmount GetProofOfWorkReward()
 {
-    CAmount nSubsidy;
-    int nBlockHeight = chainActive.Height() + 1;
-
-    if (nBlockHeight == 1) {
-      CAmount nSubsidy = 100000 * COIN;
-    }
-    if (nBlockHeight != 1) {
-      CAmount nSubsidy = 100 * COIN;
-    }
-
-    return nSubsidy;
+    return GetProofOfWorkSubsidy();
 }
 
 int64_t GetMaxTransactionTime(CBlock* pblock)
@@ -157,10 +147,12 @@ CBlockTemplate* BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, in
         pblock->nVersion = GetArg("-blockversion", pblock->nVersion);
 
     pblock->nTime = GetAdjustedTime();
+    if (fProofOfStake && consensusParams.IsProtocolV2(pblock->nTime))
+        pblock->nTime &= ~consensusParams.nStakeTimestampMask;
 
     nLockTimeCutoff = pblock->GetBlockTime();
 
-    addPriorityTxs(pblock->GetBlockTime(), fProofOfStake);
+    addPriorityTxs(pblock->GetBlockTime());
     addPackageTxs();
 
     nLastBlockTx = nBlockTx;
@@ -178,7 +170,7 @@ CBlockTemplate* BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, in
     }
     else {
         coinbaseTx.vout[0].scriptPubKey = scriptPubKeyIn;
-        coinbaseTx.vout[0].nValue = nFees + GetProofOfWorkSubsidy();
+        coinbaseTx.vout[0].nValue = nFees + GetProofOfWorkSubsidy(nHeight);
     }
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
     pblock->vtx[0] = coinbaseTx;
@@ -250,6 +242,8 @@ bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& packa
     uint64_t nPotentialBlockSize = nBlockSize; // only used with fNeedSizeAccounting
     BOOST_FOREACH (const CTxMemPool::txiter it, package) {
         if (!IsFinalTx(it->GetTx(), nHeight, nLockTimeCutoff))
+            return false;
+        if ((int64_t)it->GetTx().nTime > nLockTimeCutoff)
             return false;
         uint64_t nTxSize = ::GetSerializeSize(it->GetTx(), SER_NETWORK, PROTOCOL_VERSION);
         if (nPotentialBlockSize + nTxSize >= nBlockMaxSize)
@@ -495,7 +489,7 @@ void BlockAssembler::addPackageTxs()
     }
 }
 
-void BlockAssembler::addPriorityTxs(int64_t nBlockTime, bool fProofOfStake)
+void BlockAssembler::addPriorityTxs(int64_t nBlockTime)
 {
     // How much of the block should be dedicated to high-priority transactions,
     // included regardless of the fees they pay
@@ -537,7 +531,7 @@ void BlockAssembler::addPriorityTxs(int64_t nBlockTime, bool fProofOfStake)
             continue;
         }
 
-        if (fProofOfStake && nBlockTime < (int64_t)iter->GetTx().nTime)
+        if (nBlockTime < (int64_t)iter->GetTx().nTime)
             continue;
 
         // If tx is dependent on other mempool txs which haven't yet been included
@@ -647,22 +641,34 @@ void ThreadStakeMiner(CWallet *pwallet, const CChainParams& chainparams)
         if (pwallet->HaveAvailableCoinsForStaking()) {
             int64_t nFees = 0;
             // First just create an empty block. No need to process transactions until we know we can create a block
-             std::unique_ptr<CBlockTemplate> pblocktemplate(BlockAssembler(Params()).CreateNewBlock(reservekey.reserveScript, &nFees, true));
-             if (!pblocktemplate.get())
-                  return;
+            std::unique_ptr<CBlockTemplate> pblocktemplate;
+            try {
+                pblocktemplate.reset(BlockAssembler(Params()).CreateNewBlock(reservekey.reserveScript, &nFees, true));
+            } catch (const std::exception& e) {
+                LogPrintf("ThreadStakeMiner: CreateNewBlock failed: %s\n", e.what());
+                MilliSleep(1000);
+                continue;
+            }
+            if (!pblocktemplate.get()) {
+                nLastCoinStakeSearchInterval = 0;
+                MilliSleep(1000);
+                continue;
+            }
 
-             CBlock *pblock = &pblocktemplate->block;
-             // Trying to sign a block
-             if (SignBlock(*pblock, *pwallet, nFees))
-             {
-                 // increase priority
-                 SetThreadPriority(THREAD_PRIORITY_ABOVE_NORMAL);
-                  // Sign the full block
-                 CheckStake(pblock, *pwallet, chainparams);
-                 // return back to low priority
-                 SetThreadPriority(THREAD_PRIORITY_LOWEST);
-                 MilliSleep(500);
-             }
+            CBlock *pblock = &pblocktemplate->block;
+            // Trying to sign a block
+            if (SignBlock(*pblock, *pwallet, nFees))
+            {
+                // increase priority
+                SetThreadPriority(THREAD_PRIORITY_ABOVE_NORMAL);
+                // Sign the full block
+                CheckStake(pblock, *pwallet, chainparams);
+                // return back to low priority
+                SetThreadPriority(THREAD_PRIORITY_LOWEST);
+                MilliSleep(500);
+            }
+        } else {
+            nLastCoinStakeSearchInterval = 0;
         }
         MilliSleep(nMinerSleep);
     }

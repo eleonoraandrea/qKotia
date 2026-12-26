@@ -217,6 +217,27 @@ void WalletFrame::usedReceivingAddresses()
         walletView->usedReceivingAddresses();
 }
 
+void WalletFrame::showWalletSeed()
+{
+    WalletView *walletView = currentWalletView();
+    if (walletView)
+        walletView->showWalletSeed();
+}
+
+void WalletFrame::createMultisigAddress()
+{
+    WalletView *walletView = currentWalletView();
+    if (walletView)
+        walletView->createMultisigAddress();
+}
+
+void WalletFrame::createQAddress()
+{
+    WalletView *walletView = currentWalletView();
+    if (walletView)
+        walletView->createQAddress();
+}
+
 WalletView *WalletFrame::currentWalletView()
 {
     return qobject_cast<WalletView*>(walletStack->currentWidget());

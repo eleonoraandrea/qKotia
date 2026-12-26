@@ -411,6 +411,7 @@ bool static ConnectSocketDirectly(const CService &addrConnect, SOCKET& hSocketRe
     SOCKET hSocket = socket(((struct sockaddr*)&sockaddr)->sa_family, SOCK_STREAM, IPPROTO_TCP);
     if (hSocket == INVALID_SOCKET)
         return false;
+    SetSocketCloseOnExec(hSocket);
 
     int set = 1;
 #ifdef SO_NOSIGPIPE
@@ -681,6 +682,17 @@ bool CloseSocket(SOCKET& hSocket)
 #endif
     hSocket = INVALID_SOCKET;
     return ret != SOCKET_ERROR;
+}
+
+void SetSocketCloseOnExec(SOCKET hSocket)
+{
+#ifdef WIN32
+    SetHandleInformation((HANDLE)hSocket, HANDLE_FLAG_INHERIT, 0);
+#else
+    int flags = fcntl(hSocket, F_GETFD);
+    if (flags != -1)
+        fcntl(hSocket, F_SETFD, flags | FD_CLOEXEC);
+#endif
 }
 
 bool SetSocketNonBlocking(SOCKET& hSocket, bool fNonBlocking)

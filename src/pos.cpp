@@ -71,17 +71,25 @@ bool CheckStakeBlockTimestamp(int64_t nTimeBlock)
 //
 bool CheckStakeKernelHash(const CBlockIndex* pindexPrev, unsigned int nBits, const CCoins* txPrev, const COutPoint& prevout, unsigned int nTimeTx, bool fPrintProofOfStake)
 {
+    if (!pindexPrev || !txPrev)
+        return error("CheckStakeKernelHash() : missing chain or transaction context");
+    if (prevout.n >= txPrev->vout.size() || txPrev->vout[prevout.n].IsNull())
+        return error("CheckStakeKernelHash() : prevout is unavailable");
     if (nTimeTx < txPrev->nTime)  // Transaction timestamp violation
         return error("CheckStakeKernelHash() : nTime violation");
 
     // Base target
     arith_uint256 bnTarget;
-    bnTarget.SetCompact(nBits);
+    bool fNegative = false;
+    bool fOverflow = false;
+    bnTarget.SetCompact(nBits, &fNegative, &fOverflow);
+    if (fNegative || fOverflow || bnTarget == 0)
+        return error("CheckStakeKernelHash() : invalid target bits");
 
     // Weighted target
     int64_t nValueIn = txPrev->vout[prevout.n].nValue;
-    if (nValueIn == 0)
-        return error("CheckStakeKernelHash() : nValueIn = 0");
+    if (nValueIn <= 0)
+        return error("CheckStakeKernelHash() : nValueIn <= 0");
     arith_uint256 bnWeight = arith_uint256(nValueIn);
     bnTarget *= bnWeight;
 
@@ -120,6 +128,9 @@ bool CheckStakeKernelHash(const CBlockIndex* pindexPrev, unsigned int nBits, con
 // Check kernel hash target and coinstake signature
 bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned int nBits, CValidationState &state)
 {
+    LOCK(cs_main);
+    if (!pindexPrev)
+        return state.DoS(100, error("CheckProofOfStake() : missing previous block index"));
     if (!tx.IsCoinStake())
         return error("CheckProofOfStake() : called on non-coinstake %s", tx.GetHash().ToString());
 
@@ -132,23 +143,28 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
     if (!GetTransaction(txin.prevout.hash, txPrev, Params().GetConsensus(), hashBlock, true))
        return state.DoS(100, error("CheckProofOfStake() : INFO: read txPrev failed"));  // previous transaction not in main chain, may occur during initial download
 
-    if (mapBlockIndex.count(hashBlock) == 0)
+    BlockMap::const_iterator miPrev = mapBlockIndex.find(hashBlock);
+    if (miPrev == mapBlockIndex.end() || !miPrev->second)
         return fDebug ? state.DoS(100, error("CheckProofOfStake() : read block failed")) : false; // unable to read block of previous transaction
+    const CBlockIndex* pindexPrevTx = miPrev->second;
 
     // Verify inputs
     if (txin.prevout.hash != txPrev.GetHash())
         return state.DoS(100, error("CheckProofOfStake() : coinstake input does not match previous output %s", txin.prevout.hash.GetHex()));
+    if (txin.prevout.n >= txPrev.vout.size() || txPrev.vout[txin.prevout.n].IsNull())
+        return state.DoS(100, error("CheckProofOfStake() : coinstake prevout is unavailable"));
 
     // Verify signature
     if (!VerifySignature(txPrev, tx, 0, SCRIPT_VERIFY_NONE, 0))
        return state.DoS(100, error("CheckProofOfStake() : VerifySignature failed on coinstake %s", tx.GetHash().ToString()));
 
     // Min age requirement
-    if (pindexPrev->nHeight + 1 - mapBlockIndex[hashBlock]->nHeight < Params().GetConsensus().nCoinbaseMaturity){
-        return state.DoS(100, error("CheckProofOfStake() : stake prevout is not mature, expecting %i and only matured to %i", Params().GetConsensus().nCoinbaseMaturity, pindexPrev->nHeight + 1 - mapBlockIndex[hashBlock]->nHeight));
+    if (pindexPrev->nHeight + 1 - pindexPrevTx->nHeight < Params().GetConsensus().nCoinbaseMaturity){
+        return state.DoS(100, error("CheckProofOfStake() : stake prevout is not mature, expecting %i and only matured to %i", Params().GetConsensus().nCoinbaseMaturity, pindexPrev->nHeight + 1 - pindexPrevTx->nHeight));
     }
 
-    if (!CheckStakeKernelHash(pindexPrev, nBits, new CCoins(txPrev, pindexPrev->nHeight), txin.prevout, tx.nTime, fDebug))
+    CCoins coins(txPrev, pindexPrev->nHeight);
+    if (!CheckStakeKernelHash(pindexPrev, nBits, &coins, txin.prevout, tx.nTime, fDebug))
        return state.DoS(1, error("CheckProofOfStake() : INFO: check kernel failed on coinstake %s", tx.GetHash().ToString())); // may occur during initial download or if behind on block chain sync
 
     return true;
@@ -175,6 +191,9 @@ bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTimeBloc
 
 bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, const COutPoint& prevout, const std::map<COutPoint, CStakeCache>& cache)
 {
+    LOCK(cs_main);
+    if (!pindexPrev)
+        return false;
     uint256 hashProofOfStake, targetProofOfStake;
     auto it=cache.find(prevout);
 
@@ -186,24 +205,19 @@ bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, co
             return false;
         }
 
-        if (mapBlockIndex.count(hashBlock) == 0) {
+        BlockMap::const_iterator miPrev = mapBlockIndex.find(hashBlock);
+        if (miPrev == mapBlockIndex.end() || !miPrev->second) {
             LogPrintf("CheckKernel() : could not find block of previous transaction %s\n", hashBlock.ToString());
             return false;
         }
 
-        if (pindexPrev->nHeight + 1 - mapBlockIndex[hashBlock]->nHeight < Params().GetConsensus().nCoinbaseMaturity){
+        if (pindexPrev->nHeight + 1 - miPrev->second->nHeight < Params().GetConsensus().nCoinbaseMaturity){
             LogPrintf("CheckKernel() : stake prevout is not mature in block %s\n", hashBlock.ToString());
             return false;
         }
 
-        //CheckStakeKernalHash needs a pointer to coins in order to be used to validate the chain on disk/memort
-        //Using a pointer in this context is not needed, but is required by the function. 
-        //Must ensure coins is deleted to prevent memory leak. 
-        CCoins* coins = new CCoins(txPrev, pindexPrev->nHeight);
-        bool result = CheckStakeKernelHash(pindexPrev, nBits, coins, prevout, nTime);
-        delete coins;
-
-        return result;
+        CCoins coins(txPrev, pindexPrev->nHeight);
+        return CheckStakeKernelHash(pindexPrev, nBits, &coins, prevout, nTime);
     } else {
         //found in cache
         const CStakeCache& stake = it->second;
@@ -214,18 +228,15 @@ bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, co
         }
         */
 
-        //CheckStakeKernalHash needs a pointer to coins in order to be used to validate the chain on disk/memort
-        //Using a pointer in this context is not needed, but is required by the function.
-        //Must ensure coins is deleted to prevent memory leak. 
-        CCoins* coins = new CCoins(stake.txPrev, pindexPrev->nHeight);
-        bool result = CheckStakeKernelHash(pindexPrev, nBits, coins, prevout, nTime);
-        delete coins;
-
-        return result;
+        CCoins coins(stake.txPrev, pindexPrev->nHeight);
+        return CheckStakeKernelHash(pindexPrev, nBits, &coins, prevout, nTime);
     }
 }
 
 void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevout, CBlockIndex* pindexPrev){
+    LOCK(cs_main);
+    if (!pindexPrev)
+        return;
     if(cache.find(prevout) != cache.end()){
         //already in cache
         return;
@@ -237,12 +248,13 @@ void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevo
         return;
     }
 
-    if (mapBlockIndex.count(hashBlock) == 0) {
+    BlockMap::const_iterator miPrev = mapBlockIndex.find(hashBlock);
+    if (miPrev == mapBlockIndex.end() || !miPrev->second) {
         LogPrintf("CacheKernel() : could not find block of previous transaction %s\n", hashBlock.ToString());
         return;
     }
 
-    if (pindexPrev->nHeight + 1 - mapBlockIndex[hashBlock]->nHeight < Params().GetConsensus().nCoinbaseMaturity){
+    if (pindexPrev->nHeight + 1 - miPrev->second->nHeight < Params().GetConsensus().nCoinbaseMaturity){
         LogPrintf("CheckKernel() : stake prevout is not mature in block %s\n", hashBlock.ToString());
         return;
     }

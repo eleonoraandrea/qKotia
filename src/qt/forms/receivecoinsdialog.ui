@@ -211,6 +211,19 @@ QTableView#recentRequestsView { background-color: transparent; border: none; }</
          </widget>
         </item>
         <item>
+         <widget class="QPushButton" name="createMultisigButton">
+          <property name="minimumSize"><size><width>170</width><height>38</height></size></property>
+          <property name="text"><string>New &amp;multisig address</string></property>
+          <property name="toolTip"><string>Create a new m-of-n P2SH multisig receiving address in this wallet and show its QR code.</string></property>
+          <property name="icon">
+           <iconset resource="../bitcoin.qrc">
+            <normaloff>:/icons/add</normaloff>:/icons/add</iconset>
+          </property>
+          <property name="iconSize"><size><width>18</width><height>18</height></size></property>
+          <property name="autoDefault"><bool>false</bool></property>
+         </widget>
+        </item>
+        <item>
          <widget class="QPushButton" name="receiveButton">
           <property name="minimumSize"><size><width>150</width><height>38</height></size></property>
           <property name="text"><string>Create &amp;request</string></property>

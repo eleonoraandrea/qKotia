@@ -32,11 +32,13 @@ AddressBookPage::AddressBookPage(const PlatformStyle *platformStyle, Mode mode, 
 
     if (!platformStyle->getImagesOnButtons()) {
         ui->newAddress->setIcon(QIcon());
+        ui->newQAddress->setIcon(QIcon());
         ui->copyAddress->setIcon(QIcon());
         ui->deleteAddress->setIcon(QIcon());
         ui->exportButton->setIcon(QIcon());
     } else {
         ui->newAddress->setIcon(platformStyle->SingleColorIcon(":/icons/add"));
+        ui->newQAddress->setIcon(platformStyle->SingleColorIcon(":/icons/quantum"));
         ui->copyAddress->setIcon(platformStyle->SingleColorIcon(":/icons/editcopy"));
         ui->deleteAddress->setIcon(platformStyle->SingleColorIcon(":/icons/remove"));
         ui->exportButton->setIcon(platformStyle->SingleColorIcon(":/icons/export"));
@@ -69,10 +71,12 @@ AddressBookPage::AddressBookPage(const PlatformStyle *platformStyle, Mode mode, 
     case SendingTab:
         ui->labelExplanation->setText(tr("These are your Kotia addresses for sending payments. Always check the amount and the receiving address before sending coins."));
         ui->deleteAddress->setVisible(true);
+        ui->newQAddress->setVisible(false);
         break;
     case ReceivingTab:
-        ui->labelExplanation->setText(tr("These are your Kotia addresses for receiving payments. It is recommended to use a new receiving address for each transaction."));
+        ui->labelExplanation->setText(tr("These are your Kotia addresses for receiving payments. It is recommended to use a new receiving address for each transaction. Q addresses use post-quantum ML-DSA-44 signatures."));
         ui->deleteAddress->setVisible(false);
+        ui->newQAddress->setVisible(true);
         break;
     }
 
@@ -197,6 +201,31 @@ void AddressBookPage::on_newAddress_clicked()
     {
         newAddressToSelect = dlg.getAddress();
     }
+}
+
+void AddressBookPage::on_newQAddress_clicked()
+{
+    if (!model)
+        return;
+    const QString address = model->addRow(AddressTableModel::ReceivePQ, QString(), QString());
+    if (address.isEmpty()) {
+        switch (model->getEditStatus()) {
+        case AddressTableModel::WALLET_UNLOCK_FAILURE:
+            QMessageBox::warning(this, windowTitle(),
+                tr("Unlock the wallet to generate a Q address."));
+            break;
+        case AddressTableModel::KEY_GENERATION_FAILURE:
+            QMessageBox::critical(this, windowTitle(),
+                tr("Unable to generate a Q address. Make sure ML-DSA-44 is available."));
+            break;
+        default:
+            QMessageBox::warning(this, windowTitle(),
+                tr("Unable to create a new Q address."));
+            break;
+        }
+        return;
+    }
+    newAddressToSelect = address;
 }
 
 void AddressBookPage::on_deleteAddress_clicked()

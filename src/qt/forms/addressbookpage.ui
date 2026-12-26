@@ -69,6 +69,23 @@
       </widget>
      </item>
      <item>
+      <widget class="QPushButton" name="newQAddress">
+       <property name="toolTip">
+        <string>Create a new ML-DSA-44 Quantum (Q) receiving address</string>
+       </property>
+       <property name="text">
+        <string>New &amp;Q Address</string>
+       </property>
+       <property name="icon">
+        <iconset resource="../bitcoin.qrc">
+         <normaloff>:/icons/quantum</normaloff>:/icons/quantum</iconset>
+       </property>
+       <property name="autoDefault">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QPushButton" name="copyAddress">
        <property name="toolTip">
         <string>Copy the currently selected address to the system clipboard</string>

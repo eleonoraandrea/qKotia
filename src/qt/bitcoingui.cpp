@@ -24,6 +24,7 @@
 #include "utilitydialog.h"
 
 #ifdef ENABLE_WALLET
+#include "walletdialogs.h"
 #include "walletframe.h"
 #include "walletmodel.h"
 #include "wallet/wallet.h"
@@ -119,6 +120,10 @@ BitcoinGUI::BitcoinGUI(const Config *cfg, const PlatformStyle *platformStyle, co
     openRPCConsoleAction(0),
     openAction(0),
     showHelpMessageAction(0),
+    newWalletAction(0),
+    createMultisigAction(0),
+    createQAddressAction(0),
+    walletSeedAction(0),
     trayIcon(0),
     trayIconMenu(0),
     notificator(0),
@@ -279,14 +284,14 @@ void BitcoinGUI::createActions()
     overviewAction->setStatusTip(tr("Show general overview of wallet"));
     overviewAction->setToolTip(overviewAction->statusTip());
     overviewAction->setCheckable(true);
-    overviewAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_1));
+    overviewAction->setShortcut(QKeySequence(QStringLiteral("Alt+1")));
     tabGroup->addAction(overviewAction);
 
     sendCoinsAction = new QAction(platformStyle->SingleColorIcon(":/icons/send"), tr("&Send"), this);
     sendCoinsAction->setStatusTip(tr("Send coins to a Kotia address"));
     sendCoinsAction->setToolTip(sendCoinsAction->statusTip());
     sendCoinsAction->setCheckable(true);
-    sendCoinsAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_2));
+    sendCoinsAction->setShortcut(QKeySequence(QStringLiteral("Alt+2")));
     tabGroup->addAction(sendCoinsAction);
 
     sendCoinsMenuAction = new QAction(platformStyle->TextColorIcon(":/icons/send"), sendCoinsAction->text(), this);
@@ -297,7 +302,7 @@ void BitcoinGUI::createActions()
     receiveCoinsAction->setStatusTip(tr("Request payments (generates QR codes and %1: URIs)").arg(GUIUtil::bitcoinURIScheme(*cfg)));
     receiveCoinsAction->setToolTip(receiveCoinsAction->statusTip());
     receiveCoinsAction->setCheckable(true);
-    receiveCoinsAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_3));
+    receiveCoinsAction->setShortcut(QKeySequence(QStringLiteral("Alt+3")));
     tabGroup->addAction(receiveCoinsAction);
 
     receiveCoinsMenuAction = new QAction(platformStyle->TextColorIcon(":/icons/receiving_addresses"), receiveCoinsAction->text(), this);
@@ -308,14 +313,14 @@ void BitcoinGUI::createActions()
     historyAction->setStatusTip(tr("Browse transaction history"));
     historyAction->setToolTip(historyAction->statusTip());
     historyAction->setCheckable(true);
-    historyAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_4));
+    historyAction->setShortcut(QKeySequence(QStringLiteral("Alt+4")));
     tabGroup->addAction(historyAction);
 
     coinJoinAction = new QAction(platformStyle->SingleColorIcon(":/icons/coinjoin"), tr("&CoinJoin"), this);
     coinJoinAction->setStatusTip(tr("Mix coins with CoinJoin for privacy"));
     coinJoinAction->setToolTip(coinJoinAction->statusTip());
     coinJoinAction->setCheckable(true);
-    coinJoinAction->setShortcut(QKeySequence(Qt::ALT + Qt::Key_5));
+    coinJoinAction->setShortcut(QKeySequence(QStringLiteral("Alt+5")));
     tabGroup->addAction(coinJoinAction);
 
 #ifdef ENABLE_WALLET
@@ -339,7 +344,7 @@ void BitcoinGUI::createActions()
 
     quitAction = new QAction(platformStyle->TextColorIcon(":/icons/quit"), tr("E&xit"), this);
     quitAction->setStatusTip(tr("Quit application"));
-    quitAction->setShortcut(QKeySequence(Qt::CTRL + Qt::Key_Q));
+    quitAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Q")));
     quitAction->setMenuRole(QAction::QuitRole);
     aboutAction = new QAction(tr("&About %1").arg(PACKAGE_NAME), this);
     aboutAction->setStatusTip(tr("Show information about %1").arg(tr(PACKAGE_NAME)));
@@ -388,6 +393,15 @@ void BitcoinGUI::createActions()
     showHelpMessageAction->setMenuRole(QAction::NoRole);
     showHelpMessageAction->setStatusTip(tr("Show the %1 help message to get a list with possible Kotia command-line options").arg(tr(PACKAGE_NAME)));
 
+    newWalletAction = new QAction(platformStyle->TextColorIcon(":/icons/add"), tr("&New Wallet..."), this);
+    newWalletAction->setStatusTip(tr("Create a new standard or multisig HD wallet from a recovery phrase"));
+    createMultisigAction = new QAction(platformStyle->TextColorIcon(":/icons/receiving_addresses"), tr("Create &Multisig Address..."), this);
+    createMultisigAction->setStatusTip(tr("Create an m-of-n P2SH multisig receiving address in this wallet"));
+    createQAddressAction = new QAction(platformStyle->TextColorIcon(":/icons/quantum"), tr("Create &Q Address Now..."), this);
+    createQAddressAction->setStatusTip(tr("Create a Quantum Q (ML-DSA-44) receiving address immediately"));
+    walletSeedAction = new QAction(platformStyle->TextColorIcon(":/icons/key"), tr("Show Wallet &Seed..."), this);
+    walletSeedAction->setStatusTip(tr("Display the HD master seed key for backup and recovery"));
+
     connect(quitAction, SIGNAL(triggered()), qApp, SLOT(quit()));
     connect(aboutAction, SIGNAL(triggered()), this, SLOT(aboutClicked()));
     connect(aboutQtAction, SIGNAL(triggered()), qApp, SLOT(aboutQt()));
@@ -411,11 +425,15 @@ void BitcoinGUI::createActions()
         connect(usedSendingAddressesAction, SIGNAL(triggered()), walletFrame, SLOT(usedSendingAddresses()));
         connect(usedReceivingAddressesAction, SIGNAL(triggered()), walletFrame, SLOT(usedReceivingAddresses()));
         connect(openAction, SIGNAL(triggered()), this, SLOT(openClicked()));
+        connect(newWalletAction, SIGNAL(triggered()), this, SLOT(newWalletClicked()));
+        connect(createMultisigAction, SIGNAL(triggered()), this, SLOT(createMultisigClicked()));
+        connect(createQAddressAction, SIGNAL(triggered()), this, SLOT(createQAddressClicked()));
+        connect(walletSeedAction, SIGNAL(triggered()), this, SLOT(showWalletSeedClicked()));
     }
 #endif // ENABLE_WALLET
 
-    new QShortcut(QKeySequence(Qt::ControlModifier | Qt::ShiftModifier | Qt::Key_C), this, SLOT(showDebugWindowActivateConsole()));
-    new QShortcut(QKeySequence(Qt::ControlModifier | Qt::ShiftModifier | Qt::Key_D), this, SLOT(showDebugWindow()));
+    new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")), this, SLOT(showDebugWindowActivateConsole()));
+    new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+D")), this, SLOT(showDebugWindow()));
 }
 
 void BitcoinGUI::createMenuBar()
@@ -432,8 +450,15 @@ void BitcoinGUI::createMenuBar()
     QMenu *file = appMenuBar->addMenu(tr("&File"));
     if(walletFrame)
     {
+        file->addAction(newWalletAction);
+        file->addAction(walletSeedAction);
+        file->addSeparator();
         file->addAction(openAction);
         file->addAction(backupWalletAction);
+        file->addSeparator();
+        file->addAction(createQAddressAction);
+        file->addAction(createMultisigAction);
+        file->addSeparator();
         file->addAction(signMessageAction);
         file->addAction(verifyMessageAction);
         file->addSeparator();
@@ -620,6 +645,9 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     usedSendingAddressesAction->setEnabled(enabled);
     usedReceivingAddressesAction->setEnabled(enabled);
     openAction->setEnabled(enabled);
+    createMultisigAction->setEnabled(enabled);
+    createQAddressAction->setEnabled(enabled);
+    walletSeedAction->setEnabled(enabled);
 }
 
 void BitcoinGUI::createTrayIcon(const NetworkStyle *networkStyle)
@@ -736,6 +764,31 @@ void BitcoinGUI::openClicked()
     {
         Q_EMIT receivedURI(dlg.getURI());
     }
+}
+
+void BitcoinGUI::newWalletClicked()
+{
+    CreateWalletDialog dlg(this);
+    if (dlg.exec() == QDialog::Accepted && !dlg.walletFile().isEmpty())
+        Q_EMIT createWalletRequested(dlg.walletFile());
+}
+
+void BitcoinGUI::createMultisigClicked()
+{
+    if (walletFrame)
+        walletFrame->createMultisigAddress();
+}
+
+void BitcoinGUI::createQAddressClicked()
+{
+    if (walletFrame)
+        walletFrame->createQAddress();
+}
+
+void BitcoinGUI::showWalletSeedClicked()
+{
+    if (walletFrame)
+        walletFrame->showWalletSeed();
 }
 
 void BitcoinGUI::gotoOverviewPage()

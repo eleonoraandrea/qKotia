@@ -485,7 +485,7 @@ bool EvalScript(vector<vector<unsigned char> >& stack, const CScript& script, un
                         valid = std::equal(keyHash.begin(), keyHash.end(), commitment.begin());
                     }
                     if (valid) {
-                        CScript scriptCode(pbegincodehash, pc);
+                        CScript scriptCode(pbegincodehash, pend);
                         valid = checker.CheckPQSig(signature, pubkey, scriptCode);
                     }
                     stack.push_back(valid ? vchTrue : vchFalse);

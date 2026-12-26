@@ -24,6 +24,16 @@
 
 CCoinJoin* pcoinjoin = NULL;
 
+namespace {
+bool IsCoinJoinInputScript(const CScript& scriptPubKey)
+{
+    txnouttype type;
+    std::vector<std::vector<unsigned char> > solutions;
+    return Solver(scriptPubKey, type, solutions) &&
+           (type == TX_PUBKEY || type == TX_PUBKEYHASH);
+}
+}
+
 CCoinJoin::CCoinJoin()
 {
     nTotalMixed = 0;
@@ -281,9 +291,19 @@ bool CCoinJoin::SignAndBroadcast(const uint256& sessionId, CWallet* wallet)
         if (prevouts[i].first.empty())
             continue;
         SignatureData sigdata;
-        ProduceSignature(
-            MutableTransactionSignatureCreator(wallet, &tx, i, prevouts[i].second, SIGHASH_ALL),
-            prevouts[i].first, sigdata);
+        if (!ProduceSignature(
+                MutableTransactionSignatureCreator(wallet, &tx, i, prevouts[i].second, SIGHASH_ALL),
+                prevouts[i].first, sigdata)) {
+            LogPrintf("CoinJoin: Failed to sign input %d for session %s\n",
+                      i, sessionId.ToString().substr(0, 8));
+            LOCK(cs_coinjoin);
+            auto it = mapSessions.find(sessionId);
+            if (it != mapSessions.end()) {
+                it->second.state = CJ_STATE_ERROR;
+                it->second.strError = "Signing failed";
+            }
+            return false;
+        }
         UpdateTransaction(tx, i, sigdata);
     }
 
@@ -358,6 +378,8 @@ bool CCoinJoin::SelectCoinsForDenomination(CWallet* wallet, CAmount denomination
     // Do NOT hold cs_coinjoin across the loop: GetOutpointRounds() takes it.
     for (const auto& out : available) {
         if (out.tx->vout[out.i].nValue != denomination)
+            continue;
+        if (!IsCoinJoinInputScript(out.tx->vout[out.i].scriptPubKey))
             continue;
 
         // Check if already mixed enough rounds
@@ -473,9 +495,18 @@ bool CCoinJoin::CreateCoinJoinTransaction(CWallet* wallet, CAmount denomination,
         return false;
     }
 
-    // Select coins
+    // Select coins. Only plain pay-to-pubkey / pay-to-pubkey-hash outputs are
+    // supported by the bounded 200-byte input fee estimate below; exclude Q,
+    // multisig and P2SH outputs instead of producing underfunded transactions.
     std::vector<COutput> vCoins;
     wallet->AvailableCoins(vCoins, !allowUnconfirmed, NULL, false);
+    std::vector<COutput> standardCoins;
+    standardCoins.reserve(vCoins.size());
+    for (const auto& out : vCoins) {
+        if (IsCoinJoinInputScript(out.tx->vout[out.i].scriptPubKey))
+            standardCoins.push_back(out);
+    }
+    vCoins.swap(standardCoins);
 
     CAmount totalValue = 0;
     CAmount totalWalletValue = 0;
@@ -831,6 +862,10 @@ int CCoinJoin::AutoMix(CWallet* wallet, CAmount denomination, int rounds, CAmoun
     // Track unconfirmed chain length to avoid mempool chain limit errors.
     // Each broadcast adds to the chain; confirmations reset it.
     int unconfirmedChainLength = 0;
+    auto getChainHeight = []() {
+        LOCK(cs_main);
+        return chainActive.Height();
+    };
 
     for (int round = 0; round < rounds; round++) {
         bool roundComplete = true;
@@ -846,7 +881,7 @@ int CCoinJoin::AutoMix(CWallet* wallet, CAmount denomination, int rounds, CAmoun
             // Before broadcasting, check if we're approaching the mempool chain limit.
             // If so, wait for confirmations to break the chain.
             if (unconfirmedChainLength >= COINJOIN_MAX_UNCONFIRMED_CHAIN) {
-                int startHeight = chainActive.Height();
+                int startHeight = getChainHeight();
                 SetStatus(strprintf("Waiting for confirmations (%d/%d tx unconfirmed)...", unconfirmedChainLength, COINJOIN_MAX_UNCONFIRMED_CHAIN));
                 LogPrintf("CoinJoin: AutoMix pausing - %d unconfirmed txs in chain, waiting for block confirmation\n", unconfirmedChainLength);
 
@@ -854,11 +889,12 @@ int CCoinJoin::AutoMix(CWallet* wallet, CAmount denomination, int rounds, CAmoun
                 bool confirmed = false;
                 for (int waitSec = 0; waitSec < 1800 && !fStopRequested; waitSec += 10) {
                     MilliSleep(10000);
-                    if (chainActive.Height() > startHeight) {
+                    int currentHeight = getChainHeight();
+                    if (currentHeight > startHeight) {
                         confirmed = true;
-                        int newBlocks = chainActive.Height() - startHeight;
+                        int newBlocks = currentHeight - startHeight;
                         LogPrintf("CoinJoin: AutoMix resumed after %d block(s) confirmed (height %d → %d)\n",
-                                  newBlocks, startHeight, chainActive.Height());
+                                  newBlocks, startHeight, currentHeight);
                         break;
                     }
                     // Update status periodically
@@ -917,7 +953,13 @@ int CCoinJoin::AutoMix(CWallet* wallet, CAmount denomination, int rounds, CAmoun
                 }
 
                 if (broadcastOk) {
-                    wallet->AddToWallet(wtxNew, true, NULL);
+                    if (!wallet->AddToWallet(wtxNew, false, NULL)) {
+                        SetStatus(strprintf("Mixing failed to save transaction %d/%d to wallet",
+                                            nCreated + 1, nLastTransactionsRequested));
+                        LogPrintf("CoinJoin: AutoMix transaction %d - wallet persistence failed\n", nCreated + 1);
+                        roundComplete = false;
+                        break;
+                    }
                     nCreated++;
                     {
                         LOCK(cs_coinjoin);
@@ -930,17 +972,18 @@ int CCoinJoin::AutoMix(CWallet* wallet, CAmount denomination, int rounds, CAmoun
                     SetStatus(strprintf("Mixing transaction %d/%d broadcast (%d unconfirmed)", nCreated, nLastTransactionsRequested, unconfirmedChainLength));
                 } else if (chainTooLong) {
                     // Mempool chain limit hit — wait for confirmations and retry this chunk
-                    int startHeight = chainActive.Height();
+                    int startHeight = getChainHeight();
                     SetStatus("Mempool chain full, waiting for confirmation...");
                     LogPrintf("CoinJoin: AutoMix hit mempool chain limit, waiting for block confirmation\n");
 
                     bool confirmed = false;
                     for (int waitSec = 0; waitSec < 1800 && !fStopRequested; waitSec += 10) {
                         MilliSleep(10000);
-                        if (chainActive.Height() > startHeight) {
+                        int currentHeight = getChainHeight();
+                        if (currentHeight > startHeight) {
                             confirmed = true;
                             LogPrintf("CoinJoin: AutoMix resumed after block confirmed (height %d → %d)\n",
-                                      startHeight, chainActive.Height());
+                                      startHeight, currentHeight);
                             break;
                         }
                         SetStatus(strprintf("Waiting for block to clear mempool chain... (%ds)", waitSec));
@@ -1037,6 +1080,8 @@ double CCoinJoin::GetMixingProgress(CWallet* wallet, CAmount denomination)
     int nMixed = 0;
 
     for (const auto& out : vCoins) {
+        if (!IsCoinJoinInputScript(out.tx->vout[out.i].scriptPubKey))
+            continue;
         CAmount val = out.tx->vout[out.i].nValue;
         // Coins big enough to count toward this denomination's mixing pool
         if (val >= denomination) {
@@ -1065,6 +1110,8 @@ CAmount CCoinJoin::SuggestDenomination(CWallet* wallet, bool allowUnconfirmed) c
     CAmount maxCoinValue = 0;
     CAmount totalValue = 0;
     for (const auto& out : vCoins) {
+        if (!IsCoinJoinInputScript(out.tx->vout[out.i].scriptPubKey))
+            continue;
         totalValue += out.tx->vout[out.i].nValue;
         if (out.tx->vout[out.i].nValue > maxCoinValue) {
             maxCoinValue = out.tx->vout[out.i].nValue;
@@ -1098,6 +1145,8 @@ std::pair<CAmount, int> CCoinJoin::GetAvailableBalance(CWallet* wallet, bool all
     CAmount total = 0;
     int count = 0;
     for (const auto& out : vCoins) {
+        if (!IsCoinJoinInputScript(out.tx->vout[out.i].scriptPubKey))
+            continue;
         total += out.tx->vout[out.i].nValue;
         count++;
     }

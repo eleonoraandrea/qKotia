@@ -23,9 +23,11 @@
 #include "primitives/transaction.h"
 #include "script/script.h"
 #include "script/sign.h"
+#include "script/standard.h"
 #include "timedata.h"
 #include "txmempool.h"
 #include "util.h"
+#include "utilstrencodings.h"
 #include "ui_interface.h"
 #include "utilmoneystr.h"
 
@@ -49,6 +51,14 @@ const uint32_t BIP32_HARDENED_KEY_LIMIT = 0x80000000;
 
 static int64_t GetStakeCombineThreshold() { return 500 * COIN; }
 static int64_t GetStakeSplitThreshold() { return 2 * GetStakeCombineThreshold(); }
+
+static bool IsP2PKOrP2PKHScript(const CScript& scriptPubKey)
+{
+    txnouttype type;
+    vector<vector<unsigned char> > solutions;
+    return Solver(scriptPubKey, type, solutions) &&
+           (type == TX_PUBKEY || type == TX_PUBKEYHASH);
+}
 
 /**
  * Fees smaller than this (in satoshi) are considered zero fee (for transaction creation)
@@ -170,6 +180,8 @@ bool CWallet::GenerateNewPQKey(CPQKeyID& keyID)
     LOCK2(cs_main, cs_wallet);
     if (VersionBitsTipState(Params().GetConsensus(), Consensus::DEPLOYMENT_PQ) != THRESHOLD_ACTIVE ||
         !MLDSA44Available())
+        return false;
+    if (IsCrypted() && IsLocked())
         return false;
 
     CPQKey key;
@@ -668,8 +680,9 @@ void CWallet::AvailableCoinsForStaking(std::vector<COutput>& vCoins) const
 
             for (unsigned int i = 0; i < pcoin->vout.size(); i++) {
                 isminetype mine = IsMine(pcoin->vout[i]);
-                if (!(IsSpent(wtxid, i)) && mine != ISMINE_NO &&
-                    !IsLockedCoin((*it).first, i) && (pcoin->vout[i].nValue > 0))
+                if (!(IsSpent(wtxid, i)) && (mine & ISMINE_SPENDABLE) != ISMINE_NO &&
+                    !IsLockedCoin((*it).first, i) && (pcoin->vout[i].nValue > 0) &&
+                    IsP2PKOrP2PKHScript(pcoin->vout[i].scriptPubKey))
                     vCoins.push_back(COutput(pcoin, i, nDepth,
                                              ((mine & ISMINE_SPENDABLE) != ISMINE_NO) ||
                                              (mine & ISMINE_WATCH_SOLVABLE) != ISMINE_NO,
@@ -728,7 +741,13 @@ bool CWallet::SelectCoinsForStaking(CAmount& nTargetValue, std::set<std::pair<co
 
 bool CWallet::CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int64_t nSearchInterval, CAmount& nFees, CMutableTransaction& tx, CKey& key)
 {
-    CBlockIndex* pindexPrev = pindexBestHeader;
+    CBlockIndex* pindexPrev = NULL;
+    {
+        LOCK(cs_main);
+        pindexPrev = chainActive.Tip();
+    }
+    if (!pindexPrev)
+        return false;
     arith_uint256 bnTargetPerCoinDay;
     bnTargetPerCoinDay.SetCompact(nBits);
 
@@ -780,9 +799,14 @@ bool CWallet::CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int
     CScript scriptPubKeyKernel;
     BOOST_FOREACH(const PAIRTYPE(const CWalletTx*, unsigned int)& pcoin, setCoins)
     {
+        {
+            LOCK(cs_main);
+            if (chainActive.Tip() != pindexPrev)
+                return false;
+        }
         static int nMaxStakeSearchInterval = 60;
         bool fKernelFound = false;
-        for (unsigned int n=0; n<min(nSearchInterval,(int64_t)nMaxStakeSearchInterval) && !fKernelFound && pindexPrev == pindexBestHeader; n++)
+        for (unsigned int n=0; n<min(nSearchInterval,(int64_t)nMaxStakeSearchInterval) && !fKernelFound; n++)
         {
             boost::this_thread::interruption_point();
             // Search backward in time from the given txNew timestamp
@@ -1023,7 +1047,7 @@ int64_t CWallet::IncOrderPosNext(CWalletDB *pwalletdb)
     int64_t nRet = nOrderPosNext++;
     if (pwalletdb) {
         pwalletdb->WriteOrderPosNext(nOrderPosNext);
-    } else {
+    } else if (fFileBacked) {
         CWalletDB(strWalletFile).WriteOrderPosNext(nOrderPosNext);
     }
     return nRet;
@@ -1133,6 +1157,12 @@ bool CWallet::AddToWallet(const CWalletTx& wtxIn, bool fFromLoadWallet, CWalletD
     else
     {
         LOCK(cs_wallet);
+        CWalletDB* pwalletdbLocal = pwalletdb;
+        bool fOwnWalletDB = false;
+        if (fFileBacked && !pwalletdbLocal) {
+            pwalletdbLocal = new CWalletDB(strWalletFile, "r+");
+            fOwnWalletDB = true;
+        }
         // Inserts only if not already there, returns tx inserted or tx found
         pair<map<uint256, CWalletTx>::iterator, bool> ret = mapWallet.insert(make_pair(hash, wtxIn));
         CWalletTx& wtx = (*ret.first).second;
@@ -1141,7 +1171,7 @@ bool CWallet::AddToWallet(const CWalletTx& wtxIn, bool fFromLoadWallet, CWalletD
         if (fInsertedNew)
         {
             wtx.nTimeReceived = GetAdjustedTime();
-            wtx.nOrderPos = IncOrderPosNext(pwalletdb);
+            wtx.nOrderPos = IncOrderPosNext(pwalletdbLocal);
             wtxOrdered.insert(make_pair(wtx.nOrderPos, TxPair(&wtx, (CAccountingEntry*)0)));
 
             wtx.nTimeSmart = wtx.nTimeReceived;
@@ -1224,8 +1254,13 @@ bool CWallet::AddToWallet(const CWalletTx& wtxIn, bool fFromLoadWallet, CWalletD
         // Write to disk when the wallet has a backing file. In-memory wallets
         // keep the transaction only in mapWallet.
         if ((fInsertedNew || fUpdated) && fFileBacked)
-            if (!pwalletdb || !pwalletdb->WriteTx(wtx))
+            if (!pwalletdbLocal || !pwalletdbLocal->WriteTx(wtx)) {
+                if (fOwnWalletDB)
+                    delete pwalletdbLocal;
                 return false;
+            }
+        if (fOwnWalletDB)
+            delete pwalletdbLocal;
 
         // Break debit/credit balance caches:
         wtx.MarkDirty();
@@ -1538,6 +1573,91 @@ CPubKey CWallet::GenerateNewHDMasterKey()
     }
 
     return pubkey;
+}
+
+bool CWallet::InitializeHDMasterKey(const CKey& key)
+{
+    if (!key.IsValid())
+        return false;
+    CPubKey pubkey = key.GetPubKey();
+    if (!key.VerifyPubKey(pubkey))
+        return false;
+
+    int64_t nCreationTime = GetTime();
+    CKeyMetadata metadata(nCreationTime);
+    metadata.hdKeypath     = "m";
+    metadata.hdMasterKeyID = pubkey.GetID();
+
+    {
+        LOCK(cs_wallet);
+        mapKeyMetadata[pubkey.GetID()] = metadata;
+        if (!AddKeyPubKey(key, pubkey))
+            return false;
+    }
+    return SetHDMasterKey(pubkey);
+}
+
+bool CWallet::CreateMultisigAddress(int nRequired, int nKeys, const std::string& label,
+                                    std::string& addressOut, std::string& redeemScriptHex,
+                                    std::string& error)
+{
+    addressOut.clear();
+    redeemScriptHex.clear();
+    error.clear();
+    if (nKeys < 2 || nKeys > 7) {
+        error = "Multisig addresses must use between 2 and 7 keys";
+        return false;
+    }
+    if (nRequired < 1 || nRequired > nKeys) {
+        error = "Required signatures must be between 1 and the total number of keys";
+        return false;
+    }
+    if (IsLocked()) {
+        error = "Unlock the wallet to create a multisig address";
+        return false;
+    }
+
+    try {
+        std::vector<CPubKey> keys;
+        keys.reserve(nKeys);
+        for (int i = 0; i < nKeys; ++i) {
+            CPubKey key;
+            {
+                LOCK(cs_wallet);
+                key = GenerateNewKey();
+            }
+            if (!key.IsValid()) {
+                error = "Unable to generate multisig key";
+                return false;
+            }
+            keys.push_back(key);
+        }
+
+        CScript redeemScript = GetScriptForMultisig(nRequired, keys);
+        if (redeemScript.size() > MAX_SCRIPT_ELEMENT_SIZE) {
+            error = "Multisig redeem script is too large";
+            return false;
+        }
+        if (!AddCScript(redeemScript)) {
+            error = "Unable to store multisig redeem script";
+            return false;
+        }
+
+        CScriptID scriptID(redeemScript);
+        std::string strLabel = label.empty()
+            ? strprintf("%d-of-%d multisig", nRequired, nKeys)
+            : label;
+        if (!SetAddressBook(scriptID, strLabel, "receive")) {
+            error = "Unable to store multisig address in wallet";
+            return false;
+        }
+        addressOut = EncodeDestination(scriptID);
+        redeemScriptHex = HexStr(redeemScript);
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
 }
 
 bool CWallet::SetHDMasterKey(const CPubKey& pubkey)
@@ -4357,9 +4477,12 @@ bool CWallet::CreateStealthPayment(const CStealthAddress& stealthAddr, CAmount n
 
         const CScript& scriptPubKey = wtx.vout[outpoint.n].scriptPubKey;
         SignatureData sigdata;
-        ProduceSignature(
-            MutableTransactionSignatureCreator(this, &tx, i, wtx.vout[outpoint.n].nValue, SIGHASH_ALL),
-            scriptPubKey, sigdata);
+        if (!ProduceSignature(
+                MutableTransactionSignatureCreator(this, &tx, i, wtx.vout[outpoint.n].nValue, SIGHASH_ALL),
+                scriptPubKey, sigdata)) {
+            strFailReason = "Failed to sign stealth payment input";
+            return false;
+        }
         UpdateTransaction(tx, i, sigdata);
     }
 

@@ -8,6 +8,7 @@
 using namespace boost::placeholders;
 
 #include "addresstablemodel.h"
+#include "base58.h"
 #include "guiconstants.h"
 #include "guiutil.h"
 #include "paymentserver.h"
@@ -19,6 +20,7 @@ using namespace boost::placeholders;
 #include "main.h"
 #include "miner.h"
 #include "pqkey.h"
+#include "utilstrencodings.h"
 #include "sync.h"
 #include "ui_interface.h"
 #include "util.h"
@@ -280,6 +282,81 @@ void WalletModel::updateWatchOnlyFlag(bool fHaveWatchonly)
 }
 
 bool WalletModel::validateAddress(const QString &address) { return IsValidDestinationString(address.toStdString()); }
+
+bool WalletModel::generateNewPQAddress(const QString &label, QString &addressOut, QString &errorOut)
+{
+    addressOut.clear();
+    errorOut.clear();
+    if (!isPQReceivingEnabled()) {
+        errorOut = tr("Q addresses are unavailable. Make sure ML-DSA-44 is available and the Q rule is active.");
+        return false;
+    }
+    UnlockContext ctx = requestUnlock();
+    if (!ctx.isValid()) {
+        errorOut = tr("Unlock the wallet to generate a Q address.");
+        return false;
+    }
+    CPQKeyID keyID;
+    if (!wallet->GenerateNewPQKey(keyID)) {
+        errorOut = tr("Unable to generate a Q address key.");
+        return false;
+    }
+    const QString strLabel = label.trimmed().isEmpty() ? tr("Quantum Q") : label.trimmed();
+    if (!wallet->SetAddressBook(keyID, strLabel.toStdString(), "receive")) {
+        errorOut = tr("Unable to store the Q address in the wallet.");
+        return false;
+    }
+    addressOut = QString::fromStdString(EncodeDestination(keyID));
+    return true;
+}
+
+bool WalletModel::createMultisigAddress(int nRequired, int nKeys, const QString &label,
+                                        QString &addressOut, QString &redeemScriptOut, QString &errorOut)
+{
+    addressOut.clear();
+    redeemScriptOut.clear();
+    errorOut.clear();
+    UnlockContext ctx = requestUnlock();
+    if (!ctx.isValid()) {
+        errorOut = tr("Unlock the wallet to create a multisig address.");
+        return false;
+    }
+    std::string address, redeemScript, error;
+    if (!wallet->CreateMultisigAddress(nRequired, nKeys, label.trimmed().toStdString(),
+                                       address, redeemScript, error)) {
+        errorOut = QString::fromStdString(error);
+        return false;
+    }
+    addressOut = QString::fromStdString(address);
+    redeemScriptOut = QString::fromStdString(redeemScript);
+    return true;
+}
+
+bool WalletModel::getHDSeed(QString &wifOut, QString &hexOut, QString &errorOut)
+{
+    wifOut.clear();
+    hexOut.clear();
+    errorOut.clear();
+    UnlockContext ctx = requestUnlock();
+    if (!ctx.isValid()) {
+        errorOut = tr("Unlock the wallet to display its master key.");
+        return false;
+    }
+    LOCK(wallet->cs_wallet);
+    if (!wallet->IsHDEnabled()) {
+        errorOut = tr("This wallet does not use an HD master key.");
+        return false;
+    }
+    CKey key;
+    if (!wallet->GetKey(wallet->GetHDChain().masterKeyID, key) || !key.IsValid()) {
+        errorOut = tr("Unable to read the HD master key from the wallet.");
+        return false;
+    }
+    CBitcoinSecret secret(key);
+    wifOut = QString::fromStdString(secret.ToString());
+    hexOut = QString::fromStdString(HexStr(key.begin(), key.end()));
+    return true;
+}
 
 WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransaction &transaction, const CCoinControl *coinControl)
 {

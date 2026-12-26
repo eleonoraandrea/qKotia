@@ -11,6 +11,14 @@
 #include "wallet/wallet.h"
 #include "wallet/walletdb.h"
 #include "wallet/crypter.h"
+#include "wallet/walletseed.h"
+#include "base58.h"
+#include "dstencode.h"
+#include "key.h"
+#include "utilstrencodings.h"
+#include "policy/policy.h"
+#include "script/sign.h"
+#include "script/interpreter.h"
 
 #include <boost/test/unit_test.hpp>
 
@@ -188,6 +196,186 @@ BOOST_AUTO_TEST_CASE(pq_key_walletdb_round_trip) {
     BOOST_REQUIRE(restored.GetPubKey(restoredPubkey));
     BOOST_CHECK_EQUAL_COLLECTIONS(pubkey.begin(), pubkey.end(),
                                   restoredPubkey.begin(), restoredPubkey.end());
+}
+
+BOOST_AUTO_TEST_CASE(bip39_mnemonic_vectors_and_validation) {
+    const std::string vectorMnemonic =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    std::string normalized, error;
+    BOOST_REQUIRE_MESSAGE(walletseed::ValidateMnemonic(vectorMnemonic, normalized, error), error);
+    BOOST_CHECK_EQUAL(normalized, vectorMnemonic);
+
+    std::vector<unsigned char> seed;
+    BOOST_REQUIRE_MESSAGE(walletseed::DeriveSeed(normalized, "TREZOR", seed, error), error);
+    BOOST_CHECK_EQUAL(HexStr(seed),
+        "c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04");
+
+    // Whitespace and upper-case input normalize to the canonical phrase.
+    std::string noisy = "  ABANDON abandon\tabandon abandon abandon abandon abandon abandon abandon abandon abandon ABOUT \n";
+    BOOST_REQUIRE_MESSAGE(walletseed::ValidateMnemonic(noisy, normalized, error), error);
+    BOOST_CHECK_EQUAL(normalized, vectorMnemonic);
+
+    // A wrong checksum must be rejected.
+    std::string bad = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
+    BOOST_CHECK(!walletseed::ValidateMnemonic(bad, normalized, error));
+    BOOST_CHECK(error.find("checksum") != std::string::npos);
+
+    std::string generated;
+    BOOST_REQUIRE_MESSAGE(walletseed::GenerateMnemonic(12, generated, error), error);
+    BOOST_REQUIRE_MESSAGE(walletseed::ValidateMnemonic(generated, normalized, error), error);
+    BOOST_REQUIRE_MESSAGE(walletseed::GenerateMnemonic(24, generated, error), error);
+    BOOST_REQUIRE_MESSAGE(walletseed::ValidateMnemonic(generated, normalized, error), error);
+
+    std::string walletName;
+    BOOST_REQUIRE_MESSAGE(walletseed::ValidateWalletFileName("my_wallet-1", walletName, error), error);
+    BOOST_CHECK_EQUAL(walletName, "my_wallet-1.dat");
+    BOOST_CHECK(!walletseed::ValidateWalletFileName("../escape.dat", walletName, error));
+    BOOST_CHECK(!walletseed::ValidateWalletFileName("sub/wallet.dat", walletName, error));
+}
+
+BOOST_AUTO_TEST_CASE(seed_wallet_creation_multisig_and_restore) {
+    const std::string mnemonic =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    std::string primary, qAddress, redeemScript, error;
+    bool fromMasterKey = false;
+    BOOST_REQUIRE_MESSAGE(walletseed::CreateWallet(
+        "seed_standard_1.dat", mnemonic, 0, 0, true,
+        primary, qAddress, redeemScript, fromMasterKey, error), error);
+    BOOST_CHECK(!primary.empty());
+    BOOST_CHECK(!qAddress.empty());
+    BOOST_CHECK(redeemScript.empty());
+    BOOST_CHECK(!fromMasterKey);
+
+    CWallet loadedPrimary("seed_standard_1.dat");
+    bool fFirstRun = true;
+    BOOST_REQUIRE_EQUAL(loadedPrimary.LoadWallet(fFirstRun), DB_LOAD_OK);
+    BOOST_CHECK(!fFirstRun);
+    BOOST_CHECK(loadedPrimary.IsHDEnabled());
+    BOOST_CHECK_EQUAL(IsMine(loadedPrimary, DecodeDestination(primary)), ISMINE_SPENDABLE);
+    BOOST_CHECK_EQUAL(IsMine(loadedPrimary, DecodeDestination(qAddress)), ISMINE_SPENDABLE);
+
+    // Same mnemonic deterministically restores the same primary key.
+    std::string primary2, qAddress2, redeemScript2;
+    BOOST_REQUIRE_MESSAGE(walletseed::CreateWallet(
+        "seed_standard_2.dat", mnemonic, 0, 0, false,
+        primary2, qAddress2, redeemScript2, fromMasterKey, error), error);
+    BOOST_CHECK_EQUAL(primary, primary2);
+    BOOST_CHECK(qAddress2.empty());
+
+    // Export the wallet HD master key as WIF/hex and restore from it.
+    CKey masterKey;
+    BOOST_REQUIRE(loadedPrimary.GetKey(loadedPrimary.GetHDChain().masterKeyID, masterKey));
+    CBitcoinSecret encodedMaster(masterKey);
+    const std::string wif = encodedMaster.ToString();
+    const std::string masterHex = HexStr(masterKey.begin(), masterKey.end());
+    BOOST_REQUIRE(!wif.empty());
+    BOOST_REQUIRE_EQUAL(masterHex.size(), 64U);
+
+    std::string primary3, qAddress3, redeemScript3;
+    BOOST_REQUIRE_MESSAGE(walletseed::CreateWallet(
+        "seed_standard_wif.dat", wif, 0, 0, false,
+        primary3, qAddress3, redeemScript3, fromMasterKey, error), error);
+    BOOST_CHECK(fromMasterKey);
+    BOOST_CHECK_EQUAL(primary, primary3);
+
+    std::string primary4, qAddress4, redeemScript4;
+    BOOST_REQUIRE_MESSAGE(walletseed::CreateWallet(
+        "seed_standard_hex.dat", masterHex, 0, 0, false,
+        primary4, qAddress4, redeemScript4, fromMasterKey, error), error);
+    BOOST_CHECK(fromMasterKey);
+    BOOST_CHECK_EQUAL(primary, primary4);
+
+    // Multisig wallets derive all keys from the same recovery phrase and
+    // expose a spendable P2SH address plus the redeem script.
+    std::string msPrimary, msQ, msRedeem;
+    BOOST_REQUIRE_MESSAGE(walletseed::CreateWallet(
+        "seed_multisig_1.dat", mnemonic, 2, 3, true,
+        msPrimary, msQ, msRedeem, fromMasterKey, error), error);
+    BOOST_CHECK(!msPrimary.empty());
+    BOOST_CHECK(!msQ.empty());
+    BOOST_CHECK(!msRedeem.empty());
+    BOOST_CHECK(DecodeDestination(msPrimary).which() == CTxDestination(CScriptID()).which());
+
+    CWallet loadedMs("seed_multisig_1.dat");
+    fFirstRun = true;
+    BOOST_REQUIRE_EQUAL(loadedMs.LoadWallet(fFirstRun), DB_LOAD_OK);
+    BOOST_CHECK(!fFirstRun);
+    BOOST_CHECK_EQUAL(IsMine(loadedMs, DecodeDestination(msPrimary)), ISMINE_SPENDABLE);
+    BOOST_CHECK_EQUAL(IsMine(loadedMs, DecodeDestination(msQ)), ISMINE_SPENDABLE);
+    CTxDestination msDest = DecodeDestination(msPrimary);
+    CScriptID scriptId = boost::get<CScriptID>(msDest);
+    CScript loadedScript;
+    BOOST_REQUIRE(loadedMs.GetCScript(scriptId, loadedScript));
+    BOOST_CHECK_EQUAL(HexStr(loadedScript), msRedeem);
+
+    // The stored multisig keys can sign a P2SH spend valid under standard flags.
+    {
+        const CScript msScriptPubKey = GetScriptForDestination(msDest);
+        CMutableTransaction spend;
+        spend.vin.resize(1);
+        spend.vin[0].prevout = COutPoint(uint256S("01"), 0);
+        spend.vout.push_back(CTxOut(COIN - 10000, CScript() << OP_TRUE));
+        BOOST_REQUIRE(SignSignature(loadedMs, msScriptPubKey, spend, 0, COIN, SIGHASH_ALL));
+        const CTransaction spendConst(spend);
+        BOOST_CHECK(VerifyScript(spend.vin[0].scriptSig, msScriptPubKey,
+                                 STANDARD_SCRIPT_VERIFY_FLAGS,
+                                 TransactionSignatureChecker(&spendConst, 0, COIN)));
+    }
+
+    std::string msPrimary2, msQ2, msRedeem2;
+    BOOST_REQUIRE_MESSAGE(walletseed::CreateWallet(
+        "seed_multisig_2.dat", mnemonic, 2, 3, false,
+        msPrimary2, msQ2, msRedeem2, fromMasterKey, error), error);
+    BOOST_CHECK_EQUAL(msPrimary, msPrimary2);
+    BOOST_CHECK_EQUAL(msRedeem, msRedeem2);
+    BOOST_CHECK_EQUAL(IsMine(loadedMs, DecodeDestination(msPrimary2)), ISMINE_SPENDABLE);
+
+    // Invalid multisig parameters must fail cleanly before creating a wallet.
+    std::string failPrimary, failQ, failRedeem;
+    BOOST_CHECK(!walletseed::CreateWallet(
+        "seed_invalid_ms.dat", mnemonic, 4, 3, false,
+        failPrimary, failQ, failRedeem, fromMasterKey, error));
+    BOOST_CHECK(!walletseed::CreateWallet(
+        "seed_invalid_phrase.dat", "not a valid recovery phrase", 0, 0, false,
+        failPrimary, failQ, failRedeem, fromMasterKey, error));
+}
+
+BOOST_AUTO_TEST_CASE(add_to_wallet_without_db_handle_persists) {
+    const fs::path dir = pathTemp / "add_to_wallet_without_db_handle_persists";
+    BOOST_REQUIRE(fs::create_directory(dir));
+    const std::string walletFile = (dir / "wallet.dat").string();
+    {
+        CWalletDB createWallet(walletFile, "cr+");
+    }
+
+    CWallet sourceWallet(walletFile);
+    CMutableTransaction mtx;
+    mtx.nTime = 123456;
+    mtx.vin.resize(1);
+    mtx.vin[0].prevout = COutPoint(uint256S("01"), 0);
+    mtx.vout.push_back(CTxOut(COIN, CScript() << OP_TRUE));
+    CWalletTx wtx(&sourceWallet, mtx);
+
+    // CoinJoin calls AddToWallet with a NULL CWalletDB pointer. The wallet is
+    // file-backed, so the transaction must still be written and survive reload.
+    BOOST_REQUIRE(sourceWallet.AddToWallet(wtx, false, NULL));
+    const uint256 hash = wtx.GetHash();
+
+    CWalletDB walletdb(walletFile, "r+");
+    std::unique_ptr<PQWallet> loaded = LoadWallet(&walletdb);
+    BOOST_CHECK_EQUAL(loaded->mapWallet.count(hash), 1U);
+}
+
+BOOST_AUTO_TEST_CASE(invalid_pq_key_rejected) {
+    auto walletdb = TmpDB(pathTemp, "invalid_pq_key_rejected");
+    CPQKey key = MakePQTestKey();
+    std::vector<unsigned char> pubkey;
+    BOOST_REQUIRE(key.GetPubKey(pubkey));
+    CPQSeed mismatched = key.GetSeed();
+    mismatched[0] ^= 1;
+    BOOST_CHECK(!walletdb->WritePQKey(pubkey, mismatched));
+    BOOST_CHECK(walletdb->WritePQKey(pubkey, key.GetSeed()));
 }
 
 BOOST_AUTO_TEST_CASE(crypted_pq_key_walletdb_round_trip) {

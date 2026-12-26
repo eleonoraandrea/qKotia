@@ -1100,8 +1100,16 @@ public:
     /* Generates a new HD master key (will not be activated) */
     CPubKey GenerateNewHDMasterKey();
 
+    /* Store and activate an HD master key from an existing private key (e.g. seed import) */
+    bool InitializeHDMasterKey(const CKey& key);
+
     /* Set the current HD master key (will reset the chain child index counters) */
     bool SetHDMasterKey(const CPubKey& key);
+
+    /* Generate nKeys keys owned by this wallet and store an m-of-n P2SH multisig receiving address */
+    bool CreateMultisigAddress(int nRequired, int nKeys, const std::string& label,
+                               std::string& addressOut, std::string& redeemScriptHex,
+                               std::string& error);
 
     static const bool DEFAULT_STAKE_CACHE = false;
 };

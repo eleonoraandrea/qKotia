@@ -126,6 +126,10 @@ bool CWalletDB::WritePQKey(const std::vector<unsigned char>& pubkey, const CPQSe
 {
     if (pubkey.size() != MLDSA44_PUBLIC_KEY_SIZE || seed.size() != MLDSA44_SEED_SIZE)
         return false;
+    CPQKey key;
+    std::vector<unsigned char> derivedPubkey;
+    if (!key.SetSeed(seed) || !key.GetPubKey(derivedPubkey) || derivedPubkey != pubkey)
+        return false;
     std::vector<unsigned char> check;
     check.reserve(pubkey.size() + seed.size());
     check.insert(check.end(), pubkey.begin(), pubkey.end());
@@ -745,8 +749,9 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
 
 static bool IsKeyType(string strType)
 {
-    return (strType== "key" || strType == "wkey" ||
-            strType == "mkey" || strType == "ckey");
+    return (strType == "key" || strType == "wkey" ||
+            strType == "mkey" || strType == "ckey" ||
+            strType == "pqkey" || strType == "pqcKey");
 }
 
 DBErrors CWalletDB::LoadWallet(CWallet* pwallet)

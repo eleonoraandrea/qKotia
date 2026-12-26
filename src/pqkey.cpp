@@ -94,7 +94,7 @@ bool CPQKey::GetPubKey(std::vector<unsigned char>& pubkey) const
 {
     pubkey.clear();
 #if OPENSSL_VERSION_NUMBER >= 0x30500000L
-    if (!fValid && seed.size() != MLDSA44_SEED_SIZE)
+    if (seed.size() != MLDSA44_SEED_SIZE)
         return false;
 
     EVP_PKEY* key = CreateMLDSA44Key(seed.data(), seed.size());

@@ -2,10 +2,16 @@
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include "amount.h"
 #include "chain.h"
 #include "chainparams.h"
+#include "coins.h"
+#include "main.h"
+#include "pos.h"
 #include "pow.h"
+#include "primitives/transaction.h"
 #include "random.h"
+#include "script/script.h"
 #include "util.h"
 #include "test/test_bitcoin.h"
 
@@ -83,6 +89,33 @@ BOOST_AUTO_TEST_CASE(get_next_work_upper_limit_actual)
     // V3 caps actual spacing at ten times target, a fourfold adjustment.
     BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&last, last.nTime - 10 * params.nTargetSpacing, params, false), 0x1c400000U);
     BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&last, last.nTime - 20 * params.nTargetSpacing, params, false), 0x1c400000U);
+}
+
+BOOST_AUTO_TEST_CASE(pow_subsidy_by_height)
+{
+    BOOST_CHECK_EQUAL(GetProofOfWorkSubsidy(1), 100000 * COIN);
+    BOOST_CHECK_EQUAL(GetProofOfWorkSubsidy(2), 100 * COIN);
+    BOOST_CHECK_EQUAL(GetProofOfWorkSubsidy(1000000), 100 * COIN);
+    BOOST_CHECK_EQUAL(GetProofOfWorkSubsidy(1000001), 100 * COIN);
+}
+
+BOOST_AUTO_TEST_CASE(pos_kernel_bounds_checked)
+{
+    CBlockIndex prev;
+    prev.nTime = 100;
+    prev.nStakeModifier = uint256S("01");
+    CMutableTransaction mtx;
+    mtx.nTime = 50;
+    mtx.vout.push_back(CTxOut(COIN, CScript() << OP_TRUE));
+    CTransaction tx(mtx);
+    CCoins coins(tx, 1);
+
+    BOOST_CHECK(!CheckStakeKernelHash(&prev, 0x1e0fffff, &coins,
+                                      COutPoint(tx.GetHash(), 1), 200));
+    BOOST_CHECK(!CheckStakeKernelHash(&prev, 0, &coins,
+                                      COutPoint(tx.GetHash(), 0), 200));
+    BOOST_CHECK(!CheckStakeKernelHash(&prev, 0x1e0fffff, &coins,
+                                      COutPoint(tx.GetHash(), 0), 49));
 }
 
 BOOST_AUTO_TEST_CASE(GetBlockProofEquivalentTime_test)

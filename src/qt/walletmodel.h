@@ -155,6 +155,12 @@ public:
     bool validateAddress(const QString &address);
     bool isPQReceivingEnabled() const { return cachedPQReceivingEnabled; }
 
+    // Wallet recovery / creation helpers
+    bool generateNewPQAddress(const QString &label, QString &addressOut, QString &errorOut);
+    bool createMultisigAddress(int nRequired, int nKeys, const QString &label,
+                               QString &addressOut, QString &redeemScriptOut, QString &errorOut);
+    bool getHDSeed(QString &wifOut, QString &hexOut, QString &errorOut);
+
     // Return status record for SendCoins, contains error id + information
     struct SendCoinsReturn
     {

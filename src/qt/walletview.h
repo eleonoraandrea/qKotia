@@ -78,6 +78,7 @@ private:
 
     QProgressDialog *progressDialog;
     const PlatformStyle *platformStyle;
+    const Config *cfg;
 
 public Q_SLOTS:
     /** Switch to overview (home) page */
@@ -116,6 +117,11 @@ public Q_SLOTS:
     void usedSendingAddresses();
     /** Show used receiving addresses */
     void usedReceivingAddresses();
+
+    /** Wallet creation / recovery helpers */
+    void showWalletSeed();
+    void createMultisigAddress();
+    void createQAddress();
 
     /** Re-emit encryption status signal */
     void updateEncryptionStatus();

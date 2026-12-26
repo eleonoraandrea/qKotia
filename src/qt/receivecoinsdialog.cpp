@@ -17,6 +17,7 @@
 #include "receiverequestdialog.h"
 #include "recentrequeststablemodel.h"
 #include "walletmodel.h"
+#include "walletdialogs.h"
 
 #include <QAction>
 #include <QCursor>
@@ -62,12 +63,14 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *platformStyle, const
     if (!platformStyle->getImagesOnButtons()) {
         ui->clearButton->setIcon(QIcon());
         ui->generatePQButton->setIcon(QIcon());
+        ui->createMultisigButton->setIcon(QIcon());
         ui->receiveButton->setIcon(QIcon());
         ui->showRequestButton->setIcon(QIcon());
         ui->removeRequestButton->setIcon(QIcon());
     } else {
         ui->clearButton->setIcon(platformStyle->SingleColorIcon(":/icons/remove"));
         ui->generatePQButton->setIcon(quantumActionIcon());
+        ui->createMultisigButton->setIcon(platformStyle->SingleColorIcon(":/icons/add"));
         ui->receiveButton->setIcon(platformStyle->SingleColorIcon(":/icons/receiving_addresses"));
         ui->showRequestButton->setIcon(platformStyle->SingleColorIcon(":/icons/edit"));
         ui->removeRequestButton->setIcon(platformStyle->SingleColorIcon(":/icons/remove"));
@@ -215,6 +218,23 @@ void ReceiveCoinsDialog::on_generatePQButton_clicked()
         return;
     }
     createPaymentRequest(true);
+}
+
+void ReceiveCoinsDialog::on_createMultisigButton_clicked()
+{
+    if (!model)
+        return;
+    CreateMultisigAddressDialog dlg(model, this);
+    if (dlg.exec() != QDialog::Accepted || dlg.address().isEmpty())
+        return;
+    SendCoinsRecipient info(dlg.address(), dlg.label(), 0, QString());
+    ReceiveRequestDialog *dialog = new ReceiveRequestDialog(cfg, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setModel(model->getOptionsModel());
+    dialog->setInfo(info);
+    dialog->show();
+    if (model->getRecentRequestsTableModel())
+        model->getRecentRequestsTableModel()->addNewRequest(info);
 }
 
 void ReceiveCoinsDialog::createPaymentRequest(bool postQuantum)

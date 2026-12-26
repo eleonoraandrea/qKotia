@@ -88,6 +88,11 @@ public Q_SLOTS:
     void usedSendingAddresses();
     /** Show used receiving addresses */
     void usedReceivingAddresses();
+
+    /** Wallet creation / recovery helpers */
+    void showWalletSeed();
+    void createMultisigAddress();
+    void createQAddress();
     /** Pass on signal over requested out-of-sync-warning information */
     void outOfSyncWarningClicked();
 };

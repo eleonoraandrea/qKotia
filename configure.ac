@@ -646,6 +646,8 @@ if test x$bitcoin_enable_qt = xyes && test x$bitcoin_qt_got_major_vers = x6; the
   CXXCPP="$ac_save_CXXCPP -std=c++17"
 fi
 
+AM_CONDITIONAL([HAVE_QT_LRELEASE], [test x$LRELEASE != x])
+
 if test x$build_bitcoin_utils$build_bitcoind$bitcoin_enable_qt$use_tests$use_bench = xnonononono; then
     use_boost=no
 else

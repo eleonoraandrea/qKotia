@@ -124,6 +124,10 @@ private:
     QAction *openRPCConsoleAction;
     QAction *openAction;
     QAction *showHelpMessageAction;
+    QAction *newWalletAction;
+    QAction *createMultisigAction;
+    QAction *createQAddressAction;
+    QAction *walletSeedAction;
 
     QSystemTrayIcon *trayIcon;
     QMenu *trayIconMenu;
@@ -164,6 +168,8 @@ private:
 Q_SIGNALS:
     /** Signal raised when a URI was entered or dragged to the GUI */
     void receivedURI(const QString &uri);
+    /** Signal raised when a new wallet was created and should be opened after restart */
+    void createWalletRequested(const QString &walletFile);
 
 public Q_SLOTS:
     /** Set number of connections shown in the UI */
@@ -221,6 +227,14 @@ private Q_SLOTS:
 
     /** Show open dialog */
     void openClicked();
+    /** Open the new wallet creation dialog */
+    void newWalletClicked();
+    /** Create a multisig address in the current wallet */
+    void createMultisigClicked();
+    /** Create a Q address in the current wallet immediately */
+    void createQAddressClicked();
+    /** Show the current HD master seed */
+    void showWalletSeedClicked();
 #endif // ENABLE_WALLET
     /** Show configuration dialog */
     void optionsClicked();

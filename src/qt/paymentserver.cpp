@@ -48,6 +48,8 @@
 #include <QUrlQuery>
 #endif
 
+#include <array>
+
 const int BITCOIN_IPC_CONNECT_TIMEOUT = 1000; // milliseconds
 const QString BITCOIN_IPC_PREFIX("kotia:");
 // BIP70 payment protocol messages

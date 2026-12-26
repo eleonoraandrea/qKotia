@@ -59,6 +59,8 @@ std::string NetworkErrorString(int err);
 bool CloseSocket(SOCKET& hSocket);
 /** Disable or enable blocking-mode for a socket */
 bool SetSocketNonBlocking(SOCKET& hSocket, bool fNonBlocking);
+/** Prevent a socket descriptor from being inherited across exec() */
+void SetSocketCloseOnExec(SOCKET hSocket);
 /**
  * Convert milliseconds to a struct timeval for e.g. select.
  */

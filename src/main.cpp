@@ -1813,15 +1813,14 @@ bool ReadBlockFromDisk(CBlock& block, const CBlockIndex* pindex, const Consensus
     return true;
 }
 
-CAmount GetProofOfWorkSubsidy()
+CAmount GetProofOfWorkSubsidy(int nBlockHeight)
 {
-    int nBlockHeight = chainActive.Height() + 1;
+    if (nBlockHeight < 0)
+        nBlockHeight = chainActive.Height() + 1;
 
-    if (nBlockHeight == 1) {
-     return 100000 * COIN;
-    } else {
+    if (nBlockHeight == 1)
+        return 100000 * COIN;
     return 100 * COIN;
-    }
 }
 
 CAmount GetProofOfStakeSubsidy()
@@ -2477,7 +2476,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     if (block.IsProofOfStake() && chainparams.GetConsensus().IsProtocolV3(block.GetBlockTime())) {
          const COutPoint &prevout = block.vtx[1].vin[0].prevout;
          const CCoins *coins = view.AccessCoins(prevout.hash);
-          if (!coins)
+          if (!coins || !coins->IsAvailable(prevout.n))
               return state.DoS(100, error("ConnectBlock(): kernel input unavailable"),
                                 REJECT_INVALID, "bad-cs-kernel");
 
@@ -2648,7 +2647,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     LogPrint("bench", "      - Connect %u transactions: %.2fms (%.3fms/tx, %.3fms/txin) [%.2fs]\n", (unsigned)block.vtx.size(), 0.001 * (nTime3 - nTime2), 0.001 * (nTime3 - nTime2) / block.vtx.size(), nInputs <= 1 ? 0 : 0.001 * (nTime3 - nTime2) / (nInputs-1), nTimeConnect * 0.000001);
 
     if (block.IsProofOfWork()) {
-            CAmount blockReward = nFees + GetProofOfWorkSubsidy();
+            CAmount blockReward = nFees + GetProofOfWorkSubsidy(pindex->nHeight);
             if (block.vtx[0].GetValueOut() > blockReward)
                 return state.DoS(100,
                                  error("ConnectBlock(): coinbase pays too much (actual=%d vs limit=%d)",
@@ -3823,9 +3822,20 @@ bool SignBlock(CBlock& block, CWallet& wallet, int64_t& nFees)
 {
     // if we are trying to sign
     // something except proof-of-stake block template
-    if (!block.vtx[0].vout[0].IsEmpty()){
+    if (block.vtx.empty() || block.vtx[0].vout.empty() || !block.vtx[0].vout[0].IsEmpty()){
         LogPrintf("something except proof-of-stake block\n");
         return false;
+    }
+
+    int64_t nMinBlockTime = 0;
+    {
+        LOCK(cs_main);
+        CBlockIndex* pindexTip = chainActive.Tip();
+        if (!pindexTip || block.hashPrevBlock != pindexTip->GetBlockHash()) {
+            LogPrintf("SignBlock(): template is stale\n");
+            return false;
+        }
+        nMinBlockTime = pindexTip->GetPastTimeLimit() + 1;
     }
 
     CKey key;
@@ -3837,6 +3847,16 @@ bool SignBlock(CBlock& block, CWallet& wallet, int64_t& nFees)
     if (consensusParams.IsProtocolV2(txCoinStake.nTime))
         txCoinStake.nTime &= ~consensusParams.nStakeTimestampMask;
 
+    // Transactions with a timestamp later than the final block time would be
+    // rejected by CheckBlock and also make the collected fees inconsistent
+    // with the coinstake reward. Rebuild the template with a current time.
+    for (size_t i = 1; i < block.vtx.size(); ++i) {
+        if ((int64_t)block.vtx[i].nTime > (int64_t)txCoinStake.nTime) {
+            LogPrintf("SignBlock(): template contains a transaction newer than the candidate block time; rebuilding\n");
+            return false;
+        }
+    }
+
     int64_t nSearchTime = txCoinStake.nTime; // search to current time
     static int64_t nLastCoinStakeSearchTime = nSearchTime - 1;
 
@@ -3844,24 +3864,31 @@ bool SignBlock(CBlock& block, CWallet& wallet, int64_t& nFees)
     {
         if (wallet.CreateCoinStake(wallet, block.nBits, 1, nFees, txCoinStake, key))
         {
-            if (txCoinStake.nTime >= pindexBestHeader->GetPastTimeLimit()+1)
+            if (txCoinStake.nTime >= nMinBlockTime)
             {
-                // make sure coinstake would meet timestamp protocol
-                // as it would be the same as the block timestamp
-                txCoinBase.nTime = block.nTime = txCoinStake.nTime;
-                block.vtx[0] = txCoinBase;
+                // The block timestamp must be at least the newest tx timestamp,
+                // otherwise CheckBlock rejects the block and coinstake fees are wrong.
+                bool fFutureTx = false;
+                for (size_t i = 1; i < block.vtx.size(); ++i) {
+                    if ((int64_t)block.vtx[i].nTime > (int64_t)txCoinStake.nTime) {
+                        fFutureTx = true;
+                        break;
+                    }
+                }
+                if (!fFutureTx) {
+                    // make sure coinstake would meet timestamp protocol
+                    // as it would be the same as the block timestamp
+                    txCoinBase.nTime = block.nTime = txCoinStake.nTime;
+                    block.vtx[0] = txCoinBase;
 
-                // we have to make sure that we have no future timestamps in
-                // our transactions set
-                for (vector<CTransaction>::iterator it = block.vtx.begin(); it != block.vtx.end();)
-                    if (it->nTime > block.nTime) { it = block.vtx.erase(it); } else { ++it; }
+                    block.vtx.insert(block.vtx.begin() + 1, txCoinStake);
 
-                block.vtx.insert(block.vtx.begin() + 1, txCoinStake);
+                    block.hashMerkleRoot = BlockMerkleRoot(block);
 
-                block.hashMerkleRoot = BlockMerkleRoot(block);
-
-                // append a signature to our block
-                return key.Sign(block.GetHash(), block.vchBlockSig);
+                    // append a signature to our block
+                    return key.Sign(block.GetHash(), block.vchBlockSig);
+                }
+                LogPrintf("SignBlock(): coinstake time is older than template transactions; rebuilding\n");
             }
         }
         nLastCoinStakeSearchInterval = nSearchTime - nLastCoinStakeSearchTime;
@@ -3870,6 +3897,7 @@ bool SignBlock(CBlock& block, CWallet& wallet, int64_t& nFees)
 
     return false;
 }
+
 #endif
 
 static bool AcceptBlockHeader(const CBlockHeader& block, CValidationState& state, const CChainParams& chainparams, CBlockIndex** ppindex=NULL, bool fProofOfStake=true)

@@ -19,6 +19,9 @@
 #include "transactiontablemodel.h"
 #include "transactionview.h"
 #include "walletmodel.h"
+#include "walletdialogs.h"
+#include "receiverequestdialog.h"
+#include "recentrequeststablemodel.h"
 
 #include "ui_interface.h"
 
@@ -26,6 +29,7 @@
 #include <QActionGroup>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollArea>
@@ -41,7 +45,8 @@ WalletView::WalletView(const PlatformStyle *_platformStyle, const Config *cfg, Q
     receiveCoinsScroll(nullptr),
     sendCoinsScroll(nullptr),
     coinJoinScroll(nullptr),
-    platformStyle(_platformStyle)
+    platformStyle(_platformStyle),
+    cfg(cfg)
 {
     // Create tabs
     overviewPage = new OverviewPage(platformStyle);
@@ -372,4 +377,49 @@ void WalletView::showProgress(const QString &title, int nProgress)
 void WalletView::requestedSyncWarningInfo()
 {
     Q_EMIT outOfSyncWarningClicked();
+}
+
+void WalletView::showWalletSeed()
+{
+    if (!walletModel)
+        return;
+    WalletSeedDialog dlg(walletModel, this);
+    dlg.exec();
+}
+
+void WalletView::createMultisigAddress()
+{
+    if (!walletModel)
+        return;
+    CreateMultisigAddressDialog dlg(walletModel, this);
+    if (dlg.exec() != QDialog::Accepted || dlg.address().isEmpty())
+        return;
+    const SendCoinsRecipient info(dlg.address(), dlg.label(), 0, QString());
+    ReceiveRequestDialog *dialog = new ReceiveRequestDialog(cfg, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setModel(walletModel->getOptionsModel());
+    dialog->setInfo(info);
+    dialog->show();
+    if (walletModel->getRecentRequestsTableModel())
+        walletModel->getRecentRequestsTableModel()->addNewRequest(info);
+}
+
+void WalletView::createQAddress()
+{
+    if (!walletModel)
+        return;
+    QString address, error;
+    if (!walletModel->generateNewPQAddress(tr("Quantum Q"), address, error)) {
+        QMessageBox::warning(this, tr("Q address unavailable"),
+                             error.isEmpty() ? tr("Unable to generate a Q address.") : error);
+        return;
+    }
+    const SendCoinsRecipient info(address, tr("Quantum Q"), 0, QString());
+    ReceiveRequestDialog *dialog = new ReceiveRequestDialog(cfg, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setModel(walletModel->getOptionsModel());
+    dialog->setInfo(info);
+    dialog->show();
+    if (walletModel->getRecentRequestsTableModel())
+        walletModel->getRecentRequestsTableModel()->addNewRequest(info);
 }

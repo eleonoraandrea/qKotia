@@ -256,6 +256,8 @@ libbitcoin_wallet_a_SOURCES = \
   wallet/rpcwallet.cpp \
   wallet/wallet.cpp \
   wallet/walletdb.cpp \
+  wallet/walletseed.cpp \
+  wallet/walletseed.h \
   stealth.cpp \
   coinjoin.cpp \
   $(BITCOIN_CORE_H)

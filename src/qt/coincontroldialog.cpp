@@ -487,6 +487,8 @@ void CoinControlDialog::updateLabels(WalletModel *model, QDialog* dialog)
                 if (!pubkey.IsCompressed())
                     nQuantityUncompressed++;
             }
+            else if (boost::get<CPQKeyID>(&address))
+                nBytesInputs += 36 + 3 + 3756 + 4; // ML-DSA-44 scriptSig is 3756 bytes
             else
                 nBytesInputs += 148; // in all error cases, simply assume 148 here
         }

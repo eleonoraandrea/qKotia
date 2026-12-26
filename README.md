@@ -107,6 +107,25 @@ per-denomination progress, live status, stop button). **RPC**:
   save image actions, while **Create request** keeps the classic payment
   request. Q address creation was smoke-tested from the GUI on Qt5 and Qt6,
   and address-book persistence was verified on Qt5.
+- **Immediate Q access everywhere**: new wallet files can create a Q receiving
+  address during creation, the File menu has **Create Q Address Now...**, and
+  the receiving address book has a **New Q Address** button. Q addresses can
+  be created and used without waiting for synchronization.
+- **New Wallet dialog (seed + multisig)**: File → **New Wallet...** creates a
+  new HD wallet inside the data directory from a fresh 12/24-word BIP39
+  recovery phrase or from an existing phrase/wallet master key (WIF or hex),
+  optionally as an m-of-n P2SH multisig wallet (standard or multisig HD keys
+  derived deterministically from the same seed). The dialog shows the recovery
+  data once and requires confirmation before restarting the GUI directly into
+  the new wallet. File → **Show Wallet Seed...** displays the WIF/hex HD master
+  key for recovery, and File/Receive → **Create Multisig Address...** creates an
+  m-of-n P2SH address in the current wallet with copyable redeem script.
+  Q keys remain independent ML-DSA-44 seeds and are preserved with the full
+  wallet.dat backup.
+- **Qt6 completion**: fixed the wallet-switch restart handshake (wait for the
+  old process and mark P2P sockets close-on-exec), made `lrelease` optional at
+  configure/build time, removed Qt6-deprecated API use in the GUI, and verified
+  the complete wallet UI plus new dialogs on Qt 6.10.2 and Qt 5.15.18.
 - **Critical startup and payment fixes**: OpenSSL/ML-DSA-44 validation before
   startup and before daemon fork, removal of OpenSSL calls before `main()`,
   overflow checks on totals in sending/RPC/BIP70, rechecks of Q activation at
@@ -114,6 +133,50 @@ per-denomination progress, live status, stop button). **RPC**:
 - **CoinJoin hardening**: CSPRNG-based input/output shuffling, bounded output counts before allocation, validation of denominations/rounds, and a 1,000-transaction cap per mix request across all rounds. Existing round and mempool-chain tracking is preserved.
 - **Versioning cleanup**: unified release version to 2.0.27 across configure/client metadata.
 - **Build refresh**: cleaned stale generated Qt artifacts so Qt6 toolchain regenerates UI/moc/rcc files.
+
+### Consensus, staking and wallet correctness fixes (December 2026)
+
+- **PoW subsidy**: fixed `GetProofOfWorkReward()` using an uninitialized shadowed
+  variable and made `GetProofOfWorkSubsidy(int height)` height-aware for both
+  block template creation and `ConnectBlock` validation (block 1 = 100,000 KOT,
+  all later blocks = 100 KOT). Added subsidy tests.
+- **PoS kernel and block validation**: added missing `pindexPrev`/transaction
+  null checks, prevout bounds and null-output checks, compact-target
+  negative/overflow/zero checks, and positive input-value checks in
+  `CheckStakeKernelHash`; added UTXO availability checks in `ConnectBlock` and
+  `CheckProofOfStake`; removed a `new CCoins` leak in `CheckKernel`; made
+  `CreateCoinStake` use `chainActive.Tip()` under `cs_main`, abort on reorg,
+  and keep `cs_main` lock scopes bounded. Added kernel-bound tests.
+- **Mining and staking robustness**: aligned PoS template timestamps to
+  `nStakeTimestampMask`; filtered mempool transactions whose timestamps exceed
+  the candidate block time in both priority and package selection;
+  `SignBlock` now rejects stale templates and templates containing transactions
+  newer than the coinstake; `ThreadStakeMiner` catches template exceptions and
+  survives null templates instead of exiting the staking thread.
+- **Q script and key validation**: `OP_NOP4` Q signature checking now hashes
+  `scriptCode` through `pend` (consistent with `CHECKSIG`); validate ML-DSA-44
+  seeds against their derived public keys in `walletdb::WritePQKey` and
+  `CPQKey`; reject locked encrypted Q-key generation; include `pqkey`/`pqcKey`
+  in key-type validation. Added invalid-PQ-key tests.
+- **Wallet and CoinJoin safety**: staking coin selection only uses spendable
+  P2PK/P2PKH outputs; CoinJoin excludes Q, P2SH and multisig inputs from
+  selection, progress, suggestions and balance; fixed `AddToWallet` with a
+  `NULL` `CWalletDB*` so file-backed wallets still persist transactions (with
+  regression test); fixed CoinJoin AutoMix persistence/error handling and
+  `SignAndBroadcast` signature verification; protected `chainActive.Height()`
+  reads; fixed stealth payment signature result checks; updated Qt coin control
+  to account for the 3,799-byte Q input size.
+- **New wallet creation and recovery**: added BIP39 12/24-word mnemonic
+  generation/validation/PBKDF2 derivation (`walletseed`), deterministic HD
+  master-key import from mnemonic, WIF or 64-character hex, standard and m-of-n
+  P2SH multisig wallet creation, current-wallet multisig address creation,
+  `Show Wallet Seed...` (WIF/hex), optional immediate Q address creation, and
+  automatic GUI restart with the waiting handshake for the new wallet.
+- **Qt6 and platform build fixes**: made `lrelease` optional so Qt6 builds
+  work without Linguist tools, fixed Qt6-deprecated APIs, marked P2P sockets
+  `FD_CLOEXEC` so a restarted process can bind the same port, and verified
+  builds on Qt 6.10.2, Qt 5.15.18, Windows x86_64 (MinGW), and macOS arm64 /
+  x86_64 (Clang + ld64.lld).
 
 ---
 
@@ -155,7 +218,9 @@ to require Qt6 with no fallback. Other options: `--without-gui` (node only) ·
 
 Native dependencies: C++17-capable compiler + Qt6 (Qt5 fallback), matching
 Boost headers and libraries, **OpenSSL 3.5+ with ML-DSA-44**, libevent, Berkeley DB 5.3
-(`libdb5.3++-dev`), miniupnpc (optional).
+(`libdb5.3++-dev`), miniupnpc (optional). Qt Linguist tools (`lrelease`) are
+used to rebuild translation `.qm` files when present; if missing, the build
+omits Qt translation resources instead of failing configuration.
 
 The historical `depends/` recipe uses OpenSSL 1.0.2u and is **not compatible**
 with Q consensus. Cross-build dependencies must be updated and independently

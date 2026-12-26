@@ -37,6 +37,12 @@
 #endif
 
 #include <stdint.h>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #include <boost/filesystem/operations.hpp>
 #include <boost/thread.hpp>
@@ -47,6 +53,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPalette>
+#include <QProcess>
 #include <QSettings>
 #include <QThread>
 #include <QTimer>
@@ -132,11 +139,16 @@ static void initTranslations(QTranslator &qtTranslatorBase, QTranslator &qtTrans
     // - Then load the more specific locale translator
 
     // Load e.g. qt_de.qm
-    if (qtTranslatorBase.load("qt_" + lang, QLibraryInfo::location(QLibraryInfo::TranslationsPath)))
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QString qtTranslationsPath = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
+#else
+    const QString qtTranslationsPath = QLibraryInfo::location(QLibraryInfo::TranslationsPath);
+#endif
+    if (qtTranslatorBase.load("qt_" + lang, qtTranslationsPath))
         QApplication::installTranslator(&qtTranslatorBase);
 
     // Load e.g. qt_de_DE.qm
-    if (qtTranslator.load("qt_" + lang_territory, QLibraryInfo::location(QLibraryInfo::TranslationsPath)))
+    if (qtTranslator.load("qt_" + lang_territory, qtTranslationsPath))
         QApplication::installTranslator(&qtTranslator);
 
     // Load e.g. bitcoin_de.qm (shortcut "de" needs to be defined in bitcoin.qrc)
@@ -218,6 +230,8 @@ public:
 
     /// Get process return value
     int getReturnValue() { return returnValue; }
+    /// Wallet created during this session that should be opened after restart
+    QString pendingWalletFile() const { return pendingWalletFile_; }
 
     /// Get window identifier of QMainWindow (BitcoinGUI)
     WId getMainWinId() const;
@@ -227,6 +241,7 @@ public Q_SLOTS:
     void shutdownResult(int retval);
     /// Handle runaway exceptions. Shows a message box with the problem and quits the program.
     void handleRunawayException(const QString &message);
+    void restartWithWallet(const QString &walletFile);
 
 Q_SIGNALS:
     void requestedInitialize(Config *config);
@@ -247,6 +262,7 @@ private:
     int returnValue;
     const PlatformStyle *platformStyle;
     std::unique_ptr<QWidget> shutdownWindow;
+    QString pendingWalletFile_;
 
     void startThread();
 };
@@ -628,6 +644,8 @@ void BitcoinApplication::initializeResult(int retval)
 
         clientModel = new ClientModel(optionsModel);
         window->setClientModel(clientModel);
+        connect(window, SIGNAL(createWalletRequested(QString)),
+                this, SLOT(restartWithWallet(QString)));
 
 #ifdef ENABLE_WALLET
         if(pwalletMain)
@@ -677,6 +695,12 @@ void BitcoinApplication::shutdownResult(int retval)
     QCoreApplication::exit(0);
 }
 
+void BitcoinApplication::restartWithWallet(const QString &walletFile)
+{
+    pendingWalletFile_ = walletFile;
+    quit();
+}
+
 void BitcoinApplication::handleRunawayException(const QString &message)
 {
     QMessageBox::critical(0, "Runaway exception", BitcoinGUI::tr("A fatal error occurred. Bitcoin can no longer continue safely and will quit.") + QString("\n\n") + message);
@@ -692,8 +716,49 @@ WId BitcoinApplication::getMainWinId() const
 }
 
 #ifndef BITCOIN_QT_TEST
+static void WaitForProcessExit(qint64 pid)
+{
+    if (pid <= 0)
+        return;
+#ifdef Q_OS_WIN
+    HANDLE hProcess = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    if (hProcess) {
+        WaitForSingleObject(hProcess, 60000);
+        CloseHandle(hProcess);
+    }
+#else
+    for (int i = 0; i < 600; ++i) {
+        if (kill(static_cast<pid_t>(pid), 0) != 0)
+            break;
+        QThread::msleep(100);
+    }
+#endif
+}
+
 int main(int argc, char *argv[])
 {
+    // When switching wallets, wait for the previous process to release its
+    // node locks and listening sockets before starting the new wallet.
+    qint64 waitPid = 0;
+    for (int i = 1; i < argc; ) {
+        const std::string arg(argv[i]);
+        const std::string prefix1 = "-walletwaitpid=";
+        const std::string prefix2 = "--walletwaitpid=";
+        if (arg.compare(0, prefix1.size(), prefix1) == 0 ||
+            arg.compare(0, prefix2.size(), prefix2) == 0) {
+            const size_t eq = arg.find('=');
+            waitPid = atoll(arg.c_str() + eq + 1);
+            for (int j = i; j < argc - 1; ++j)
+                argv[j] = argv[j + 1];
+            --argc;
+            argv[argc] = NULL;
+        } else {
+            ++i;
+        }
+    }
+    if (waitPid > 0)
+        WaitForProcessExit(waitPid);
+
     SetupEnvironment();
 
     /// 1. Parse command-line options. These take precedence over anything else.
@@ -861,6 +926,30 @@ int main(int argc, char *argv[])
     } catch (...) {
         PrintExceptionContinue(NULL, "Runaway exception");
         app.handleRunawayException(QString::fromStdString(strMiscWarning));
+    }
+    const QString nextWallet = app.pendingWalletFile();
+    if (!nextWallet.isEmpty()) {
+        QStringList args = QCoreApplication::arguments();
+        QString program;
+        if (!args.isEmpty())
+            program = args.takeFirst();
+        for (int i = 0; i < args.size(); ) {
+            if (args[i] == "-wallet" || args[i] == "--wallet") {
+                args.removeAt(i);
+                if (i < args.size())
+                    args.removeAt(i);
+                continue;
+            }
+            if (args[i].startsWith("-wallet=") || args[i].startsWith("--wallet=")) {
+                args.removeAt(i);
+                continue;
+            }
+            ++i;
+        }
+        args << (QStringLiteral("-wallet=") + nextWallet);
+        args << (QStringLiteral("-walletwaitpid=") + QString::number(QCoreApplication::applicationPid()));
+        if (!program.isEmpty() && !QProcess::startDetached(program, args))
+            qWarning() << "Unable to restart Kotia with wallet" << nextWallet;
     }
     return app.getReturnValue();
 }

@@ -160,6 +160,7 @@ QT_MOC_CPP = \
   qt/moc_transactiontablemodel.cpp \
   qt/moc_transactionview.cpp \
   qt/moc_utilitydialog.cpp \
+  qt/moc_walletdialogs.cpp \
   qt/moc_walletframe.cpp \
   qt/moc_walletmodel.cpp \
   qt/moc_walletview.cpp
@@ -235,6 +236,7 @@ BITCOIN_QT_H = \
   qt/walletframe.h \
   qt/walletmodel.h \
   qt/walletmodeltransaction.h \
+  qt/walletdialogs.h \
   qt/walletview.h \
   qt/winshutdownmonitor.h \
   qt/coinjoinpage.h \
@@ -347,6 +349,7 @@ BITCOIN_QT_WALLET_CPP = \
   qt/transactionrecord.cpp \
   qt/transactiontablemodel.cpp \
   qt/transactionview.cpp \
+  qt/walletdialogs.cpp \
   qt/walletframe.cpp \
   qt/walletmodel.cpp \
   qt/walletmodeltransaction.cpp \
@@ -424,6 +427,12 @@ qt_kotia_qt_LIBTOOLFLAGS = --tag CXX
 #locale/foo.ts -> locale/foo.qm
 QT_QM=$(QT_TS:.ts=.qm)
 
+if HAVE_QT_LRELEASE
+QT_LOCALE_DEPS = $(QT_QM)
+else
+QT_LOCALE_DEPS =
+endif
+
 SECONDARY: $(QT_QM)
 
 $(srcdir)/qt/bitcoinstrings.cpp: $(libbitcoin_server_a_SOURCES) $(libbitcoin_wallet_a_SOURCES)
@@ -434,19 +443,26 @@ translate: $(srcdir)/qt/bitcoinstrings.cpp $(QT_FORMS_UI) $(QT_FORMS_UI) $(BITCO
 	@test -n $(LUPDATE) || echo "lupdate is required for updating translations"
 	$(AM_V_GEN) QT_SELECT=$(QT_SELECT) $(LUPDATE) $^ -locations relative -no-obsolete -ts $(srcdir)/qt/locale/bitcoin_en.ts
 
-$(QT_QRC_LOCALE_CPP): $(QT_QRC_LOCALE) $(QT_QM)
+$(QT_QRC_LOCALE_CPP): $(QT_QRC_LOCALE) $(QT_LOCALE_DEPS)
 	@test -f $(RCC)
 	@$(MKDIR_P) $(@D)/locale
-	@for qm in $(QT_QM); do \
-	  if test ! -f "$$qm"; then \
-	    $(MKDIR_P) "$$(dirname "$$qm")"; \
-	    cp -f "$(srcdir)/$$qm" "$$qm"; \
-	  fi; \
-	done
-	@cp -f $< $(@D)/temp_$(<F)
-	$(AM_V_GEN) QT_SELECT=$(QT_SELECT) $(RCC) -name bitcoin_locale $(@D)/temp_$(<F) | \
-	  $(SED) -e '/^\*\*.*Created:/d' -e '/^\*\*.*by:/d' > $@
-	@rm $(@D)/temp_$(<F)
+	@if test -n "$(LRELEASE)"; then \
+	  for qm in $(QT_QM); do \
+	    if test ! -f "$$qm"; then \
+	      $(MKDIR_P) "$$(dirname "$$qm")"; \
+	      cp -f "$(srcdir)/$$qm" "$$qm"; \
+	    fi; \
+	  done; \
+	  cp -f $< $(@D)/temp_$(<F); \
+	  QT_SELECT=$(QT_SELECT) $(RCC) -name bitcoin_locale $(@D)/temp_$(<F) | \
+	    $(SED) -e '/^\*\*.*Created:/d' -e '/^\*\*.*by:/d' > $@; \
+	  rm -f $(@D)/temp_$(<F); \
+	else \
+	  printf '%s\n' '<RCC><qresource prefix="/translations"></qresource></RCC>' > $(@D)/temp_empty_locale.qrc; \
+	  QT_SELECT=$(QT_SELECT) $(RCC) -name bitcoin_locale $(@D)/temp_empty_locale.qrc | \
+	    $(SED) -e '/^\*\*.*Created:/d' -e '/^\*\*.*by:/d' > $@; \
+	  rm -f $(@D)/temp_empty_locale.qrc; \
+	fi
 
 $(QT_QRC_CPP): $(QT_QRC) $(QT_FORMS_H) $(RES_ICONS) $(RES_IMAGES) $(RES_MOVIES) $(PROTOBUF_H)
 	@test -f $(RCC)
