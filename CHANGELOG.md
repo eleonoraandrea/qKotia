@@ -1,4 +1,16 @@
 # Changelog
+## v2.0.27 (2026-12-26)
+- Enabled ML-DSA-44 Q address rule immediately from genesis on mainnet, testnet and regtest
+- Added immediate Q address creation actions in Receive, File menu, address book and new-wallet dialog
+- Added BIP39 12/24-word seed wallet creation and deterministic restore from mnemonic, WIF or hex master key
+- Added standard and m-of-n P2SH multisig wallet creation, multisig address creation and wallet seed display
+- Fixed PoW subsidy height logic and uninitialized reward variable
+- Hardened PoS kernel validation, coinstake checks, lock scopes, staking tip handling and miner template/exception handling
+- Fixed Q OP_NOP4 scriptCode hashing and PQ key/seed validation
+- Hardened wallet persistence, CoinJoin input filtering/persistence/signing and staking output selection
+- Completed Qt6 support, optional lrelease, wallet-switch restart handshake and P2P socket close-on-exec
+- Verified full unit suite, Qt5/Qt6 tests, pq-payments RPC test and cross-platform Linux/Windows/macOS builds
+- Full details: doc/release-notes-2026-12-26.md
 ## v2.13.2.8 (2021-02-24)
 - Immediately ban clients operating on forked chains older than nMaxReorganizationDepth
 - Fixed IsDust() policy to allow atomic swaps

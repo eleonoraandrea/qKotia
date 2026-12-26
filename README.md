@@ -57,7 +57,9 @@ mining clients can report it:
 
 **This is a consensus change, not a cosmetic switch.** Do not distribute or
 use with real funds without an independent consensus/security review and a
-coordinated upgrade of nodes, stakers, miners, pools and services. Enabling
+coordinated upgrade of nodes, stakers, miners, pools and services. See
+[`doc/release-notes-2026-12-26.md`](doc/release-notes-2026-12-26.md) for the
+complete list of new features, fixes and build verification. Enabling
 the rule from genesis changes transaction validation for executed `OP_NOP4`
 in all scripts, not only Q addresses; existing chain scripts must be checked
 for compatibility before release. Already-built files in `releases/` are not
