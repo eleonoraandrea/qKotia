@@ -130,6 +130,9 @@ subsequent fixes committed on `main`.
 Local release directory (ignored by Git):
 `releases/2027-candidate-wallet-multiplatform/`
 
+Published GitHub Release:
+`https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet-multiplatform`
+
 Platform directories:
 - `linux-x86_64-headless`
 - `linux-x86_64-qt5`

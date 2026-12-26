@@ -190,7 +190,8 @@ They remain experimental candidates, not production releases.
 
 | Release tag | Content |
 |---|---|
-| [`v2.0.27-candidate-q-immediate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate-wallet) | Newest candidate: Q rule active from genesis, redesigned wallet UI, explicit Q address creation in Receive; Linux Qt5/Qt6 and Windows/macOS headless cross builds |
+| [`v2.0.27-candidate-wallet-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet-multiplatform) | Newest candidate: BIP39 seed/multisig wallet creation, immediate Q address creation, PoW/PoS/miner/wallet fixes, Qt6 completion, Linux headless/Qt5/Qt6 and Windows/macOS headless builds |
+| [`v2.0.27-candidate-q-immediate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate-wallet) | Previous candidate: Q rule active from genesis, redesigned wallet UI, explicit Q address creation in Receive; Linux Qt5/Qt6 and Windows/macOS headless cross builds |
 | [`v2.0.27-candidate-q-immediate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate) | Previous candidate with Q active from genesis |
 | [`v2.0.27-candidate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet) | Earlier wallet and critical-fix candidate (BIP9 scheduling) |
 | [`v2.0.27-candidate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate) | First 2.0.27 experimental candidate |

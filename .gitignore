@@ -155,3 +155,9 @@ src/qt/paymentrequest.pb.cc
 src/qt/paymentrequest.pb.h
 __pycache__/
 *.pyc
+
+# Local out-of-tree build directories and agent workspace
+build/
+build-gui/
+build-qt6/
+.opencode/
