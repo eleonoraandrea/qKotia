@@ -192,7 +192,8 @@ They remain experimental candidates, not production releases.
 
 | Release tag | Content |
 |---|---|
-| [`v2.0.27-candidate-stealth-coinjoin-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-stealth-coinjoin-multiplatform) | Newest candidate: stealth address derivation/scanning/migration/RPC/Qt fixes, CoinJoin AutoMix/UI/RPC improvements and tests, Linux headless/Qt5/Qt6, Windows headless/Qt5 and macOS x86_64/arm64 headless/Qt5 builds |
+| [`v2.0.27-candidate-scrypt-hashrate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-scrypt-hashrate) | Newest candidate: corrected Scrypt hashrate estimate at reactivation, with nine rebuilt Linux, Windows and macOS packages. See the [release notes](doc/release-notes-scrypt-hashrate.md). |
+| [`v2.0.27-candidate-stealth-coinjoin-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-stealth-coinjoin-multiplatform) | Stealth address derivation/scanning/migration/RPC/Qt fixes, CoinJoin AutoMix/UI/RPC improvements and tests, Linux headless/Qt5/Qt6, Windows headless/Qt5 and macOS x86_64/arm64 headless/Qt5 builds |
 | [`v2.0.27-candidate-wallet-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet-multiplatform) | Previous candidate: BIP39 seed/multisig wallet creation, immediate Q address creation, PoW/PoS/miner/wallet fixes, Qt6 completion, Linux headless/Qt5/Qt6 and Windows/macOS headless builds |
 | [`v2.0.27-candidate-q-immediate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate-wallet) | Previous candidate: Q rule active from genesis, redesigned wallet UI, explicit Q address creation in Receive; Linux Qt5/Qt6 and Windows/macOS headless cross builds |
 | [`v2.0.27-candidate-q-immediate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate) | Previous candidate with Q active from genesis |
