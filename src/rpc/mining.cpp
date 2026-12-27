@@ -47,19 +47,39 @@ UniValue GetNetworkHashPS(int lookup, int height) {
     if (height >= 0 && height < chainActive.Height())
         pb = chainActive[height];
 
-    pb = GetLastBlockIndex(pb, false);
-    if (!pb || !pb->pprev)
+    if (!pb)
+        return 0;
+
+    const Consensus::Params& consensus = Params().GetConsensus();
+    const bool reactivated = IsScryptReactivationEnabled(pb, consensus);
+    const int firstHeight = reactivated ? consensus.nLastPOWBlock + 1 : 0;
+
+    // During the pause every block above the legacy limit is PoS.
+    if (!reactivated && pb->nHeight > consensus.nLastPOWBlock)
+        pb = pb->GetAncestor(consensus.nLastPOWBlock);
+
+    const auto previousWorkBlock = [firstHeight](const CBlockIndex* block) {
+        while (block && block->nHeight >= firstHeight && block->IsProofOfStake())
+            block = block->pprev;
+        return block && block->nHeight >= firstHeight ? block : nullptr;
+    };
+    pb = previousWorkBlock(pb);
+    if (!pb)
         return 0;
 
     if (lookup <= 0)
-        lookup = pb->nHeight % Params().GetConsensus().DifficultyAdjustmentInterval() + 1;
+        lookup = pb->nHeight % consensus.DifficultyAdjustmentInterval() + 1;
 
     int64_t minTime = pb->GetBlockTime();
     int64_t maxTime = minTime;
     arith_uint256 work;
-    for (int i = 0; i < lookup && pb->pprev; ++i) {
+    for (int i = 0; i < lookup; ++i) {
+        // A sample needs two PoW timestamps from the same mining period.
+        const CBlockIndex* previous = previousWorkBlock(pb->pprev);
+        if (!previous)
+            break;
         work += GetBlockProof(*pb);
-        pb = GetLastBlockIndex(pb->pprev, false);
+        pb = previous;
         const int64_t time = pb->GetBlockTime();
         minTime = std::min(time, minTime);
         maxTime = std::max(time, maxTime);
@@ -78,6 +98,8 @@ UniValue getnetworkhashps(const UniValue& params, bool fHelp)
         throw runtime_error(
             "getnetworkhashps ( blocks height )\n"
             "\nReturns the estimated network hashes per second based on the last n proof-of-work blocks.\n"
+            "During the PoW pause this is a historical estimate. After Scrypt reactivation,\n"
+            "the estimate uses only new PoW blocks and returns zero until there are two.\n"
             "Pass in [blocks] to override the number of proof-of-work blocks, -1 selects the difficulty window.\n"
             "Pass in [height] to estimate the network speed at the time when a certain block was found.\n"
             "\nArguments:\n"
@@ -226,7 +248,7 @@ UniValue getmininginfo(const UniValue& params, bool fHelp)
             "  \"currentblocktx\": nnn,     (numeric) The last block transaction\n"
             "  \"difficulty\": xxx.xxxxx    (numeric) The current difficulty\n"
             "  \"errors\": \"...\"            (string) Current errors\n"
-            "  \"networkhashps\": nnn,      (numeric) The network hashes per second\n"
+            "  \"networkhashps\": nnn,      (numeric) Scrypt hashrate estimate in H/s (see getnetworkhashps)\n"
             "  \"pooledtx\": n              (numeric) The size of the mempool\n"
             "  \"testnet\": true|false      (boolean) If using testnet or not\n"
             "  \"chain\": \"xxxx\",           (string) current network name as defined in BIP70 (main, test, regtest)\n"

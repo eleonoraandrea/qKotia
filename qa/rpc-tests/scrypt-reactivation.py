@@ -124,10 +124,13 @@ class ScryptReactivationTest(BitcoinTestFramework):
             assert_raises_message(JSONRPCException, "Proof of work is not active", rpc)
 
         hashrate_before_stake = miner.getnetworkhashps()
+        assert hashrate_before_stake > 0
+        assert_equal(info["networkhashps"], hashrate_before_stake)
         first_stake = self.stake_one(ACTIVATION + 16)
         miner = self.nodes[0]
         assert_equal(miner.getmininginfo()["scryptreactivated"], True)
-        assert_equal(miner.getnetworkhashps(), hashrate_before_stake)
+        assert_equal(miner.getnetworkhashps(), 0)
+        assert_equal(miner.getnetworkhashps(120, LEGACY_LIMIT), hashrate_before_stake)
         set_node_times(self.nodes, first_stake["time"] + 1)
         template = miner.getblocktemplate()
         assert_equal(template["height"], LEGACY_LIMIT + 2)
@@ -140,11 +143,21 @@ class ScryptReactivationTest(BitcoinTestFramework):
         assert_equal(block["flags"], "proof-of-work")
         assert_equal(block["version"] & SCRYPT_VERSION_BIT, SCRYPT_VERSION_BIT)
         assert_equal(block["time"], first_stake["time"] + 1)
+        assert_equal(miner.getnetworkhashps(), 0)
         sync_blocks(self.nodes)
         last_stake = self.stake_one(block["time"] + 1)
+        set_node_times(self.nodes, last_stake["time"] + 1)
+        second_pow_hash, = miner.generatetoaddress(1, miner.getnewaddress(), 2000000)
+        second_pow = miner.getblock(second_pow_hash)
+        hashrate = miner.getnetworkhashps()
+        assert hashrate > 0
+        assert_equal(hashrate, miner.getnetworkhashps(1))
+        assert_equal(miner.getmininginfo()["networkhashps"], hashrate)
+        assert_equal(miner.getnetworkhashps(120, last_stake["height"]), 0)
+        sync_blocks(self.nodes)
 
         # A node starting with only genesis must learn the mixed proof types from headers.
-        flags = self.flags + ["-mocktime={}".format(last_stake["time"])]
+        flags = self.flags + ["-mocktime={}".format(second_pow["time"])]
         fresh = start_node(2, self.options.tmpdir, flags, timewait=RPC_TIMEOUT)
         self.nodes.append(fresh)
         first_block = miner.getblock(miner.getblockhash(1), False)
@@ -160,7 +173,7 @@ class ScryptReactivationTest(BitcoinTestFramework):
         fresh.invalidateblock(first_stake["hash"])
         assert_equal(fresh.getmininginfo()["powallowed"], False)
         fresh.reconsiderblock(first_stake["hash"])
-        assert_equal(fresh.getbestblockhash(), last_stake["hash"])
+        assert_equal(fresh.getbestblockhash(), second_pow["hash"])
         assert_equal(fresh.getmininginfo()["scryptreactivated"], True)
 
 
