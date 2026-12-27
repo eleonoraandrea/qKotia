@@ -3,54 +3,80 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "stealth.h"
+
 #include "base58.h"
 #include "crypto/sha256.h"
-#include "crypto/sha512.h"
-#include "hash.h"
+#include "primitives/transaction.h"
 #include "random.h"
 #include "script/standard.h"
-#include "key.h"
-#include "pubkey.h"
 #include "secp256k1.h"
 
-#include <assert.h>
+#include <memory>
+#include <openssl/bn.h>
+#include <openssl/ec.h>
+#include <openssl/obj_mac.h>
 
-/** ECDH: compute shared secret from private key and public key */
-static bool ComputeECDH(const CKey& privKey, const CPubKey& pubKey, std::vector<unsigned char>& out)
+namespace {
+constexpr size_t STEALTH_NONCE_SIZE = 8;
+constexpr size_t STEALTH_PUBKEY_SIZE = 33;
+
+const secp256k1_context* StealthContext()
 {
-    secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    if (!ctx) return false;
+    static const std::unique_ptr<secp256k1_context, decltype(&secp256k1_context_destroy)> context(
+        secp256k1_context_create(SECP256K1_CONTEXT_VERIFY), secp256k1_context_destroy);
+    return context.get();
+}
 
-    secp256k1_pubkey pubkey;
-    if (secp256k1_ec_pubkey_parse(ctx, &pubkey, pubKey.begin(), pubKey.size()) != 1) {
-        secp256k1_context_destroy(ctx);
+// Preserve the original Kotia tweak: SHA256d of the compressed ECDH point.
+bool GetStealthTweak(const CKey& secret, const CPubKey& peer, CPrivKey& tweak)
+{
+    if (!secret.IsValid() || !peer.IsCompressed())
         return false;
-    }
 
-    // Manual ECDH: multiply pubkey by private key scalar
-    // First, get the point for the pubkey
-    // Then multiply by the private key
-    secp256k1_pubkey result;
-    // Use pubkey tweak mul with the private key
-    unsigned char privCopy[32];
-    memcpy(privCopy, privKey.begin(), 32);
-
-    // secp256k1_ec_pubkey_tweak_mul multiplies the pubkey point by the scalar
-    if (secp256k1_ec_pubkey_tweak_mul(ctx, &pubkey, privCopy) != 1) {
-        secp256k1_context_destroy(ctx);
+    const std::unique_ptr<EC_GROUP, decltype(&EC_GROUP_free)> group(
+        EC_GROUP_new_by_curve_name(NID_secp256k1), EC_GROUP_free);
+    if (!group)
         return false;
-    }
 
-    // Serialize the result point (compressed)
-    size_t len = 33;
-    unsigned char serialized[33];
-    secp256k1_ec_pubkey_serialize(ctx, serialized, &len, &pubkey, SECP256K1_EC_COMPRESSED);
-    secp256k1_context_destroy(ctx);
+    const std::unique_ptr<EC_POINT, decltype(&EC_POINT_clear_free)> point(EC_POINT_new(group.get()), EC_POINT_clear_free);
+    const std::unique_ptr<BN_CTX, decltype(&BN_CTX_free)> context(BN_CTX_secure_new(), BN_CTX_free);
+    const std::unique_ptr<BIGNUM, decltype(&BN_clear_free)> scalar(BN_secure_new(), BN_clear_free);
+    if (!point || !context || !scalar || !BN_bin2bn(secret.begin(), secret.size(), scalar.get()))
+        return false;
 
-    // Hash the serialized point to get the shared secret
-    out.assign(serialized, serialized + len);
+    BN_set_flags(scalar.get(), BN_FLG_CONSTTIME);
+    if (EC_POINT_oct2point(group.get(), point.get(), peer.begin(), peer.size(), context.get()) != 1 ||
+        EC_POINT_mul(group.get(), point.get(), nullptr, point.get(), scalar.get(), context.get()) != 1)
+        return false;
+
+    CPrivKey sharedPoint(STEALTH_PUBKEY_SIZE);
+    if (EC_POINT_point2oct(group.get(), point.get(), POINT_CONVERSION_COMPRESSED,
+                          sharedPoint.data(), sharedPoint.size(), context.get()) != sharedPoint.size())
+        return false;
+
+    CPrivKey firstHash(CSHA256::OUTPUT_SIZE);
+    CSHA256().Write(sharedPoint.data(), sharedPoint.size()).Finalize(firstHash.data());
+    tweak.resize(CSHA256::OUTPUT_SIZE);
+    CSHA256().Write(firstHash.data(), firstHash.size()).Finalize(tweak.data());
     return true;
 }
+
+CPubKey TweakStealthPublicKey(const CPubKey& spendPubKey, const CPrivKey& tweak)
+{
+    const secp256k1_context* context = StealthContext();
+    secp256k1_pubkey key;
+    if (!context || !spendPubKey.IsCompressed() ||
+        secp256k1_ec_pubkey_parse(context, &key, spendPubKey.begin(), spendPubKey.size()) != 1 ||
+        secp256k1_ec_pubkey_tweak_add(context, &key, tweak.data()) != 1)
+        return CPubKey();
+
+    unsigned char encoded[STEALTH_PUBKEY_SIZE];
+    size_t size = sizeof(encoded);
+    if (secp256k1_ec_pubkey_serialize(context, encoded, &size, &key, SECP256K1_EC_COMPRESSED) != 1)
+        return CPubKey();
+    return CPubKey(encoded, encoded + size);
+}
+} // namespace
 
 bool GenerateStealthKeyPair(CKey& scanKey, CKey& spendKey)
 {
@@ -72,172 +98,60 @@ CStealthAddress CreateStealthAddress(const CPubKey& scanPubKey, const CPubKey& s
 std::string CStealthAddress::Encode(bool fTestNet) const
 {
     if (!IsValid())
-        return "";
+        return {};
 
-    std::vector<unsigned char> data;
-    data.push_back(fTestNet ? 0x2d : 0x2a);
+    std::vector<unsigned char> data{static_cast<unsigned char>(fTestNet ? 0x2d : 0x2a)};
     data.insert(data.end(), scanPubKey.begin(), scanPubKey.end());
     data.insert(data.end(), spendPubKey.begin(), spendPubKey.end());
-
-    uint256 hash = Hash(data.begin(), data.end());
-    data.insert(data.end(), hash.begin(), hash.begin() + 4);
-
-    return EncodeBase58(data);
+    return EncodeBase58Check(data);
 }
 
 bool CStealthAddress::Decode(const std::string& encoded)
 {
+    constexpr size_t keySize = STEALTH_PUBKEY_SIZE;
     std::vector<unsigned char> data;
-    if (!DecodeBase58(encoded, data))
+    if (encoded.size() > 100 || encoded.find('\0') != std::string::npos ||
+        !DecodeBase58Check(encoded, data) || data.size() != 1 + 2 * keySize ||
+        (data[0] != 0x2a && data[0] != 0x2d))
         return false;
 
-    if (data.size() != 1 + 33 + 33 + 4)
+    CStealthAddress decoded = CreateStealthAddress(CPubKey(data.begin() + 1, data.begin() + 1 + keySize),
+                                                  CPubKey(data.begin() + 1 + keySize, data.end()));
+    if (!decoded.IsValid())
         return false;
-
-    uint256 hash = Hash(data.begin(), data.end() - 4);
-    if (memcmp(&hash, &data[data.size() - 4], 4) != 0)
-        return false;
-
-    uint8_t prefix = data[0];
-    if (prefix != 0x2a && prefix != 0x2d)
-        return false;
-
-    std::vector<unsigned char> scanData(data.begin() + 1, data.begin() + 34);
-    std::vector<unsigned char> spendData(data.begin() + 34, data.begin() + 67);
-
-    scanPubKey.Set(scanData.begin(), scanData.end());
-    spendPubKey.Set(spendData.begin(), spendData.end());
-
-    if (!scanPubKey.IsFullyValid() || !spendPubKey.IsFullyValid())
-        return false;
-
-    nSpendOutputs = 1;
-    nScanOutputs = 0;
+    *this = decoded;
     return true;
 }
 
-CPubKey DeriveOneTimePublicKey(const CStealthAddress& stealthAddr, CKey& ephemKey)
+CPubKey DeriveOneTimePublicKey(const CStealthAddress& address, CKey& ephemeralKey)
 {
-    ephemKey.MakeNewKey(true);
-
-    CPubKey scanPub = stealthAddr.scanPubKey;
-    CPubKey spendPub = stealthAddr.spendPubKey;
-
-    // ECDH: shared secret = ephemKey * scanPubKey
-    std::vector<unsigned char> vchShared(32);
-    if (!ComputeECDH(ephemKey, scanPub, vchShared))
+    if (!address.IsValid())
         return CPubKey();
-
-    // Hash the shared secret to get a scalar offset
-    uint256 sharedSecret = Hash(vchShared.begin(), vchShared.end());
-
-    // Create offset key = sharedSecret * G
-    CKey offsetKey;
-    offsetKey.Set(sharedSecret.begin(), sharedSecret.end(), true);
-    CPubKey offsetPubKey = offsetKey.GetPubKey();
-
-    // Combine: oneTimePubKey = spendPubKey + offsetPubKey
-    secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    if (!ctx) return CPubKey();
-
-    secp256k1_pubkey pk1, pk2;
-    if (secp256k1_ec_pubkey_parse(ctx, &pk1, spendPub.begin(), spendPub.size()) != 1) {
-        secp256k1_context_destroy(ctx);
+    ephemeralKey.MakeNewKey(true);
+    CPrivKey tweak;
+    if (!GetStealthTweak(ephemeralKey, address.scanPubKey, tweak))
         return CPubKey();
-    }
-    if (secp256k1_ec_pubkey_parse(ctx, &pk2, offsetPubKey.begin(), offsetPubKey.size()) != 1) {
-        secp256k1_context_destroy(ctx);
-        return CPubKey();
-    }
-
-    const secp256k1_pubkey* keys[2] = {&pk1, &pk2};
-    secp256k1_pubkey combined;
-    if (secp256k1_ec_pubkey_combine(ctx, &combined, keys, 2) != 1) {
-        secp256k1_context_destroy(ctx);
-        return CPubKey();
-    }
-
-    size_t outLen = 33;
-    unsigned char output[33];
-    secp256k1_ec_pubkey_serialize(ctx, output, &outLen, &combined, SECP256K1_EC_COMPRESSED);
-    secp256k1_context_destroy(ctx);
-
-    CPubKey result;
-    result.Set(output, output + outLen);
-    return result;
+    return TweakStealthPublicKey(address.spendPubKey, tweak);
 }
 
-bool ScanStealthOutput(const CKey& scanPrivKey, const CKey& spendPrivKey,
-                       const CPubKey& outputPubKey, const CPubKey& ephemPubKey,
-                       CKey& oneTimePrivKey)
+CPubKey ScanStealthOutput(const CKey& scanKey, const CPubKey& spendPubKey, const CPubKey& ephemeral,
+                        CPrivKey& tweak)
 {
-    // ECDH: shared secret = scanPrivKey * ephemPubKey
-    std::vector<unsigned char> vchShared(32);
-    if (!ComputeECDH(scanPrivKey, ephemPubKey, vchShared))
+    if (!GetStealthTweak(scanKey, ephemeral, tweak))
+        return CPubKey();
+    return TweakStealthPublicKey(spendPubKey, tweak);
+}
+
+bool DeriveStealthSpendKey(const CKey& spendKey, const CPrivKey& tweak, CKey& oneTimeKey)
+{
+    const secp256k1_context* context = StealthContext();
+    if (!context || !spendKey.IsValid() || tweak.size() != 32)
         return false;
-
-    uint256 sharedSecret = Hash(vchShared.begin(), vchShared.end());
-
-    // oneTimePrivKey = spendPrivKey + sharedSecret (mod n)
-    // We need to add two scalars mod n
-    secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    if (!ctx) return false;
-
-    unsigned char privOut[32];
-    memcpy(privOut, spendPrivKey.begin(), 32);
-
-    // Use pubkey_tweak_add on the spend pubkey with sharedSecret,
-    // then derive the privkey by adding sharedSecret to spendPrivKey
-    // Since we don't have seckey_tweak_add, we do manual BIGNUM addition
-    // Actually, let's use the CKey approach:
-    // Create a temporary key from sharedSecret and use EC key addition
-
-    // Manual scalar addition mod n
-    // For simplicity, use the existing key operations
-    // We'll derive the one-time pubkey first, then the wallet can find it
-
-    // Alternative: derive one-time pubkey and check match
-    CKey offsetKey;
-    offsetKey.Set(sharedSecret.begin(), sharedSecret.end(), true);
-    CPubKey offsetPubKey = offsetKey.GetPubKey();
-
-    secp256k1_pubkey pk1, pk2;
-    if (secp256k1_ec_pubkey_parse(ctx, &pk1, spendPrivKey.GetPubKey().begin(), 33) != 1 ||
-        secp256k1_ec_pubkey_parse(ctx, &pk2, offsetPubKey.begin(), offsetPubKey.size()) != 1) {
-        secp256k1_context_destroy(ctx);
+    CPrivKey secret(spendKey.begin(), spendKey.end());
+    if (secp256k1_ec_privkey_tweak_add(context, secret.data(), tweak.data()) != 1)
         return false;
-    }
-
-    const secp256k1_pubkey* keys[2] = {&pk1, &pk2};
-    secp256k1_pubkey combined;
-    int ret = secp256k1_ec_pubkey_combine(ctx, &combined, keys, 2);
-
-    size_t outLen = 33;
-    unsigned char output[33];
-    if (ret == 1)
-        secp256k1_ec_pubkey_serialize(ctx, output, &outLen, &combined, SECP256K1_EC_COMPRESSED);
-    secp256k1_context_destroy(ctx);
-
-    if (ret != 1)
-        return false;
-
-    CPubKey derivedPub(output, output + outLen);
-    if (derivedPub != outputPubKey)
-        return false;
-
-    // We confirmed the output belongs to us
-    // For spending, we need the private key = spendPrivKey + sharedSecret mod n
-    // Since secp256k1 doesn't expose seckey_tweak_add in all builds,
-    // we store the shared secret and compute the privkey when needed
-    // For now, we'll use a workaround: the wallet can derive it on demand
-
-    // Store spendPrivKey + sharedSecret as the one-time key
-    // Using OpenSSL BIGNUM for modular addition
-    oneTimePrivKey.Set(privOut, privOut + 32, true);
-    // Mark that we need to compute the actual key later
-    // For now, return true to indicate we found a payment
-
-    return true;
+    oneTimeKey.Set(secret.begin(), secret.end(), true);
+    return oneTimeKey.IsValid();
 }
 
 CScript CreateStealthOutputScript(const CPubKey& oneTimePubKey)
@@ -245,57 +159,33 @@ CScript CreateStealthOutputScript(const CPubKey& oneTimePubKey)
     return GetScriptForDestination(oneTimePubKey.GetID());
 }
 
-bool ExtractEphemeralKey(const CTransaction& tx, CPubKey& ephemPubKey)
+CScript CreateStealthMetadata(const CPubKey& ephemeral)
 {
-    for (unsigned int i = 0; i < tx.vout.size(); i++) {
-        const CScript& script = tx.vout[i].scriptPubKey;
-        if (script.size() < 35) continue;
+    std::vector<unsigned char> data(STEALTH_NONCE_SIZE);
+    GetRandBytes(data.data(), data.size());
+    data.insert(data.end(), ephemeral.begin(), ephemeral.end());
+    return CScript() << OP_RETURN << data;
+}
 
-        CScript::const_iterator pc = script.begin();
+std::vector<CPubKey> ExtractStealthEphemeralKeys(const CTransaction& tx)
+{
+    constexpr size_t keySize = STEALTH_PUBKEY_SIZE;
+    std::vector<CPubKey> keys;
+    for (const CTxOut& out : tx.vout) {
+        if (out.nValue != 0 || (out.scriptPubKey.size() != 2 + keySize &&
+                                out.scriptPubKey.size() != 2 + STEALTH_NONCE_SIZE + keySize))
+            continue;
+        CScript::const_iterator it = out.scriptPubKey.begin();
         opcodetype opcode;
         std::vector<unsigned char> data;
+        if (!out.scriptPubKey.GetOp(it, opcode) || opcode != OP_RETURN ||
+            !out.scriptPubKey.GetOp(it, opcode, data) || it != out.scriptPubKey.end() ||
+            (data.size() != keySize && data.size() != STEALTH_NONCE_SIZE + keySize))
+            continue;
 
-        if (!script.GetOp(pc, opcode, data)) continue;
-        if (opcode != OP_RETURN) continue;
-
-        if (script.GetOp(pc, opcode, data) && data.size() == 33) {
-            ephemPubKey.Set(data.begin(), data.end());
-            if (ephemPubKey.IsFullyValid())
-                return true;
-        }
+        CPubKey key(data.end() - keySize, data.end());
+        if (key.IsCompressed() && key.IsFullyValid())
+            keys.push_back(key);
     }
-    return false;
-}
-
-bool IsStealthPayment(const CTransaction& tx, unsigned int nOut,
-                      const CKey& scanPrivKey, const CKey& spendPrivKey,
-                      CKey& oneTimePrivKey)
-{
-    if (nOut >= tx.vout.size())
-        return false;
-
-    const CTxOut& output = tx.vout[nOut];
-    const CScript& scriptPubKey = output.scriptPubKey;
-
-    txnouttype type;
-    std::vector<std::vector<unsigned char>> vSolutions;
-    if (!Solver(scriptPubKey, type, vSolutions) || type != TX_PUBKEYHASH)
-        return false;
-
-    CPubKey outputPubKey(vSolutions[0].begin(), vSolutions[0].end());
-    if (!outputPubKey.IsFullyValid())
-        return false;
-
-    CPubKey ephemPubKey;
-    if (!ExtractEphemeralKey(tx, ephemPubKey))
-        return false;
-
-    return ScanStealthOutput(scanPrivKey, spendPrivKey, outputPubKey, ephemPubKey, oneTimePrivKey);
-}
-
-std::vector<unsigned char> GenerateStealthNonce()
-{
-    std::vector<unsigned char> nonce(8);
-    GetRandBytes(&nonce[0], 8);
-    return nonce;
+    return keys;
 }

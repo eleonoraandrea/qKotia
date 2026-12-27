@@ -6,10 +6,8 @@
 #define BITCOIN_QT_STEALTHADDRESSDIALOG_H
 
 #include <QDialog>
-#include <QModelIndex>
 
 class WalletModel;
-class PlatformStyle;
 
 namespace Ui {
     class StealthAddressDialog;
@@ -22,27 +20,19 @@ class StealthAddressDialog : public QDialog
 {
     Q_OBJECT
 
-    friend class WalletModel;
-
 public:
-    explicit StealthAddressDialog(const PlatformStyle *platformStyle, WalletModel *walletModel, QWidget *parent = 0);
+    explicit StealthAddressDialog(WalletModel *walletModel, QWidget *parent = nullptr);
     ~StealthAddressDialog();
 
 private Q_SLOTS:
     void on_newAddressButton_clicked();
     void on_copyAddressButton_clicked();
-    void on_deleteAddressButton_clicked();
-    void on_sendButton_clicked();
-    void on_addressList_doubleClicked(const QModelIndex &index);
-    void updateAddressList();
+    void on_addressList_itemSelectionChanged();
 
 private:
     Ui::StealthAddressDialog *ui;
     WalletModel *walletModel;
-    const PlatformStyle *platformStyle;
-
-    void showNewAddressDialog();
-    void showSendDialog();
+    void updateAddressList(const QString& selected = QString());
 };
 
 #endif // BITCOIN_QT_STEALTHADDRESSDIALOG_H

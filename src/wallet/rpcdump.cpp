@@ -597,7 +597,7 @@ UniValue dumpwallet(const UniValue& params, bool fHelp)
         throw runtime_error(
             "dumpwallet \"filename\"\n"
             "\nDumps classical wallet keys in a human-readable format.\n"
-            "This command refuses wallets containing Q keys; use backupwallet instead.\n"
+            "This command refuses wallets containing Q keys or stealth addresses; use backupwallet instead.\n"
             "\nArguments:\n"
             "1. \"filename\"    (string, required) The filename\n"
             "\nExamples:\n"
@@ -615,6 +615,8 @@ UniValue dumpwallet(const UniValue& params, bool fHelp)
     pwalletMain->GetPQKeys(pqKeys);
     if (!pqKeys.empty())
         throw JSONRPCError(RPC_WALLET_ERROR, "dumpwallet does not include Q keys; use backupwallet for a complete backup");
+    if (!pwalletMain->GetStealthAddresses().empty())
+        throw JSONRPCError(RPC_WALLET_ERROR, "dumpwallet does not include stealth view keys; use backupwallet");
 
     ofstream file;
     file.open(params[0].get_str().c_str());

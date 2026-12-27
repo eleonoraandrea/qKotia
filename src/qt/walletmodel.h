@@ -101,7 +101,6 @@ class WalletModel : public QObject
     Q_OBJECT
 
     friend class CoinJoinPage;
-    friend class StealthAddressDialog;
 
 public:
     explicit WalletModel(const PlatformStyle *platformStyle, CWallet *wallet, OptionsModel *optionsModel, QObject *parent = 0);
@@ -117,6 +116,7 @@ public:
         DuplicateAddress,
         TransactionCreationFailed, // Error returned when wallet is still locked
         TransactionCommitFailed,
+        TransactionBroadcastFailed,
         AbsurdFee,
         PaymentRequestExpired
     };
@@ -153,6 +153,9 @@ public:
 
     // Check address for validity
     bool validateAddress(const QString &address);
+    bool validateSendAddress(const QString &address);
+    QList<QPair<QString, QString>> getStealthAddresses() const;
+    bool createStealthAddress(const QString& label, QString& address, QString& error);
     bool isPQReceivingEnabled() const { return cachedPQReceivingEnabled; }
 
     // Wallet recovery / creation helpers
@@ -164,9 +167,10 @@ public:
     // Return status record for SendCoins, contains error id + information
     struct SendCoinsReturn
     {
-        SendCoinsReturn(StatusCode status = OK):
-            status(status) {}
+        SendCoinsReturn(StatusCode status = OK, const QString& reason = QString()):
+            status(status), reason(reason) {}
         StatusCode status;
+        QString reason;
     };
 
     // prepare transaction for getting txfee before sending coins

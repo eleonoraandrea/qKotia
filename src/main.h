@@ -173,6 +173,7 @@ extern uint64_t nLastBlockSize;
 extern const std::string strMessageMagic;
 extern CWaitableCriticalSection csBestBlock;
 extern CConditionVariable cvBlockChange;
+extern uint256 hashBestBlock; // Protected by csBestBlock for mining long polls.
 extern bool fImporting;
 extern bool fReindex;
 extern int nScriptCheckThreads;

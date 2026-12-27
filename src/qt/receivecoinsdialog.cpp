@@ -16,6 +16,7 @@
 #include "pqkey.h"
 #include "receiverequestdialog.h"
 #include "recentrequeststablemodel.h"
+#include "stealthaddressdialog.h"
 #include "walletmodel.h"
 #include "walletdialogs.h"
 
@@ -112,6 +113,7 @@ void ReceiveCoinsDialog::setModel(WalletModel *model)
     ui->showRequestButton->setEnabled(false);
     ui->removeRequestButton->setEnabled(false);
     this->model = model;
+    ui->stealthAddressesButton->setEnabled(model != nullptr);
     updatePQReceiving(model && model->isPQReceivingEnabled());
     if (model)
         connect(model, SIGNAL(pqReceivingEnabledChanged(bool)), this, SLOT(updatePQReceiving(bool)));
@@ -145,6 +147,14 @@ void ReceiveCoinsDialog::setModel(WalletModel *model)
 ReceiveCoinsDialog::~ReceiveCoinsDialog()
 {
     delete ui;
+}
+
+void ReceiveCoinsDialog::on_stealthAddressesButton_clicked()
+{
+    if (model) {
+        StealthAddressDialog dialog(model, this);
+        dialog.exec();
+    }
 }
 
 void ReceiveCoinsDialog::clear()

@@ -8,6 +8,7 @@
 
 #include "pos.h"
 
+#include "arith_uint256.h"
 #include "chain.h"
 #include "chainparams.h"
 #include "clientversion.h"
@@ -48,6 +49,11 @@ bool CheckCoinStakeTimestamp(int64_t nTimeBlock, int64_t nTimeTx)
 bool CheckStakeBlockTimestamp(int64_t nTimeBlock)
 {
    return CheckCoinStakeTimestamp(nTimeBlock, nTimeBlock);
+}
+
+int64_t GetStakeBlockTime(int64_t time, const Consensus::Params& params)
+{
+    return params.IsProtocolV2(time) ? time & ~int64_t(params.nStakeTimestampMask) : time;
 }
 
 // kotia kernel protocol v3
@@ -125,140 +131,16 @@ bool CheckStakeKernelHash(const CBlockIndex* pindexPrev, unsigned int nBits, con
     return true;
 }
 
-// Check kernel hash target and coinstake signature
-bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned int nBits, CValidationState &state)
+bool CheckKernel(const CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, const COutPoint& prevout)
 {
     LOCK(cs_main);
-    if (!pindexPrev)
-        return state.DoS(100, error("CheckProofOfStake() : missing previous block index"));
-    if (!tx.IsCoinStake())
-        return error("CheckProofOfStake() : called on non-coinstake %s", tx.GetHash().ToString());
-
-    // Kernel (input 0) must match the stake hash target per coin age (nBits)
-    const CTxIn& txin = tx.vin[0];
-
-    // First try finding the previous transaction in database
-    CTransaction txPrev;
-    uint256 hashBlock = uint256();
-    if (!GetTransaction(txin.prevout.hash, txPrev, Params().GetConsensus(), hashBlock, true))
-       return state.DoS(100, error("CheckProofOfStake() : INFO: read txPrev failed"));  // previous transaction not in main chain, may occur during initial download
-
-    BlockMap::const_iterator miPrev = mapBlockIndex.find(hashBlock);
-    if (miPrev == mapBlockIndex.end() || !miPrev->second)
-        return fDebug ? state.DoS(100, error("CheckProofOfStake() : read block failed")) : false; // unable to read block of previous transaction
-    const CBlockIndex* pindexPrevTx = miPrev->second;
-
-    // Verify inputs
-    if (txin.prevout.hash != txPrev.GetHash())
-        return state.DoS(100, error("CheckProofOfStake() : coinstake input does not match previous output %s", txin.prevout.hash.GetHex()));
-    if (txin.prevout.n >= txPrev.vout.size() || txPrev.vout[txin.prevout.n].IsNull())
-        return state.DoS(100, error("CheckProofOfStake() : coinstake prevout is unavailable"));
-
-    // Verify signature
-    if (!VerifySignature(txPrev, tx, 0, SCRIPT_VERIFY_NONE, 0))
-       return state.DoS(100, error("CheckProofOfStake() : VerifySignature failed on coinstake %s", tx.GetHash().ToString()));
-
-    // Min age requirement
-    if (pindexPrev->nHeight + 1 - pindexPrevTx->nHeight < Params().GetConsensus().nCoinbaseMaturity){
-        return state.DoS(100, error("CheckProofOfStake() : stake prevout is not mature, expecting %i and only matured to %i", Params().GetConsensus().nCoinbaseMaturity, pindexPrev->nHeight + 1 - pindexPrevTx->nHeight));
-    }
-
-    CCoins coins(txPrev, pindexPrev->nHeight);
-    if (!CheckStakeKernelHash(pindexPrev, nBits, &coins, txin.prevout, tx.nTime, fDebug))
-       return state.DoS(1, error("CheckProofOfStake() : INFO: check kernel failed on coinstake %s", tx.GetHash().ToString())); // may occur during initial download or if behind on block chain sync
-
-    return true;
-}
-
-bool VerifySignature(const CTransaction& txFrom, const CTransaction& txTo, unsigned int nIn, unsigned int flags, int nHashType)
-{
-    assert(nIn < txTo.vin.size());
-    const CTxIn& txin = txTo.vin[nIn];
-    if (txin.prevout.n >= txFrom.vout.size())
-        return false;
-    const CTxOut& txout = txFrom.vout[txin.prevout.n];
-
-    if (txin.prevout.hash != txFrom.GetHash())
+    if (!pindexPrev || pindexPrev != chainActive.Tip())
         return false;
 
-    return VerifyScript(txin.scriptSig, txout.scriptPubKey, flags, TransactionSignatureChecker(&txTo, nIn, 0),  NULL);
-}
-
-bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTimeBlock, const COutPoint& prevout){
-    std::map<COutPoint, CStakeCache> tmp;
-    return CheckKernel(pindexPrev, nBits, nTimeBlock, prevout, tmp);
-}
-
-bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, const COutPoint& prevout, const std::map<COutPoint, CStakeCache>& cache)
-{
-    LOCK(cs_main);
-    if (!pindexPrev)
+    // Match ConnectBlock's kernel lookup without needing the historical block.
+    const CCoins* coins = pcoinsTip->AccessCoins(prevout.hash);
+    if (!coins || !coins->IsAvailable(prevout.n) ||
+        pindexPrev->nHeight + 1 - coins->nHeight < Params().GetConsensus().nCoinbaseMaturity)
         return false;
-    uint256 hashProofOfStake, targetProofOfStake;
-    auto it=cache.find(prevout);
-
-    if(it == cache.end()) {
-        CTransaction txPrev;
-        uint256 hashBlock = uint256();
-        if (!GetTransaction(prevout.hash, txPrev, Params().GetConsensus(), hashBlock, true)){
-            LogPrintf("CheckKernel() : could not find previous transaction %s\n", prevout.hash.ToString());
-            return false;
-        }
-
-        BlockMap::const_iterator miPrev = mapBlockIndex.find(hashBlock);
-        if (miPrev == mapBlockIndex.end() || !miPrev->second) {
-            LogPrintf("CheckKernel() : could not find block of previous transaction %s\n", hashBlock.ToString());
-            return false;
-        }
-
-        if (pindexPrev->nHeight + 1 - miPrev->second->nHeight < Params().GetConsensus().nCoinbaseMaturity){
-            LogPrintf("CheckKernel() : stake prevout is not mature in block %s\n", hashBlock.ToString());
-            return false;
-        }
-
-        CCoins coins(txPrev, pindexPrev->nHeight);
-        return CheckStakeKernelHash(pindexPrev, nBits, &coins, prevout, nTime);
-    } else {
-        //found in cache
-        const CStakeCache& stake = it->second;
-        /*
-        if (CheckStakeKernelHash(pindexPrev, nBits, new CCoins(stake.txPrev, pindexPrev->nHeight), prevout, nTime)) {
-            // Cache could potentially cause false positive stakes in the event of deep reorgs, so check without cache also
-            return CheckKernel(pindexPrev, nBits, nTime, prevout);
-        }
-        */
-
-        CCoins coins(stake.txPrev, pindexPrev->nHeight);
-        return CheckStakeKernelHash(pindexPrev, nBits, &coins, prevout, nTime);
-    }
-}
-
-void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevout, CBlockIndex* pindexPrev){
-    LOCK(cs_main);
-    if (!pindexPrev)
-        return;
-    if(cache.find(prevout) != cache.end()){
-        //already in cache
-        return;
-    }
-    CTransaction txPrev;
-    uint256 hashBlock = uint256();
-    if (!GetTransaction(prevout.hash, txPrev, Params().GetConsensus(), hashBlock, true)){
-        LogPrintf("CacheKernel() : could not find previous transaction %s\n", prevout.hash.ToString());
-        return;
-    }
-
-    BlockMap::const_iterator miPrev = mapBlockIndex.find(hashBlock);
-    if (miPrev == mapBlockIndex.end() || !miPrev->second) {
-        LogPrintf("CacheKernel() : could not find block of previous transaction %s\n", hashBlock.ToString());
-        return;
-    }
-
-    if (pindexPrev->nHeight + 1 - miPrev->second->nHeight < Params().GetConsensus().nCoinbaseMaturity){
-        LogPrintf("CheckKernel() : stake prevout is not mature in block %s\n", hashBlock.ToString());
-        return;
-    }
-
-    CStakeCache c(hashBlock, txPrev);
-    cache.insert({prevout, c});
+    return CheckStakeKernelHash(pindexPrev, nBits, coins, prevout, nTime);
 }

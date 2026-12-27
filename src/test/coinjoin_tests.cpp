@@ -304,10 +304,13 @@ BOOST_FIXTURE_TEST_CASE(coinjoin_wallet_integration, TestChain100Setup)
     // ------------------------------------------------------------
     CWalletTx wtx;
     CAmount fee = 0;
-    BOOST_CHECK(wallet->CreateCoinJoinTx(suggested, wtx, fee, false, suggested));
+    CAmount mixedAmount = 0;
+    BOOST_CHECK(wallet->CreateCoinJoinTx(suggested, wtx, fee, false, suggested, &mixedAmount));
 
     BOOST_CHECK_EQUAL(wtx.mapValue.count("coinjoin"), 1U);
+    BOOST_CHECK(wtx.fFromMe);
     BOOST_CHECK_GE(fee, COINJOIN_DEFAULT_FEE);
+    BOOST_CHECK_EQUAL(mixedAmount, suggested);
 
     // Transaction balances: inputs cover outputs + fee
     CAmount inValue = 0, outValue = 0;
@@ -381,23 +384,38 @@ BOOST_FIXTURE_TEST_CASE(coinjoin_wallet_integration, TestChain100Setup)
     }
     BOOST_CHECK_GE(mixedOutpoints, 6);
 
-    // Mine blocks until every unconfirmed wallet tx is confirmed
-    {
+    // Mine blocks until every unconfirmed wallet tx is confirmed. Order the
+    // transactions by wallet insertion order so parent transactions precede
+    // their chained descendants inside a block.
+    auto mineWalletMempool = [&]() {
         int nMined = 0;
         for (int guard = 0; guard < 30; guard++) {
-            std::vector<CMutableTransaction> txs;
+            std::vector<std::pair<int64_t, CWalletTx> > ordered;
             {
                 LOCK2(cs_main, wallet->cs_wallet);
                 BOOST_FOREACH(const PAIRTYPE(const uint256, CWalletTx)& entry, wallet->mapWallet) {
                     if (entry.second.GetDepthInMainChain() == 0 && entry.second.InMempool())
-                        txs.push_back(entry.second);
+                        ordered.push_back(std::make_pair(entry.second.nOrderPos, entry.second));
                 }
             }
-            if (txs.empty())
+            if (ordered.empty())
                 break;
+            std::sort(ordered.begin(), ordered.end(),
+                      [](const std::pair<int64_t, CWalletTx>& a, const std::pair<int64_t, CWalletTx>& b) {
+                          return a.first < b.first;
+                      });
+            std::vector<CMutableTransaction> txs;
+            txs.reserve(ordered.size());
+            BOOST_FOREACH(const auto& item, ordered)
+                txs.push_back(item.second);
             CreateAndProcessBlock(txs, GetScriptForDestination(coinbaseKey.GetPubKey().GetID()));
             nMined++;
         }
+        return nMined;
+    };
+
+    {
+        int nMined = mineWalletMempool();
         BOOST_CHECK_GT(nMined, 0);
     }
 
@@ -432,8 +450,9 @@ BOOST_FIXTURE_TEST_CASE(coinjoin_wallet_integration, TestChain100Setup)
         wallet->StopCoinJoinMixing();
     });
 
-    // Many rounds so the stop has time to land
-    int createdMany = wallet->AutoMixCoins(denom, 50, 0);
+    // Many rounds so the stop has time to land; pass an explicit bounded
+    // amount so the request passes the per-mix transaction limit.
+    int createdMany = wallet->AutoMixCoins(denom, 50, denom);
     stopper.join();
 
     BOOST_CHECK_LE(createdMany, 50);
@@ -447,19 +466,7 @@ BOOST_FIXTURE_TEST_CASE(coinjoin_wallet_integration, TestChain100Setup)
     // Thread-safe status reads during mixing
     // ------------------------------------------------------------
     // Mine the leftovers from the stop test so the mempool chain is clean.
-    for (int guard = 0; guard < 30; guard++) {
-        std::vector<CMutableTransaction> txs;
-        {
-            LOCK2(cs_main, wallet->cs_wallet);
-            BOOST_FOREACH(const PAIRTYPE(const uint256, CWalletTx)& entry, wallet->mapWallet) {
-                if (entry.second.GetDepthInMainChain() == 0 && entry.second.InMempool())
-                    txs.push_back(entry.second);
-            }
-        }
-        if (txs.empty())
-            break;
-        CreateAndProcessBlock(txs, GetScriptForDestination(coinbaseKey.GetPubKey().GetID()));
-    }
+    mineWalletMempool();
 
     boost::thread reader([&wallet]() {
         for (int i = 0; i < 200; i++) {
@@ -470,9 +477,20 @@ BOOST_FIXTURE_TEST_CASE(coinjoin_wallet_integration, TestChain100Setup)
         }
     });
 
-    wallet->AutoMixCoins(COINJOIN_DENOM_3, 3, 0);
+    wallet->AutoMixCoins(COINJOIN_DENOM_3, 3, COINJOIN_DENOM_3 * 4);
     reader.join();
     BOOST_CHECK(!wallet->IsCoinJoinMixing());
+
+    // ------------------------------------------------------------
+    // Default mix amount (0) uses all confirmed available funds
+    // (minus the engine's fee reserve), as documented by the API.
+    // ------------------------------------------------------------
+    mineWalletMempool();
+    BOOST_CHECK_GT(wallet->GetCoinJoinAvailableBalance(false).first, COINJOIN_DENOM_5);
+    const int createdDefault = wallet->AutoMixCoins(COINJOIN_DENOM_5, 1, 0);
+    BOOST_CHECK_GT(createdDefault, 0);
+    BOOST_CHECK_EQUAL(createdDefault, wallet->coinJoin.GetLastTransactionsRequested());
+    BOOST_CHECK_GT(wallet->coinJoin.GetLastRoundsCompleted(), 0);
 
     delete wallet;
 }

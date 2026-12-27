@@ -2119,9 +2119,10 @@ UniValue reservebalance(const UniValue& params, bool fHelp)
         }
     }
 
+    const CAmount reserve = nReserveBalance.load();
     UniValue result(UniValue::VOBJ);
-    result.push_back(Pair("reserve", (nReserveBalance > 0)));
-    result.push_back(Pair("amount", ValueFromAmount(nReserveBalance)));
+    result.push_back(Pair("reserve", reserve > 0));
+    result.push_back(Pair("amount", ValueFromAmount(reserve)));
     return result;
 }
 
@@ -2714,7 +2715,8 @@ UniValue getnewstealthaddress(const UniValue& params, bool fHelp)
     if (fHelp || params.size() > 1)
         throw std::runtime_error(
             "getnewstealthaddress ( \"label\" )\n"
-            "\nReturns a new Kotia stealth address for receiving payments anonymously.\n"
+            "\nReturns a reusable Kotia stealth address. Each payment uses a fresh on-chain destination.\n"
+            "    Back up the full wallet after generating an address.\n"
             "\nArguments:\n"
             "1. \"label\"     (string, optional) A label for the address\n"
             "\nResult:\n"
@@ -2725,12 +2727,18 @@ UniValue getnewstealthaddress(const UniValue& params, bool fHelp)
         );
 
     LOCK2(cs_main, pwalletMain->cs_wallet);
+    EnsureWalletIsUnlocked();
 
     std::string label;
     if (params.size() > 0)
         label = params[0].get_str();
 
-    CStealthAddress sa = pwalletMain->GenerateNewStealthAddress(label);
+    CStealthAddress sa;
+    try {
+        sa = pwalletMain->GenerateNewStealthAddress(label);
+    } catch (const std::runtime_error& error) {
+        throw JSONRPCError(RPC_WALLET_ERROR, error.what());
+    }
 
     UniValue result(UniValue::VOBJ);
     result.push_back(Pair("stealth_address", sa.Encode()));
@@ -2749,7 +2757,7 @@ UniValue sendtostealthaddress(const UniValue& params, bool fHelp)
     if (fHelp || params.size() < 2 || params.size() > 3)
         throw std::runtime_error(
             "sendtostealthaddress \"stealthaddress\" amount ( comment )\n"
-            "\nSend an anonymous payment to a stealth address.\n"
+            "\nSend a payment to a fresh on-chain destination derived from a stealth address.\n"
             "\nArguments:\n"
             "1. \"stealthaddress\"  (string, required) The stealth address\n"
             "2. amount              (numeric, required) The amount in KOT\n"
@@ -2757,7 +2765,7 @@ UniValue sendtostealthaddress(const UniValue& params, bool fHelp)
             "\nResult:\n"
             "\"txid\"  (string) The transaction id\n"
             "\nExample:\n"
-            + HelpExampleCli("sendtostealthaddress", "\"sm1...\" 1.0")
+            + HelpExampleCli("sendtostealthaddress", "\"stealth-address\" 1.0")
         );
 
     LOCK2(cs_main, pwalletMain->cs_wallet);
@@ -2774,13 +2782,23 @@ UniValue sendtostealthaddress(const UniValue& params, bool fHelp)
     CWalletTx wtxNew;
     CReserveKey reservekey(pwalletMain);
     CAmount nFeeRet;
+    int changePosition = -1;
     std::string strFailReason;
 
-    if (!pwalletMain->CreateStealthPayment(stealthAddr, nAmount, wtxNew, reservekey, nFeeRet, strFailReason))
-        throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, strFailReason);
+    if (nAmount <= 0)
+        throw JSONRPCError(RPC_TYPE_ERROR, "Invalid amount");
+    if (nAmount > pwalletMain->GetBalance())
+        throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "Insufficient funds");
+    if (!pwalletMain->CreateStealthPayment(stealthAddr, nAmount, wtxNew, reservekey, nFeeRet, changePosition, strFailReason))
+        throw JSONRPCError(RPC_WALLET_ERROR, strFailReason);
 
-    if (!pwalletMain->CommitTransaction(wtxNew, reservekey))
+    if (params.size() == 3)
+        wtxNew.mapValue["comment"] = params[2].get_str();
+    std::string broadcastError;
+    if (!pwalletMain->CommitTransaction(wtxNew, reservekey, &broadcastError))
         throw JSONRPCError(RPC_WALLET_ERROR, "Transaction commit failed");
+    if (!broadcastError.empty())
+        throw JSONRPCError(RPC_WALLET_ERROR, "Transaction saved but not broadcast (" + wtxNew.GetHash().GetHex() + "): " + broadcastError);
 
     return wtxNew.GetHash().GetHex();
 }
@@ -2826,7 +2844,7 @@ UniValue scanforstealthpayments(const UniValue& params, bool fHelp)
     if (!EnsureWalletIsAvailable(fHelp))
         return NullUniValue;
 
-    if (fHelp || params.size() < 1)
+    if (fHelp || params.size() != 1)
         throw std::runtime_error(
             "scanforstealthpayments \"txid\"\n"
             "\nScan a transaction for stealth payments to this wallet.\n"
@@ -2850,16 +2868,22 @@ UniValue scanforstealthpayments(const UniValue& params, bool fHelp)
     if (!GetTransaction(txid, tx, Params().GetConsensus(), hashBlock, true))
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Transaction not found");
 
-    std::vector<std::pair<unsigned int, CKey>> foundPayments;
-    bool found = pwalletMain->ScanForStealthPayments(tx, foundPayments);
+    CBlock block;
+    const auto index = mapBlockIndex.find(hashBlock);
+    const CBlock* paymentBlock = nullptr;
+    if (index != mapBlockIndex.end() && chainActive.Contains(index->second) &&
+        ReadBlockFromDisk(block, index->second, Params().GetConsensus()))
+        paymentBlock = &block;
+
+    std::vector<unsigned int> foundPayments;
+    pwalletMain->AddToWalletIfInvolvingMe(tx, paymentBlock, true, &foundPayments);
 
     UniValue result(UniValue::VOBJ);
-    result.push_back(Pair("found", found));
+    result.push_back(Pair("found", !foundPayments.empty()));
 
     UniValue outputs(UniValue::VARR);
-    for (const auto& payment : foundPayments) {
-        outputs.push_back((int)payment.first);
-    }
+    for (unsigned int output : foundPayments)
+        outputs.push_back(static_cast<int>(output));
     result.push_back(Pair("outputs", outputs));
 
     return result;
@@ -2885,6 +2909,12 @@ UniValue coinjoininfo(const UniValue& params, bool fHelp)
             "  \"total_mixed\": amount,\n"
             "  \"total_sessions\": n,\n"
             "  \"total_fees\": amount,\n"
+            "  \"mixing\": true/false,\n"
+            "  \"last_status\": \"status\",\n"
+            "  \"last_rounds_requested\": n,\n"
+            "  \"last_rounds_completed\": n,\n"
+            "  \"last_transactions_requested\": n,\n"
+            "  \"last_transactions_completed\": n,\n"
             "  \"denominations\": [\n"
             "    { \"denom\": amount, \"progress\": percent }\n"
             "  ]\n"
@@ -2901,6 +2931,12 @@ UniValue coinjoininfo(const UniValue& params, bool fHelp)
     result.push_back(Pair("total_mixed", FormatMoney(pwalletMain->coinJoin.GetTotalMixed())));
     result.push_back(Pair("total_sessions", (int64_t)pwalletMain->coinJoin.GetTotalSessions()));
     result.push_back(Pair("total_fees", FormatMoney(pwalletMain->coinJoin.GetTotalFees())));
+    result.push_back(Pair("mixing", pwalletMain->IsCoinJoinMixing()));
+    result.push_back(Pair("last_status", pwalletMain->coinJoin.GetLastStatus()));
+    result.push_back(Pair("last_rounds_requested", pwalletMain->coinJoin.GetLastRoundsRequested()));
+    result.push_back(Pair("last_rounds_completed", pwalletMain->coinJoin.GetLastRoundsCompleted()));
+    result.push_back(Pair("last_transactions_requested", pwalletMain->coinJoin.GetLastTransactionsRequested()));
+    result.push_back(Pair("last_transactions_completed", pwalletMain->coinJoin.GetLastTransactionsCompleted()));
 
     UniValue denoms(UniValue::VARR);
     std::vector<CAmount> denomList = pwalletMain->coinJoin.GetDenominations();
@@ -2923,11 +2959,11 @@ UniValue coinjoinmix(const UniValue& params, bool fHelp)
     if (fHelp || params.size() < 1 || params.size() > 3)
         throw std::runtime_error(
             "coinjoinmix \"denomination\" ( rounds amount )\n"
-            "\nStart CoinJoin mixing for a specific denomination.\n"
+            "\nStart CoinJoin mixing using one of the supported denominations as the maximum transaction/output cap.\n"
             "\nArguments:\n"
-            "1. \"denomination\"  (numeric, required) The denomination to mix (in KOT)\n"
-            "2. rounds            (numeric, optional) Number of mixing rounds (default: 4)\n"
-            "3. amount            (numeric, optional) Amount to mix (default: all available)\n"
+            "1. \"denomination\"  (numeric, required) Maximum denomination/transaction amount in KOT (0.001, 0.01, 0.1, 1 or 10)\n"
+            "2. rounds            (numeric, optional) Number of mixing rounds, 1-100 (default: wallet setting)\n"
+            "3. amount            (numeric, optional) Amount to mix per round in KOT (default: all confirmed available funds, minus fee reserve)\n"
             "\nResult:\n"
             "{\n"
             "  \"transactions_created\": n,\n"
@@ -2946,15 +2982,23 @@ UniValue coinjoinmix(const UniValue& params, bool fHelp)
     }
 
     CAmount denomination = AmountFromValue(params[0]);
+    if (!pwalletMain->coinJoin.IsValidDenomination(denomination))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "denomination must be one of 0.001, 0.01, 0.1, 1 or 10 KOT");
     int rounds = pwalletMain->GetCoinJoinRounds();
-    if (params.size() > 1)
+    if (params.size() > 1) {
+        if (!params[1].isNum())
+            throw JSONRPCError(RPC_TYPE_ERROR, "rounds must be a number");
         rounds = params[1].get_int();
+    }
     if (rounds < 1 || rounds > 100)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "rounds must be between 1 and 100");
 
     CAmount mixAmount = 0;
-    if (params.size() > 2)
+    if (params.size() > 2) {
         mixAmount = AmountFromValue(params[2]);
+        if (mixAmount <= 0)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "amount must be greater than 0");
+    }
 
     int created = pwalletMain->AutoMixCoins(denomination, rounds, mixAmount);
 

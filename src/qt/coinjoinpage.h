@@ -6,11 +6,12 @@
 #define BITCOIN_QT_COINJOINPAGE_H
 
 #include "amount.h"
+#include "qt/walletmodel.h"
 #include <QWidget>
 #include <QTimer>
+#include <memory>
 
 class ClientModel;
-class WalletModel;
 class PlatformStyle;
 class CoinJoinWorker;
 class QThread;
@@ -69,10 +70,12 @@ private:
     /** Background worker thread for CoinJoin mixing */
     QThread* m_workerThread;
     CoinJoinWorker* m_worker;
+    std::unique_ptr<WalletModel::UnlockContext> m_unlockContext;
 
     void updateProgressBars();
-    void updateDenominations();
     void setMixingUiState(bool mixing);
+    void stopWorker();
+    void releaseUnlock();
 };
 
 #endif // BITCOIN_QT_COINJOINPAGE_H

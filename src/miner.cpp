@@ -51,7 +51,6 @@ using namespace std;
 uint64_t nLastBlockTx = 0;
 uint64_t nLastBlockSize = 0;
 std::atomic<int64_t> nLastCoinStakeSearchInterval{0};
-unsigned int nMinerSleep = 500;
 std::atomic<bool> fEnableStaking{true};
 
 class ScoreCompare
@@ -86,14 +85,6 @@ CAmount GetProofOfWorkReward()
     return GetProofOfWorkSubsidy();
 }
 
-int64_t GetMaxTransactionTime(CBlock* pblock)
-    {
-        int64_t maxTransactionTime = 0;
-        for (std::vector<CTransaction>::const_iterator it(pblock->vtx.begin()); it != pblock->vtx.end(); ++it)
-                maxTransactionTime = std::max(maxTransactionTime, (int64_t)it->nTime);
-        return maxTransactionTime;
-    }
-
 BlockAssembler::BlockAssembler(const CChainParams& _chainparams)
     : chainparams(_chainparams)
 {
@@ -119,7 +110,8 @@ void BlockAssembler::resetBlock()
     blockFinished = false;
 }
 
-CBlockTemplate* BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, int64_t* pFees, bool fProofOfStake)
+CBlockTemplate* BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, int64_t* pFees,
+                                               bool fProofOfStake, uint32_t stakeTime)
 {
     resetBlock();
 
@@ -137,6 +129,8 @@ CBlockTemplate* BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, in
 
     LOCK2(cs_main, mempool.cs);
     CBlockIndex* pindexPrev = chainActive.Tip();
+    if (!pindexPrev)
+        return nullptr;
     nHeight = pindexPrev->nHeight + 1;
 
     const Consensus::Params& consensusParams = chainparams.GetConsensus();
@@ -146,9 +140,16 @@ CBlockTemplate* BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, in
     if (chainparams.MineBlocksOnDemand() && !IsScryptReactivationEnabled(pindexPrev, consensusParams))
         pblock->nVersion = GetArg("-blockversion", pblock->nVersion);
 
-    pblock->nTime = GetAdjustedTime();
-    if (fProofOfStake && consensusParams.IsProtocolV2(pblock->nTime))
-        pblock->nTime &= ~consensusParams.nStakeTimestampMask;
+    const int64_t minTime = pindexPrev->GetPastTimeLimit() + 1;
+    if (fProofOfStake) {
+        pblock->nTime = stakeTime ? stakeTime : GetStakeBlockTime(GetAdjustedTime(), consensusParams);
+        if (pblock->GetBlockTime() < minTime)
+            return nullptr;
+        // The wallet coinstake (up to ten classical inputs) and block signature are added later.
+        nBlockSize += 2000;
+    } else {
+        pblock->nTime = std::max(minTime, GetAdjustedTime());
+    }
 
     nLockTimeCutoff = pblock->GetBlockTime();
 
@@ -185,9 +186,6 @@ CBlockTemplate* BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, in
 
     // Fill in header
     pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
-    pblock->nTime = max(pindexPrev->GetPastTimeLimit()+1, GetMaxTransactionTime(pblock));
-    if (!fProofOfStake)
-        UpdateTime(pblock, consensusParams, pindexPrev);
     pblock->nBits          = GetNextTargetRequired(pindexPrev, pblock, consensusParams, fProofOfStake);
     pblock->nNonce         = 0;
     pblocktemplate->vTxSigOpsCost[0] = GetSigOpCountWithoutP2SH(pblock->vtx[0]);
@@ -227,7 +225,7 @@ void BlockAssembler::onlyUnconfirmed(CTxMemPool::setEntries& testSet)
 bool BlockAssembler::TestPackage(uint64_t packageSize, int64_t packageSigOps)
 {
     auto blockSizeWithPackage = nBlockSize + packageSize;
-    if (blockSizeWithPackage >= DEFAULT_BLOCK_MAX_SIZE)
+    if (blockSizeWithPackage >= nBlockMaxSize)
         return false;
     if (nBlockSigOps + packageSigOps >= MAX_BLOCK_SIGOPS)
         return false;
@@ -594,40 +592,40 @@ void ThreadStakeMiner(CWallet *pwallet, const CChainParams& chainparams)
     RenameThread("kotia-miner");
 
 #ifdef ENABLE_WALLET
-    CReserveKey reservekey(pwallet);
-
     bool fTryToSync = true;
-    bool regtestMode = Params().GetConsensus().fPoSNoRetargeting;
-    if (regtestMode) {
-        nMinerSleep = 30000; //limit regtest to 30s, otherwise it'll create 2 blocks per second
-    }
+    const bool regtestMode = chainparams.GetConsensus().fPoSNoRetargeting;
+    const unsigned int nMinerSleep = regtestMode ? 30000 : 500;
 
     while (true)
     {
-        // Check if staking is enabled at runtime
-        if (!fEnableStaking) {
+        if (!fEnableStaking || pwallet->IsLocked()) {
             nLastCoinStakeSearchInterval = 0;
-            MilliSleep(5000);
+            MilliSleep(1000);
             continue;
         }
 
-        while (pwallet->IsLocked())
-        {
-            nLastCoinStakeSearchInterval = 0;
-            MilliSleep(10000);
-        }
-
         if (!regtestMode) {
-            while (vNodes.empty() || IsInitialBlockDownload())
+            size_t peerCount;
+            {
+                LOCK(cs_vNodes);
+                peerCount = vNodes.size();
+            }
+            if (peerCount == 0 || IsInitialBlockDownload())
             {
                 nLastCoinStakeSearchInterval = 0;
                 fTryToSync = true;
                 MilliSleep(1000);
+                continue;
             }
             if (fTryToSync)
             {
                 fTryToSync = false;
-                if (vNodes.size() < 3 || pindexBestHeader->GetBlockTime() < GetTime() - 10 * 60)
+                bool headerIsCurrent;
+                {
+                    LOCK(cs_main);
+                    headerIsCurrent = pindexBestHeader && pindexBestHeader->GetBlockTime() >= GetTime() - 10 * 60;
+                }
+                if (peerCount < 3 || !headerIsCurrent)
                 {
                     MilliSleep(60000);
                     continue;
@@ -640,10 +638,9 @@ void ThreadStakeMiner(CWallet *pwallet, const CChainParams& chainparams)
         //
         if (pwallet->HaveAvailableCoinsForStaking()) {
             int64_t nFees = 0;
-            // First just create an empty block. No need to process transactions until we know we can create a block
             std::unique_ptr<CBlockTemplate> pblocktemplate;
             try {
-                pblocktemplate.reset(BlockAssembler(Params()).CreateNewBlock(reservekey.reserveScript, &nFees, true));
+                pblocktemplate.reset(BlockAssembler(chainparams).CreateNewBlock(CScript(), &nFees, true));
             } catch (const std::exception& e) {
                 LogPrintf("ThreadStakeMiner: CreateNewBlock failed: %s\n", e.what());
                 MilliSleep(1000);
@@ -657,15 +654,15 @@ void ThreadStakeMiner(CWallet *pwallet, const CChainParams& chainparams)
 
             CBlock *pblock = &pblocktemplate->block;
             // Trying to sign a block
-            if (SignBlock(*pblock, *pwallet, nFees))
+            if (SignBlock(*pblock, *pwallet, nFees) && fEnableStaking)
             {
                 // increase priority
                 SetThreadPriority(THREAD_PRIORITY_ABOVE_NORMAL);
-                // Sign the full block
-                CheckStake(pblock, *pwallet, chainparams);
+                const bool accepted = CheckStake(pblock, *pwallet, chainparams);
                 // return back to low priority
                 SetThreadPriority(THREAD_PRIORITY_LOWEST);
-                MilliSleep(500);
+                if (accepted)
+                    MilliSleep(500);
             }
         } else {
             nLastCoinStakeSearchInterval = 0;

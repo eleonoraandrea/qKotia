@@ -37,33 +37,30 @@
 using namespace std;
 
 /**
- * Return average network hashes per second based on the last 'lookup' blocks,
- * or from the last difficulty change if 'lookup' is nonpositive.
+ * Return average network hashes per second based on the last 'lookup' PoW blocks,
+ * or choose the lookup from the difficulty window if 'lookup' is nonpositive.
  * If 'height' is nonnegative, compute the estimate at the time when a given block was found.
  */
 UniValue GetNetworkHashPS(int lookup, int height) {
-    CBlockIndex *pb = chainActive.Tip();
+    const CBlockIndex* pb = chainActive.Tip();
 
     if (height >= 0 && height < chainActive.Height())
         pb = chainActive[height];
 
-    if (pb == NULL || !pb->nHeight)
+    pb = GetLastBlockIndex(pb, false);
+    if (!pb || !pb->pprev)
         return 0;
 
-    // If lookup is -1, then use blocks since last difficulty change.
     if (lookup <= 0)
         lookup = pb->nHeight % Params().GetConsensus().DifficultyAdjustmentInterval() + 1;
 
-    // If lookup is larger than chain, then set it to chain length.
-    if (lookup > pb->nHeight)
-        lookup = pb->nHeight;
-
-    CBlockIndex *pb0 = pb;
-    int64_t minTime = pb0->GetBlockTime();
+    int64_t minTime = pb->GetBlockTime();
     int64_t maxTime = minTime;
-    for (int i = 0; i < lookup; i++) {
-        pb0 = pb0->pprev;
-        int64_t time = pb0->GetBlockTime();
+    arith_uint256 work;
+    for (int i = 0; i < lookup && pb->pprev; ++i) {
+        work += GetBlockProof(*pb);
+        pb = GetLastBlockIndex(pb->pprev, false);
+        const int64_t time = pb->GetBlockTime();
         minTime = std::min(time, minTime);
         maxTime = std::max(time, maxTime);
     }
@@ -72,10 +69,7 @@ UniValue GetNetworkHashPS(int lookup, int height) {
     if (minTime == maxTime)
         return 0;
 
-    arith_uint256 workDiff = pb->nChainWork - pb0->nChainWork;
-    int64_t timeDiff = maxTime - minTime;
-
-    return workDiff.getdouble() / timeDiff;
+    return work.getdouble() / (maxTime - minTime);
 }
 
 UniValue getnetworkhashps(const UniValue& params, bool fHelp)
@@ -83,11 +77,11 @@ UniValue getnetworkhashps(const UniValue& params, bool fHelp)
     if (fHelp || params.size() > 2)
         throw runtime_error(
             "getnetworkhashps ( blocks height )\n"
-            "\nReturns the estimated network hashes per second based on the last n blocks.\n"
-            "Pass in [blocks] to override # of blocks, -1 specifies since last difficulty change.\n"
+            "\nReturns the estimated network hashes per second based on the last n proof-of-work blocks.\n"
+            "Pass in [blocks] to override the number of proof-of-work blocks, -1 selects the difficulty window.\n"
             "Pass in [height] to estimate the network speed at the time when a certain block was found.\n"
             "\nArguments:\n"
-            "1. blocks     (numeric, optional, default=120) The number of blocks, or -1 for blocks since last difficulty change.\n"
+            "1. blocks     (numeric, optional, default=120) The number of PoW blocks, or -1 to use the difficulty window.\n"
             "2. height     (numeric, optional, default=-1) To estimate at the time of the given height.\n"
             "\nResult:\n"
             "x             (numeric) Hashes per second estimated\n"
@@ -100,54 +94,56 @@ UniValue getnetworkhashps(const UniValue& params, bool fHelp)
     return GetNetworkHashPS(params.size() > 0 ? params[0].get_int() : 120, params.size() > 1 ? params[1].get_int() : -1);
 }
 
-UniValue generateBlocks(std::shared_ptr<CReserveScript> coinbaseScript, int nGenerate, uint64_t nMaxTries, bool keepScript)
+static UniValue generateBlocks(const std::shared_ptr<CReserveScript>& coinbaseScript, int nGenerate, int64_t nMaxTries, bool keepScript)
 {
-    static const int nInnerLoopCount = 0x10000;
-    int nHeightStart = 0;
-    int nHeightEnd = 0;
-    int nHeight = 0;
-    {   // Don't keep cs_main locked
-        LOCK(cs_main);
-        nHeightStart = chainActive.Height();
-        nHeight = nHeightStart;
-        nHeightEnd = nHeightStart+nGenerate;
-    }
+    if (nGenerate < 0 || nMaxTries < 0)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "numblocks and maxtries must be non-negative");
+
+    static const uint32_t nInnerLoopCount = 0x10000;
+    const CChainParams& chainparams = Params();
+    const Consensus::Params& consensus = chainparams.GetConsensus();
     unsigned int nExtraNonce = 0;
     UniValue blockHashes(UniValue::VARR);
-    while (nHeight < nHeightEnd)
+    while (blockHashes.size() < static_cast<size_t>(nGenerate) && nMaxTries > 0 && IsRPCRunning())
     {
         std::unique_ptr<CBlockTemplate> pblocktemplate;
         {
             LOCK(cs_main);
-            if (!IsProofOfWorkAllowed(chainActive.Tip(), Params().GetConsensus()))
+            if (!IsProofOfWorkAllowed(chainActive.Tip(), consensus))
                 throw JSONRPCError(RPC_MISC_ERROR, "Proof of work is not active for the next block");
-            pblocktemplate.reset(BlockAssembler(Params()).CreateNewBlock(coinbaseScript->reserveScript, 0, false));
+            pblocktemplate.reset(BlockAssembler(chainparams).CreateNewBlock(coinbaseScript->reserveScript));
             if (!pblocktemplate)
                 throw JSONRPCError(RPC_INTERNAL_ERROR, "Couldn't create new block");
             IncrementExtraNonce(&pblocktemplate->block, chainActive.Tip(), nExtraNonce);
         }
         CBlock* pblock = &pblocktemplate->block;
-        while (nMaxTries > 0 && pblock->nNonce < nInnerLoopCount && !CheckProofOfWork(pblock->GetPoWHash(), pblock->nBits, Params().GetConsensus())) {
-            ++pblock->nNonce;
+        bool found = false;
+        for (; pblock->nNonce < nInnerLoopCount && nMaxTries > 0 && IsRPCRunning(); ++pblock->nNonce) {
             --nMaxTries;
+            if (CheckProofOfWork(pblock->GetPoWHash(), pblock->nBits, consensus)) {
+                found = true;
+                break;
+            }
         }
-        if (nMaxTries == 0) {
-            break;
-        }
-        if (pblock->nNonce == nInnerLoopCount) {
+        if (!found)
             continue;
-        }
-        CValidationState state;
-        uint256 hash = pblock->GetHash();
-        if (!ProcessNewBlock(state, Params(), NULL, pblock, true, NULL, false))
-            throw JSONRPCError(RPC_INTERNAL_ERROR, "ProcessNewBlock, block not accepted");
-        ++nHeight;
-        blockHashes.push_back(hash.GetHex());
 
-        //mark script as important because it was used at least for one coinbase output if the script came from the wallet
+        CValidationState state;
+        const uint256 hash = pblock->GetHash();
+        if (!ProcessNewBlock(state, chainparams, NULL, pblock, true, NULL, false))
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Generated block not accepted: " + FormatStateMessage(state));
+
+        // Preserve the coinbase key even if a concurrent block leaves this block on a side branch.
         if (keepScript)
-        {
             coinbaseScript->KeepScript();
+
+        LOCK(cs_main);
+        const auto entry = mapBlockIndex.find(hash);
+        if (entry != mapBlockIndex.end()) {
+            if (entry->second->nStatus & BLOCK_FAILED_MASK)
+                throw JSONRPCError(RPC_INTERNAL_ERROR, "Generated block failed validation");
+            if (chainActive.Contains(entry->second))
+                blockHashes.push_back(hash.GetHex());
         }
     }
     return blockHashes;
@@ -170,10 +166,7 @@ UniValue generate(const UniValue& params, bool fHelp)
         );
 
     int nGenerate = params[0].get_int();
-    uint64_t nMaxTries = 1000000;
-    if (params.size() > 1) {
-        nMaxTries = params[1].get_int();
-    }
+    const int64_t nMaxTries = params.size() > 1 ? params[1].get_int64() : 1000000;
 
     std::shared_ptr<CReserveScript> coinbaseScript;
     GetMainSignals().ScriptForMining(coinbaseScript);
@@ -197,7 +190,7 @@ UniValue generatetoaddress(const UniValue& params, bool fHelp)
             "\nMine blocks immediately to a specified address (before the RPC call returns)\n"
             "\nArguments:\n"
             "1. numblocks    (numeric, required) How many blocks are generated immediately.\n"
-            "2. address    (string, required) The address to send the newly generated bitcoin to.\n"
+            "2. address    (string, required) The address to send the newly generated KOT to.\n"
             "3. maxtries     (numeric, optional) How many iterations to try (default = 1000000).\n"
             "\nResult\n"
             "[ blockhashes ]     (array) hashes of blocks generated\n"
@@ -207,10 +200,7 @@ UniValue generatetoaddress(const UniValue& params, bool fHelp)
         );
 
     int nGenerate = params[0].get_int();
-    uint64_t nMaxTries = 1000000;
-    if (params.size() > 2) {
-        nMaxTries = params[2].get_int();
-    }
+    const int64_t nMaxTries = params.size() > 2 ? params[2].get_int64() : 1000000;
 
     CTxDestination destination = DecodeDestination(params[1].get_str());
     if (!IsValidDestination(destination)) {
@@ -276,6 +266,7 @@ UniValue getstakinginfo(const UniValue& params, bool fHelp)
             "getstakinginfo\n"
             "Returns an object containing staking-related information.");
 
+    LOCK(cs_main);
     uint64_t nWeight = 0;
 #ifdef ENABLE_WALLET
     if (pwalletMain)
@@ -283,10 +274,11 @@ UniValue getstakinginfo(const UniValue& params, bool fHelp)
 #endif
 
     uint64_t nNetworkWeight = GetPoSKernelPS();
-    bool staking = nLastCoinStakeSearchInterval && nWeight;
+    const int64_t searchInterval = nLastCoinStakeSearchInterval.load();
+    const bool staking = fEnableStaking.load() && searchInterval > 0 && nWeight > 0;
     const Consensus::Params& consensusParams = Params().GetConsensus();
     int64_t nTargetSpacing = consensusParams.nTargetSpacing;
-    uint64_t nExpectedTime = staking ? (nTargetSpacing * nNetworkWeight / nWeight) : 0;
+    uint64_t nExpectedTime = staking ? (arith_uint256(nNetworkWeight) * nTargetSpacing / nWeight).GetLow64() : 0;
 
     UniValue obj(UniValue::VOBJ);
 
@@ -299,7 +291,7 @@ UniValue getstakinginfo(const UniValue& params, bool fHelp)
     obj.push_back(Pair("pooledtx", (uint64_t)mempool.size()));
 
     obj.push_back(Pair("difficulty", GetDifficulty(GetLastBlockIndex(chainActive.Tip(), true))));
-    obj.push_back(Pair("search-interval", (int)nLastCoinStakeSearchInterval));
+    obj.push_back(Pair("search-interval", searchInterval));
 
     obj.push_back(Pair("weight", (uint64_t)nWeight));
     obj.push_back(Pair("netstakeweight", (uint64_t)nNetworkWeight));
@@ -410,15 +402,14 @@ UniValue getblocktemplate(const UniValue& params, bool fHelp)
             "  \"transactions\" : [                (array) contents of non-coinbase transactions that should be included in the next block\n"
             "      {\n"
             "         \"data\" : \"xxxx\",             (string) transaction data encoded in hexadecimal (byte-for-byte)\n"
-            "         \"txid\" : \"xxxx\",             (string) transaction id encoded in little-endian hexadecimal\n"
-            "         \"hash\" : \"xxxx\",             (string) hash encoded in little-endian hexadecimal (including witness data)\n"
+            "         \"txid\" : \"xxxx\",             (string) transaction ID in hexadecimal\n"
+            "         \"hash\" : \"xxxx\",             (string) transaction hash in hexadecimal (same as txid)\n"
             "         \"depends\" : [                (array) array of numbers \n"
             "             n                          (numeric) transactions before this one (by 1-based index in 'transactions' list) that must be present in the final block if this one is\n"
             "             ,...\n"
             "         ],\n"
             "         \"fee\": n,                    (numeric) difference in value between transaction inputs and outputs (in Satoshis); for coinbase transactions, this is a negative Number of the total collected block fees (ie, not including the block subsidy); if key is not present, fee is unknown and clients MUST NOT assume there isn't one\n"
             "         \"sigops\" : n,                (numeric) total SigOps cost, as counted for purposes of block limits; if key is not present, sigop cost is unknown and clients MUST NOT assume it is zero\n"
-            "         \"weight\" : n,                (numeric) total transaction weight, as counted for purposes of block limits\n"
             "         \"required\" : true|false      (boolean) if provided and true, this transaction must be in the final block\n"
             "      }\n"
             "      ,...\n"
@@ -515,8 +506,11 @@ UniValue getblocktemplate(const UniValue& params, bool fHelp)
     if (strMode != "template")
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid mode");
 
-    if (vNodes.empty())
-        throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Bitcoin is not connected!");
+    {
+        LOCK(cs_vNodes);
+        if (Params().MiningRequiresPeers() && vNodes.empty())
+            throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Kotia is not connected");
+    }
 
     if (IsInitialBlockDownload())
         throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Bitcoin is downloading blocks...");
@@ -555,7 +549,7 @@ UniValue getblocktemplate(const UniValue& params, bool fHelp)
             checktxtime = boost::get_system_time() + boost::posix_time::minutes(1);
 
             boost::unique_lock<boost::mutex> lock(csBestBlock);
-            while (chainActive.Tip()->GetBlockHash() == hashWatchedChain && IsRPCRunning())
+            while (hashBestBlock == hashWatchedChain && IsRPCRunning())
             {
                 if (!cvBlockChange.timed_wait(lock, checktxtime))
                 {
@@ -625,6 +619,7 @@ UniValue getblocktemplate(const UniValue& params, bool fHelp)
         UniValue entry(UniValue::VOBJ);
 
         entry.push_back(Pair("data", EncodeHexTx(tx)));
+        entry.push_back(Pair("txid", txHash.GetHex()));
         entry.push_back(Pair("hash", txHash.GetHex()));
 
         UniValue deps(UniValue::VARR);
@@ -855,18 +850,22 @@ UniValue checkkernel(const UniValue& params, bool fHelp)
         UniValue inputs = params[0].get_array();
         bool fCreateBlockTemplate = params.size() > 1 ? params[1].get_bool() : false;
 
-        if (vNodes.empty())
-            throw JSONRPCError(-9, "kotia is not connected!");
+        LOCK(cs_main);
+        {
+            LOCK(cs_vNodes);
+            if (Params().MiningRequiresPeers() && vNodes.empty())
+                throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Kotia is not connected");
+        }
 
         if (IsInitialBlockDownload())
-            throw JSONRPCError(-10, "kotia is downloading blocks...");
+            throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Kotia is downloading blocks");
 
+        const Consensus::Params& consensus = Params().GetConsensus();
         COutPoint kernel;
         CBlockIndex* pindexPrev = chainActive.Tip();
-        CBlockHeader blockHeader = pindexPrev->GetBlockHeader();
-        unsigned int nBits = GetNextTargetRequired(pindexPrev, &blockHeader, Params().GetConsensus(), true);
-        int64_t nTime = GetAdjustedTime();
-        nTime &= ~Params().GetConsensus().nStakeTimestampMask;
+        const unsigned int nBits = GetNextTargetRequired(pindexPrev, nullptr, consensus, true);
+        const int64_t nTime = GetStakeBlockTime(GetAdjustedTime(), consensus);
+        const bool validTime = pindexPrev && nTime > pindexPrev->GetPastTimeLimit();
 
         for (unsigned int idx = 0; idx < inputs.size(); idx++) {
             const UniValue& input = inputs[idx];
@@ -876,8 +875,8 @@ UniValue checkkernel(const UniValue& params, bool fHelp)
             if (!txid_v.isStr())
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, missing txid key");
             string txid = txid_v.get_str();
-            if (!IsHex(txid))
-                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, expected hex txid");
+            if (txid.size() != 64 || !IsHex(txid))
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, expected 32-byte hex txid");
 
             const UniValue& vout_v = find_value(o, "vout");
             if (!vout_v.isNum())
@@ -887,7 +886,7 @@ UniValue checkkernel(const UniValue& params, bool fHelp)
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid parameter, vout must be positive");
 
             COutPoint cInput(uint256S(txid), nOutput);
-            if (CheckKernel(pindexPrev, nBits, nTime, cInput))
+            if (validTime && CheckKernel(pindexPrev, nBits, nTime, cInput))
             {
                 kernel = cInput;
                 break;
@@ -910,20 +909,19 @@ UniValue checkkernel(const UniValue& params, bool fHelp)
             return result;
 
 #ifdef ENABLE_WALLET
+        if (!pwalletMain)
+            throw JSONRPCError(RPC_METHOD_NOT_FOUND, "Wallet not enabled");
         int64_t nFees;
         if (!pwalletMain->IsLocked())
             pwalletMain->TopUpKeyPool();
 
         CReserveKey pMiningKey(pwalletMain);
-        std::unique_ptr<CBlockTemplate> pblocktemplate(BlockAssembler(Params()).CreateNewBlock(pMiningKey.reserveScript, &nFees, true));
+        std::unique_ptr<CBlockTemplate> pblocktemplate(BlockAssembler(Params()).CreateNewBlock(CScript(), &nFees, true, nTime));
         if (!pblocktemplate.get())
             throw JSONRPCError(RPC_INTERNAL_ERROR, "Couldn't create new block");
 
-        CBlock *pblock = &pblocktemplate->block;
-        pblock->nTime = pblock->vtx[0].nTime = nTime;
-
         CDataStream ss(SER_DISK, PROTOCOL_VERSION);
-        ss << *pblock;
+        ss << pblocktemplate->block;
 
         result.push_back(Pair("blocktemplate", HexStr(ss.begin(), ss.end())));
         result.push_back(Pair("blocktemplatefees", nFees));

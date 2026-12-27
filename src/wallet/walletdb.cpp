@@ -88,8 +88,8 @@ bool CWalletDB::WriteKey(const CPubKey& vchPubKey, const CPrivKey& vchPrivKey, c
 {
     nWalletDBUpdated++;
 
-    if (!Write(std::make_pair(std::string("keymeta"), vchPubKey),
-               keyMeta, false))
+    const auto metadataKey = std::make_pair(std::string("keymeta"), vchPubKey);
+    if (!Exists(metadataKey) && !Write(metadataKey, keyMeta, false))
         return false;
 
     // hash pubkey/privkey to accelerate wallet load
@@ -390,6 +390,19 @@ public:
         nFileVersion = 0;
     }
 };
+
+static bool DecodeLegacyStealthKey(const CKeyID& scanID, const CPrivKey& record, CKey& scanKey, CKey& spendKey)
+{
+    if (record.empty())
+        return false;
+    CDataStream stream(SER_DISK, CLIENT_VERSION);
+    stream.write(reinterpret_cast<const char*>(record.data()), record.size());
+    CKeyID spendID;
+    CPrivKey scanSecret, spendSecret;
+    stream >> spendID >> scanSecret >> spendSecret;
+    return stream.empty() && scanKey.SetPrivKey(scanSecret, true) && spendKey.SetPrivKey(spendSecret, true) &&
+           scanKey.GetPubKey().GetID() == scanID && spendKey.GetPubKey().GetID() == spendID;
+}
 
 bool
 ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
@@ -701,35 +714,30 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
         }
         else if (strType == "stealthkey")
         {
-            CKeyID scanKeyID;
-            ssKey >> scanKeyID;
-            CKeyID spendKeyID;
-            CPrivKey scanPrivKey, spendPrivKey;
-            ssValue >> spendKeyID >> scanPrivKey >> spendPrivKey;
-
+            CKeyID scanID;
+            ssKey >> scanID;
+            CPrivKey record;
+            ssValue >> record;
             CKey scanKey, spendKey;
-            scanKey.Set(scanPrivKey.begin(), scanPrivKey.end(), true);
-            spendKey.Set(spendPrivKey.begin(), spendPrivKey.end(), true);
-
-            if (scanKey.IsValid() && spendKey.IsValid())
-            {
-                pwallet->mapStealthScanKeys[scanKeyID] = scanKey;
-                pwallet->mapStealthSpendKeys[spendKeyID] = spendKey;
-
-                CStealthKeyMetadata metadata;
-                metadata.scanKeyID = scanKeyID;
-                metadata.spendKeyID = spendKeyID;
-                pwallet->mapStealthKeys[scanKeyID] = metadata;
-
-                LogPrintf("LoadWallet: Loaded stealth key pair (scan: %s)\n", scanKeyID.ToString().substr(0, 16));
-            }
+            if (!DecodeLegacyStealthKey(scanID, record, scanKey, spendKey) ||
+                !pwallet->LoadStealthView(scanID, CreateStealthAddress(scanKey.GetPubKey(), spendKey.GetPubKey()), scanKey, true))
+                return false;
         }
-        else if (strType == "stealthaddr")
+        else if (strType == "stealthaddr" || strType == "stealthview")
         {
-            CStealthAddress sa;
-            ssValue >> sa;
-            pwallet->vStealthAddresses.push_back(sa);
-            LogPrintf("LoadWallet: Loaded stealth address: %s\n", sa.label);
+            CKeyID scanID;
+            CStealthAddress address;
+            ssKey >> scanID;
+            ssValue >> address;
+            CKey scanKey;
+            if (strType == "stealthview") {
+                CPrivKey secret;
+                ssValue >> secret;
+                if (!scanKey.SetPrivKey(secret, true))
+                    return false;
+            }
+            if (!pwallet->LoadStealthView(scanID, address, scanKey, false))
+                return false;
         }
         else if (strType == "cjconfig")
         {
@@ -737,8 +745,16 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
             ssKey >> key;
             ssValue >> value;
             if (key == "enabled") pwallet->fCoinJoinEnabled = (value == "1");
-            else if (key == "rounds") pwallet->nCoinJoinRounds = atoi(value.c_str());
-            else if (key == "depth") pwallet->nCoinJoinDepth = atoi(value.c_str());
+            else if (key == "rounds") {
+                const int rounds = atoi(value.c_str());
+                if (rounds >= 1 && rounds <= 100)
+                    pwallet->nCoinJoinRounds = rounds;
+            }
+            else if (key == "depth") {
+                const int depth = atoi(value.c_str());
+                if (depth >= 0 && depth <= 100)
+                    pwallet->nCoinJoinDepth = depth;
+            }
         }
     } catch (...)
     {
@@ -751,7 +767,8 @@ static bool IsKeyType(string strType)
 {
     return (strType == "key" || strType == "wkey" ||
             strType == "mkey" || strType == "ckey" ||
-            strType == "pqkey" || strType == "pqcKey");
+            strType == "pqkey" || strType == "pqcKey" ||
+            strType == "stealthkey" || strType == "stealthview" || strType == "stealthaddr");
 }
 
 DBErrors CWalletDB::LoadWallet(CWallet* pwallet)
@@ -1174,60 +1191,29 @@ bool CWalletDB::WriteStealthKey(const CKeyID& scanKeyID, const CKeyID& spendKeyI
     return Write(std::make_pair(std::string("stealthkey"), scanKeyID), vch);
 }
 
-bool CWalletDB::ReadStealthKey(const CKeyID& scanKeyID, CKey& scanKeyOut, CKey& spendKeyOut)
+bool CWalletDB::ReadStealthKey(const CKeyID& scanID, CKey& scanKey, CKey& spendKey)
 {
-    CKeyID spendKeyID;
-    CPrivKey scanPrivKey, spendPrivKey;
-
-    // Read the value as a vector and deserialize
-    std::vector<unsigned char> vch;
-    if (!Read(std::make_pair(std::string("stealthkey"), scanKeyID), vch))
+    CPrivKey record;
+    if (!Read(std::make_pair(std::string("stealthkey"), scanID), record))
         return false;
-
-    CDataStream ss(vch, SER_DISK, CLIENT_VERSION);
-    ss >> spendKeyID >> scanPrivKey >> spendPrivKey;
-
-    scanKeyOut.Set(scanPrivKey.begin(), scanPrivKey.end(), true);
-    spendKeyOut.Set(spendPrivKey.begin(), spendPrivKey.end(), true);
-
-    return scanKeyOut.IsValid() && spendKeyOut.IsValid();
+    try {
+        return DecodeLegacyStealthKey(scanID, record, scanKey, spendKey);
+    } catch (const std::ios_base::failure&) {
+        return false;
+    }
 }
 
-bool CWalletDB::WriteStealthAddress(const CStealthAddress& sa)
+bool CWalletDB::WriteStealthView(const CStealthAddress& address, const CKey& scanKey)
 {
     nWalletDBUpdated++;
-    return Write(std::make_pair(std::string("stealthaddr"), sa.scanPubKey.GetID()), sa);
+    return Write(std::make_pair(std::string("stealthview"), address.scanPubKey.GetID()),
+                 std::make_pair(address, scanKey.GetPrivKey()));
 }
 
-bool CWalletDB::ReadStealthAddresses(std::vector<CStealthAddress>& vStealthAddresses)
+bool CWalletDB::EraseStealthKey(const CKeyID& scanID)
 {
-    Dbc* pcursor = GetCursor();
-    if (!pcursor)
-        return false;
-
-    bool fFirst = true;
-    while (true)
-    {
-        CDataStream ssKey(SER_DISK, CLIENT_VERSION);
-        CDataStream ssValue(SER_DISK, CLIENT_VERSION);
-        int ret = ReadAtCursor(pcursor, ssKey, ssValue, fFirst);
-        fFirst = false;
-        if (ret == DB_NOTFOUND)
-            break;
-        else if (ret != 0)
-            return false;
-
-        std::string strType;
-        ssKey >> strType;
-        if (strType == "stealthaddr")
-        {
-            CStealthAddress sa;
-            ssValue >> sa;
-            vStealthAddresses.push_back(sa);
-        }
-    }
-    pcursor->close();
-    return true;
+    nWalletDBUpdated++;
+    return Erase(std::make_pair(std::string("stealthkey"), scanID));
 }
 
 bool CWalletDB::WriteCoinJoinConfig(const std::string& key, const std::string& value)

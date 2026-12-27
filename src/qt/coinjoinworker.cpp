@@ -58,8 +58,21 @@ void CoinJoinWorker::doWork()
     // thread, and CCoinJoin::GetLastStatus() is thread-safe (returns a copy
     // under cs_coinjoin).
 
+    // Snapshot parameters under the mutex. The queued invocation happens on
+    // this worker thread, but taking a lock here also documents and enforces
+    // the ownership of the start parameters.
+    CAmount denomination;
+    int rounds;
+    CAmount mixAmount;
+    {
+        QMutexLocker lock(&m_mutex);
+        denomination = m_denomination;
+        rounds = m_rounds;
+        mixAmount = m_mixAmount;
+    }
+
     // Run the blocking AutoMix call
-    int created = m_wallet->AutoMixCoins(m_denomination, m_rounds, m_mixAmount);
+    int created = m_wallet->AutoMixCoins(denomination, rounds, mixAmount);
 
     m_isMixing = 0;
 

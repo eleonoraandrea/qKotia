@@ -22,7 +22,7 @@ a native CoinJoin engine built into the wallet.
 | **Consensus** | Legacy Scrypt through block 1,000,000; beyond that height, PoS only until the parent chain's median time reaches `2027-01-01 00:01 UTC`, then Scrypt + PoS |
 | **Rewards** | PoW: 100 KOT/block (block 1: 100,000 KOT) · PoS: 20 KOT/stake |
 | **Block time** | 2-minute target per proof type; combined block cadence can increase with both active |
-| **Maturity** | coinbase: 20 blocks · stake: min 12 hours |
+| **Maturity** | Mainnet requires a 20-block depth for the staking kernel and for spending coinbase or coinstake outputs |
 | **Ports** | P2P `46174` · RPC `46173` (testnet `56174`/`56173`) |
 | **Addresses** | cashaddr `kotia:…` (native prefix) + legacy base58 (46/45) |
 | **WIF** | prefix 173 · standard BIP32 xprv/xpub |
@@ -50,6 +50,8 @@ mining clients can report it:
   ML-DSA-44 provider. Startup checks randomness, key generation, signing and
   verification before starting the node. An OpenSSL configuration enabling
   only the `base` provider is rejected with an error.
+- Technical report: [`doc/qkotia-post-quantum.pdf`](doc/qkotia-post-quantum.pdf)
+  (LaTeX source in [`doc/qkotia-post-quantum.tex`](doc/qkotia-post-quantum.tex)).
 - Q keys are not exported by the legacy `dumpwallet`/`dumpprivkey` format and
   are not recovered from a classical HD master key. Use `backupwallet` to back
   up the complete wallet database and test the restore with the same
@@ -190,7 +192,8 @@ They remain experimental candidates, not production releases.
 
 | Release tag | Content |
 |---|---|
-| [`v2.0.27-candidate-wallet-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet-multiplatform) | Newest candidate: BIP39 seed/multisig wallet creation, immediate Q address creation, PoW/PoS/miner/wallet fixes, Qt6 completion, Linux headless/Qt5/Qt6 and Windows/macOS headless builds |
+| [`v2.0.27-candidate-stealth-coinjoin-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-stealth-coinjoin-multiplatform) | Newest candidate: stealth address derivation/scanning/migration/RPC/Qt fixes, CoinJoin AutoMix/UI/RPC improvements and tests, Linux headless/Qt5/Qt6, Windows headless/Qt5 and macOS x86_64/arm64 headless/Qt5 builds |
+| [`v2.0.27-candidate-wallet-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet-multiplatform) | Previous candidate: BIP39 seed/multisig wallet creation, immediate Q address creation, PoW/PoS/miner/wallet fixes, Qt6 completion, Linux headless/Qt5/Qt6 and Windows/macOS headless builds |
 | [`v2.0.27-candidate-q-immediate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate-wallet) | Previous candidate: Q rule active from genesis, redesigned wallet UI, explicit Q address creation in Receive; Linux Qt5/Qt6 and Windows/macOS headless cross builds |
 | [`v2.0.27-candidate-q-immediate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate) | Previous candidate with Q active from genesis |
 | [`v2.0.27-candidate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet) | Earlier wallet and critical-fix candidate (BIP9 scheduling) |

@@ -19,6 +19,36 @@
 #include <QSettings>
 #include <QThread>
 
+#include <algorithm>
+
+namespace {
+// Estimate the largest mix amount per round that leaves room for the fees of
+// every planned transaction and respects the engine's transaction cap.
+CAmount MaxMixAmountFor(CAmount usable, CAmount denomination, int rounds)
+{
+    if (usable <= 0 || denomination <= 0 || rounds < 1)
+        return 0;
+    const int64_t maxChunks = std::max<int64_t>(1, COINJOIN_MAX_TRANSACTIONS_PER_MIX / rounds);
+    const CAmount feePerTx = COINJOIN_DEFAULT_FEE * 2;
+    CAmount mixable = usable;
+    for (int iteration = 0; iteration < 8; ++iteration) {
+        int64_t chunks = (mixable + denomination - 1) / denomination;
+        chunks = std::min<int64_t>(std::max<int64_t>(1, chunks), maxChunks);
+        const CAmount reserve = feePerTx * chunks * rounds + COINJOIN_MIN_MIX_OUTPUT;
+        if (usable <= reserve) {
+            mixable = 0;
+            break;
+        }
+        CAmount next = usable - reserve;
+        next = std::min(next, denomination * chunks);
+        if (next == mixable)
+            break;
+        mixable = next;
+    }
+    return std::max<CAmount>(0, mixable);
+}
+} // namespace
+
 CoinJoinPage::CoinJoinPage(const PlatformStyle *platformStyle, QWidget *parent) :
     QWidget(parent),
     ui(new Ui::CoinJoinPage),
@@ -31,8 +61,8 @@ CoinJoinPage::CoinJoinPage(const PlatformStyle *platformStyle, QWidget *parent) 
 {
     ui->setupUi(this);
 
-    // Setup denomination combo box - editable so users can type custom max tx amount
-    ui->denominationComboBox->setEditable(true);
+    // The engine supports a fixed set of privacy denominations.
+    ui->denominationComboBox->setEditable(false);
     ui->denominationComboBox->addItem("0.001 KOT", (qlonglong)COINJOIN_DENOM_1);
     ui->denominationComboBox->addItem("0.01 KOT", (qlonglong)COINJOIN_DENOM_2);
     ui->denominationComboBox->addItem("0.1 KOT", (qlonglong)COINJOIN_DENOM_3);
@@ -40,14 +70,15 @@ CoinJoinPage::CoinJoinPage(const PlatformStyle *platformStyle, QWidget *parent) 
     ui->denominationComboBox->addItem("10 KOT", (qlonglong)COINJOIN_DENOM_5);
     ui->denominationComboBox->setInsertPolicy(QComboBox::NoInsert);
 
-    // Setup rounds spin box
+    // Setup rounds spin box (validated by the engine to 1..100)
     ui->roundsSpinBox->setMinimum(1);
-    ui->roundsSpinBox->setMaximum(16);
+    ui->roundsSpinBox->setMaximum(100);
     ui->roundsSpinBox->setValue(COINJOIN_DEFAULT_ROUNDS);
 
     // Connect mix max button
     connect(ui->mixMaxButton, SIGNAL(clicked()), this, SLOT(on_mixMaxButton_clicked()));
 
+    ui->startMixButton->setEnabled(false);
     ui->stopMixButton->setEnabled(false);
 
     // Connect timer for status updates
@@ -60,8 +91,38 @@ CoinJoinPage::CoinJoinPage(const PlatformStyle *platformStyle, QWidget *parent) 
     ui->roundsSpinBox->setValue(settings.value("nCoinJoinRounds", COINJOIN_DEFAULT_ROUNDS).toInt());
 }
 
+void CoinJoinPage::stopWorker()
+{
+    if (m_worker) {
+        m_worker->requestStop();
+    }
+    if (m_workerThread) {
+        m_workerThread->quit();
+        // AutoMix polls for stop at most every 500 ms; wait for the worker to
+        // finish before destroying the thread to avoid destroying a running
+        // QThread (which would abort the application).
+        if (!m_workerThread->wait(15000))
+            m_workerThread->wait();
+        delete m_workerThread;
+        m_workerThread = nullptr;
+    }
+    m_worker = nullptr;
+}
+
+void CoinJoinPage::releaseUnlock()
+{
+    m_unlockContext.reset();
+}
+
 void CoinJoinPage::setWalletModel(WalletModel *walletModel)
 {
+    if (this->walletModel) {
+        QObject::disconnect(this->walletModel, 0, this, 0);
+    }
+    if (m_workerThread || m_worker) {
+        stopWorker();
+        releaseUnlock();
+    }
     this->walletModel = walletModel;
 
     if (walletModel) {
@@ -72,6 +133,16 @@ void CoinJoinPage::setWalletModel(WalletModel *walletModel)
         ui->enableStakingCheckbox->setEnabled(walletModel->isStakingAllowed());
         ui->enableStakingCheckbox->setChecked(walletModel->isStakingAllowed() && walletModel->isStakingEnabled());
         connect(walletModel, SIGNAL(stakingStatusChanged(bool)), this, SLOT(onStakingStatusChanged(bool)));
+
+        // Keep the UI in sync with settings persisted in the wallet DB.
+        {
+            const bool oldCheck = ui->enableCoinJoinCheckbox->blockSignals(true);
+            ui->enableCoinJoinCheckbox->setChecked(walletModel->wallet->IsCoinJoinEnabled());
+            ui->enableCoinJoinCheckbox->blockSignals(oldCheck);
+            const bool oldRounds = ui->roundsSpinBox->blockSignals(true);
+            ui->roundsSpinBox->setValue(walletModel->wallet->GetCoinJoinRounds());
+            ui->roundsSpinBox->blockSignals(oldRounds);
+        }
 
         // Auto-select best denomination based on available coins
         CAmount suggested = walletModel->wallet->SuggestCoinJoinDenomination(false);
@@ -101,31 +172,25 @@ void CoinJoinPage::setWalletModel(WalletModel *walletModel)
         // Start the worker thread
         m_workerThread->start();
 
-        // Initial staking info update
+        // Initial UI and staking info update
+        setMixingUiState(false);
+        updateStatus();
         updateStakingInfo();
     } else {
         if (timer)
             timer->stop();
-        if (m_worker)
-            m_worker->requestStop();
-        if (m_workerThread) {
-            m_workerThread->quit();
-            if (m_workerThread->wait(5000))
-                m_worker = nullptr;
-        }
+        stopWorker();
+        releaseUnlock();
+        ui->startMixButton->setEnabled(false);
+        ui->stopMixButton->setEnabled(false);
     }
 }
 
 CoinJoinPage::~CoinJoinPage()
 {
-    // Stop and clean up worker thread
-    if (m_worker) {
-        m_worker->requestStop();
-    }
-    if (m_workerThread) {
-        m_workerThread->quit();
-        m_workerThread->wait(5000);
-    }
+    // Stop and clean up worker thread before releasing the temporary unlock.
+    stopWorker();
+    releaseUnlock();
     delete ui;
 }
 
@@ -160,9 +225,11 @@ void CoinJoinPage::setBalance(const CAmount& balance, const CAmount& unconfirmed
     ui->totalBalanceLabel->setText(
         tr("Total: %1").arg(BitcoinUnits::formatWithUnit(unit, total)));
 
-    // Mixable balance = available balance (reserve 0.001 KOT for fees)
-    CAmount feeReserve = 100000; // 0.001 KOT
-    CAmount mixable = balance > feeReserve ? balance - feeReserve : 0;
+    // Mixable balance only counts confirmed outputs that the CoinJoin
+    // engine can actually spend (P2PK/P2PKH), with room left for fees.
+    const CAmount usable = walletModel->wallet->GetCoinJoinAvailableBalance(false).first;
+    const CAmount denomination = (CAmount)ui->denominationComboBox->currentData().toLongLong();
+    const CAmount mixable = MaxMixAmountFor(usable, denomination, ui->roundsSpinBox->value());
     ui->mixableBalanceLabel->setText(
         tr("Mixable: %1").arg(BitcoinUnits::formatWithUnit(unit, mixable)));
 
@@ -179,33 +246,58 @@ void CoinJoinPage::on_startMixButton_clicked()
         return;
 
     // Check if already mixing
-    if (m_worker && m_worker->isMixing()) {
+    if ((m_worker && m_worker->isMixing()) || walletModel->wallet->IsCoinJoinMixing()) {
         QMessageBox::information(this, tr("CoinJoin"), tr("Mixing is already in progress."));
         return;
     }
 
-    // Get denomination: from combo data if preset, or parse custom text input
+    if (!walletModel->wallet->IsCoinJoinEnabled()) {
+        QMessageBox::warning(this, tr("CoinJoin Error"),
+            tr("Enable CoinJoin before starting mixing."));
+        return;
+    }
+
+    if (!m_worker) {
+        QMessageBox::warning(this, tr("CoinJoin Error"), tr("CoinJoin worker is not available."));
+        return;
+    }
+
+    // Get denomination from the preset list (the engine validates the fixed
+    // privacy denomination set).
     CAmount denomination = (CAmount)ui->denominationComboBox->currentData().toLongLong();
-    if (denomination == 0) {
-        // Parse custom value from editable combo box text
-        QString text = ui->denominationComboBox->currentText().trimmed();
-        bool ok = false;
-        double val = text.toDouble(&ok);
-        if (!ok || val <= 0) {
-            QMessageBox::warning(this, tr("CoinJoin Error"),
-                tr("Please select or enter a valid Max Transaction Amount."));
-            return;
-        }
-        denomination = (CAmount)(val * COIN);
+    if (!walletModel->wallet->coinJoin.IsValidDenomination(denomination)) {
+        QMessageBox::warning(this, tr("CoinJoin Error"),
+            tr("Please select a valid Max Transaction Amount."));
+        return;
     }
 
     int rounds = ui->roundsSpinBox->value();
-    CAmount mixAmount = (CAmount)(ui->mixAmountSpinBox->value() * COIN);
-
-    // Validate mix amount
-    if (mixAmount <= 0) {
+    CAmount mixAmount = 0;
+    const QString amountText = QString::number(ui->mixAmountSpinBox->value(), 'f', 8);
+    if (!BitcoinUnits::parse(BitcoinUnits::BTC, amountText, &mixAmount) || mixAmount <= 0) {
         QMessageBox::warning(this, tr("CoinJoin Error"),
             tr("Please enter a mix amount greater than 0."));
+        return;
+    }
+
+    const CAmount usable = walletModel->wallet->GetCoinJoinAvailableBalance(false).first;
+    if (mixAmount > usable) {
+        int unit = walletModel->getOptionsModel()->getDisplayUnit();
+        QMessageBox::warning(this, tr("CoinJoin Error"),
+            tr("The mix amount exceeds the confirmed CoinJoin balance (%1).")
+                .arg(BitcoinUnits::formatWithUnit(unit, usable)));
+        return;
+    }
+
+    // Check the transaction safety limit before starting.
+    const int64_t plannedChunks = (mixAmount + denomination - 1) / denomination;
+    const int64_t plannedTransactions = plannedChunks * rounds;
+    if (plannedTransactions > COINJOIN_MAX_TRANSACTIONS_PER_MIX) {
+        QMessageBox::warning(this, tr("CoinJoin Error"),
+            tr("This request would create %1 transactions, above the limit of %2.\n"
+               "Reduce the mix amount or the number of rounds.")
+                .arg(plannedTransactions)
+                .arg(COINJOIN_MAX_TRANSACTIONS_PER_MIX));
         return;
     }
 
@@ -226,31 +318,31 @@ void CoinJoinPage::on_startMixButton_clicked()
     int unit = walletModel->getOptionsModel()->getDisplayUnit();
     QMessageBox::StandardButton reply = QMessageBox::question(
         this, tr("Start CoinJoin Mixing"),
-        tr("Create random CoinJoin transactions up to %1 each, split into varied outputs, for %2 rounds?\n\n"
-           "Mixable amount: %3\n"
-           "Fee per round: %4\n"
-           "Rounds requested: %5 transactions")
+        tr("Create %1 randomized CoinJoin transactions (max %2 each) for %3 rounds?\n\n"
+           "Mix amount per round: %4\n"
+           "Estimated fee per transaction: %5\n"
+           "Estimated total fees: %6")
+            .arg(plannedTransactions)
             .arg(BitcoinUnits::formatWithUnit(unit, denomination))
             .arg(rounds)
             .arg(BitcoinUnits::formatWithUnit(unit, mixAmount))
             .arg(BitcoinUnits::formatWithUnit(unit, fee))
-            .arg(rounds),
+            .arg(BitcoinUnits::formatWithUnit(unit, fee * plannedTransactions)),
         QMessageBox::Yes | QMessageBox::No);
 
     if (reply == QMessageBox::Yes) {
-        // Unlock wallet if needed
-        if (walletModel->getEncryptionStatus() == WalletModel::Locked) {
-            Q_EMIT walletModel->requireUnlock();
+        // Request unlock and keep the context alive for the whole background
+        // mix; destructor relocks the wallet when the worker finishes.
+        releaseUnlock();
+        m_unlockContext.reset(new WalletModel::UnlockContext(walletModel->requestUnlock()));
+        if (!m_unlockContext->isValid()) {
+            releaseUnlock();
             return;
         }
 
         ui->coinjoinStatusLabel->setText(tr("Starting mixing in background..."));
         setMixingUiState(true);
-
-        // Start mixing in background thread - UI stays responsive
-        if (m_worker) {
-            m_worker->startMixing(denomination, rounds, mixAmount);
-        }
+        m_worker->startMixing(denomination, rounds, mixAmount);
     }
 }
 
@@ -272,11 +364,12 @@ void CoinJoinPage::on_mixMaxButton_clicked()
     if (!walletModel)
         return;
 
-    // Get mixable balance (available - fee reserve)
-    CAmount balance = walletModel->getBalance();
-    CAmount feeReserve = 100000; // 0.001 KOT
-    CAmount mixable = balance > feeReserve ? balance - feeReserve : 0;
+    // Get spendable CoinJoin balance (confirmed P2PK/P2PKH outputs with fees reserved)
+    const CAmount usable = walletModel->wallet->GetCoinJoinAvailableBalance(false).first;
+    const CAmount denomination = (CAmount)ui->denominationComboBox->currentData().toLongLong();
+    const CAmount mixable = MaxMixAmountFor(usable, denomination, ui->roundsSpinBox->value());
 
+    ui->mixAmountSpinBox->setMaximum((double)mixable / COIN);
     ui->mixAmountSpinBox->setValue((double)mixable / COIN);
 }
 
@@ -291,6 +384,8 @@ void CoinJoinPage::on_enableCoinJoinCheckbox_toggled(bool checked)
     settings.setValue("fCoinJoinEnabled", checked);
 
     ui->coinjoinStatusLabel->setText(checked ? tr("CoinJoin enabled") : tr("CoinJoin disabled"));
+    if (!walletModel->wallet->IsCoinJoinMixing())
+        ui->startMixButton->setEnabled(checked);
 }
 
 void CoinJoinPage::on_enableStakingCheckbox_toggled(bool checked)
@@ -477,12 +572,14 @@ void CoinJoinPage::updateDisplayUnit()
 
 void CoinJoinPage::setMixingUiState(bool mixing)
 {
-    ui->startMixButton->setEnabled(!mixing);
+    const bool enabled = walletModel && walletModel->wallet->IsCoinJoinEnabled();
+    ui->startMixButton->setEnabled(!mixing && enabled);
     ui->stopMixButton->setEnabled(mixing);
     ui->denominationComboBox->setEnabled(!mixing);
     ui->roundsSpinBox->setEnabled(!mixing);
     ui->mixAmountSpinBox->setEnabled(!mixing);
     ui->mixMaxButton->setEnabled(!mixing);
+    ui->enableCoinJoinCheckbox->setEnabled(!mixing);
     timer->start(mixing ? 1000 : 5000);
 }
 
@@ -497,6 +594,7 @@ void CoinJoinPage::onMixingStatusChanged(const QString& status)
 void CoinJoinPage::onMixingFinished(int created, int requested)
 {
     setMixingUiState(false);
+    releaseUnlock();
 
     QString lastStatus = QString::fromStdString(walletModel->wallet->GetCoinJoinLastStatus());
     if (lastStatus.isEmpty()) {
@@ -512,6 +610,7 @@ void CoinJoinPage::onMixingFinished(int created, int requested)
 void CoinJoinPage::onMixingPartial(int created, int requested, const QString& status)
 {
     setMixingUiState(false);
+    releaseUnlock();
 
     ui->coinjoinStatusLabel->setText(status);
     QMessageBox::information(this, tr("CoinJoin Partial"),
@@ -528,9 +627,8 @@ void CoinJoinPage::onMixingPartial(int created, int requested, const QString& st
 void CoinJoinPage::onMixingFailed(const QString& error)
 {
     setMixingUiState(false);
+    releaseUnlock();
 
-    const bool stopped = error.contains("stop", Qt::CaseInsensitive) ||
-                         (m_worker && !m_worker->isMixing() && ui->stopMixButton->text().isEmpty());
     ui->coinjoinStatusLabel->setText(error.isEmpty() ? tr("Mixing failed") : error);
 
     // Don't show an error popup when the user intentionally stopped.

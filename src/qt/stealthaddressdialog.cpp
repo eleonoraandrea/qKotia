@@ -3,35 +3,29 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "qt/stealthaddressdialog.h"
-#include "ui_stealthaddressdialog.h"
-#include "qt/walletmodel.h"
 #include "qt/guiutil.h"
-#include "qt/bitcoinunits.h"
-#include "stealth.h"
-#include "wallet/wallet.h"
+#include "qt/walletmodel.h"
+#include "ui_stealthaddressdialog.h"
 
-#include <QMessageBox>
+#include <QApplication>
 #include <QClipboard>
+#include <QHeaderView>
 #include <QInputDialog>
-#include <QTableWidgetItem>
+#include <QMessageBox>
 
-StealthAddressDialog::StealthAddressDialog(const PlatformStyle *platformStyle,
-                                            WalletModel *walletModel, QWidget *parent) :
-    QDialog(parent),
-    ui(new Ui::StealthAddressDialog),
-    walletModel(walletModel),
-    platformStyle(platformStyle)
+StealthAddressDialog::StealthAddressDialog(WalletModel* walletModel, QWidget* parent)
+    : QDialog(parent), ui(new Ui::StealthAddressDialog), walletModel(walletModel)
 {
     ui->setupUi(this);
-
-    // Setup address list
     ui->addressList->setColumnCount(2);
-    ui->addressList->setHorizontalHeaderLabels(QStringList() << tr("Address") << tr("Label"));
-    ui->addressList->setSelectionBehavior(QAbstractItemView::SelectRows);
-    ui->addressList->setSelectionMode(QAbstractItemView::SingleSelection);
-    ui->addressList->horizontalHeader()->setStretchLastSection(true);
-
+    ui->addressList->setHorizontalHeaderLabels({tr("Label"), tr("Address")});
+    ui->addressList->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    ui->addressList->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    ui->addressList->setColumnWidth(0, 130);
+    ui->addressList->verticalHeader()->hide();
+    ui->selectedAddress->setFont(GUIUtil::fixedPitchFont());
     updateAddressList();
+    ui->newAddressButton->setFocus();
 }
 
 StealthAddressDialog::~StealthAddressDialog()
@@ -39,154 +33,61 @@ StealthAddressDialog::~StealthAddressDialog()
     delete ui;
 }
 
-void StealthAddressDialog::updateAddressList()
+void StealthAddressDialog::updateAddressList(const QString& selected)
 {
-    if (!walletModel)
-        return;
-
-    ui->addressList->setRowCount(0);
-
-    std::vector<CStealthAddress> addresses = walletModel->wallet->GetStealthAddresses();
-
-    for (size_t i = 0; i < addresses.size(); i++) {
-        ui->addressList->insertRow(i);
-
-        QTableWidgetItem* addrItem = new QTableWidgetItem(QString::fromStdString(addresses[i].Encode()));
-        addrItem->setFlags(addrItem->flags() & ~Qt::ItemIsEditable);
-        ui->addressList->setItem(i, 0, addrItem);
-
-        QTableWidgetItem* labelItem = new QTableWidgetItem(QString::fromStdString(addresses[i].label));
-        labelItem->setFlags(labelItem->flags() & ~Qt::ItemIsEditable);
-        ui->addressList->setItem(i, 1, labelItem);
+    const auto addresses = walletModel->getStealthAddresses();
+    ui->addressList->setRowCount(addresses.size());
+    int selection = 0;
+    for (int row = 0; row < addresses.size(); ++row) {
+        const QString& address = addresses[row].first;
+        const QString& label = addresses[row].second;
+        QTableWidgetItem* labelItem = new QTableWidgetItem(label.isEmpty() ? tr("(no label)") : label);
+        labelItem->setToolTip(label);
+        QTableWidgetItem* addressItem = new QTableWidgetItem(address);
+        addressItem->setToolTip(address);
+        ui->addressList->setItem(row, 0, labelItem);
+        ui->addressList->setItem(row, 1, addressItem);
+        if (address == selected)
+            selection = row;
     }
-
-    ui->countLabel->setText(QString("%1 addresses").arg(addresses.size()));
+    if (!addresses.isEmpty())
+        ui->addressList->selectRow(selection);
+    ui->statusLabel->setText(addresses.isEmpty() ? tr("No stealth addresses yet. Choose New stealth address to create one.") :
+                            tr("Stealth addresses in wallet: %1").arg(addresses.size()));
+    on_addressList_itemSelectionChanged();
 }
 
 void StealthAddressDialog::on_newAddressButton_clicked()
 {
-    if (!walletModel)
+    bool accepted;
+    const QString label = QInputDialog::getText(this, tr("New stealth address"), tr("Label (optional):"),
+                                                QLineEdit::Normal, QString(), &accepted);
+    if (!accepted)
         return;
-
-    bool ok;
-    QString label = QInputDialog::getText(this, tr("New Stealth Address"),
-                                           tr("Enter a label for this address:"),
-                                           QLineEdit::Normal, "", &ok);
-
-    if (ok && !label.isEmpty()) {
-        try {
-            CStealthAddress sa = walletModel->wallet->GenerateNewStealthAddress(label.toStdString());
-
-            QMessageBox::information(this, tr("New Stealth Address"),
-                                     tr("New stealth address created:\n%1").arg(QString::fromStdString(sa.Encode())));
-
-            updateAddressList();
-        } catch (const std::exception& e) {
-            QMessageBox::critical(this, tr("Error"),
-                                  tr("Failed to create stealth address: %1").arg(e.what()));
-        }
+    QString address, error;
+    if (!walletModel->createStealthAddress(label, address, error)) {
+        QMessageBox::warning(this, tr("New stealth address"), error);
+        return;
     }
+    updateAddressList(address);
+    ui->statusLabel->setText(tr("Address created. Back up the full wallet before sharing it."));
+}
+
+void StealthAddressDialog::on_addressList_itemSelectionChanged()
+{
+    const int row = ui->addressList->currentRow();
+    const QTableWidgetItem* item = row >= 0 ? ui->addressList->item(row, 1) : nullptr;
+    const QString address = item ? item->text() : QString();
+    ui->selectedAddress->setText(address);
+    ui->selectedAddress->setToolTip(address);
+    ui->selectedAddress->setCursorPosition(0);
+    ui->copyAddressButton->setEnabled(item != nullptr);
 }
 
 void StealthAddressDialog::on_copyAddressButton_clicked()
 {
-    int row = ui->addressList->currentRow();
-    if (row < 0) {
-        QMessageBox::warning(this, tr("No Selection"),
-                             tr("Please select an address to copy."));
+    if (ui->selectedAddress->text().isEmpty())
         return;
-    }
-
-    QTableWidgetItem* item = ui->addressList->item(row, 0);
-    if (item) {
-        QClipboard* clipboard = QApplication::clipboard();
-        clipboard->setText(item->text());
-
-        QMessageBox::information(this, tr("Copied"),
-                                 tr("Address copied to clipboard."));
-    }
-}
-
-void StealthAddressDialog::on_deleteAddressButton_clicked()
-{
-    int row = ui->addressList->currentRow();
-    if (row < 0) {
-        QMessageBox::warning(this, tr("No Selection"),
-                             tr("Please select an address to delete."));
-        return;
-    }
-
-    QMessageBox::StandardButton reply = QMessageBox::question(
-        this, tr("Delete Address"),
-        tr("Are you sure you want to delete this address?\n\n"
-           "Note: This only removes the address from the list. The keys remain in the wallet."),
-        QMessageBox::Yes | QMessageBox::No);
-
-    if (reply == QMessageBox::Yes) {
-        // Note: We don't actually delete keys from the wallet for security
-        // Just remove from the visible list if needed
-        updateAddressList();
-    }
-}
-
-void StealthAddressDialog::on_sendButton_clicked()
-{
-    showSendDialog();
-}
-
-void StealthAddressDialog::showSendDialog()
-{
-    if (!walletModel)
-        return;
-
-    // Unlock wallet if needed
-    if (walletModel->getEncryptionStatus() == WalletModel::Locked) {
-        Q_EMIT walletModel->requireUnlock();
-        return;
-    }
-
-    bool ok;
-    QString address = QInputDialog::getText(this, tr("Send to Stealth Address"),
-                                             tr("Enter the stealth address:"),
-                                             QLineEdit::Normal, "", &ok);
-
-    if (!ok || address.isEmpty())
-        return;
-
-    CStealthAddress stealthAddr;
-    if (!stealthAddr.Decode(address.toStdString())) {
-        QMessageBox::critical(this, tr("Invalid Address"),
-                              tr("The entered stealth address is invalid."));
-        return;
-    }
-
-    QString amountStr = QInputDialog::getText(this, tr("Amount"),
-                                               tr("Enter the amount to send (KOT):"),
-                                               QLineEdit::Normal, "", &ok);
-
-    if (!ok || amountStr.isEmpty())
-        return;
-
-    bool ok2;
-    double amount = amountStr.toDouble(&ok2);
-    if (!ok2 || amount <= 0) {
-        QMessageBox::critical(this, tr("Invalid Amount"),
-                              tr("The entered amount is invalid."));
-        return;
-    }
-
-    CAmount nAmount = amount * COIN;
-
-    // Create and send the transaction
-    // This would be handled through the wallet model
-    QMessageBox::information(this, tr("Send"),
-                             tr("Sending %1 KOT to stealth address.\n\n"
-                                "Note: This feature requires wallet unlock.")
-                             .arg(amount, 0, 'f', 8));
-}
-
-void StealthAddressDialog::on_addressList_doubleClicked(const QModelIndex &index)
-{
-    // Copy address on double click
-    on_copyAddressButton_clicked();
+    QApplication::clipboard()->setText(ui->selectedAddress->text());
+    ui->statusLabel->setText(tr("Stealth address copied."));
 }

@@ -283,6 +283,35 @@ void WalletModel::updateWatchOnlyFlag(bool fHaveWatchonly)
 
 bool WalletModel::validateAddress(const QString &address) { return IsValidDestinationString(address.toStdString()); }
 
+bool WalletModel::validateSendAddress(const QString& address)
+{
+    return validateAddress(address) || CStealthAddress().Decode(address.toStdString());
+}
+
+QList<QPair<QString, QString>> WalletModel::getStealthAddresses() const
+{
+    QList<QPair<QString, QString>> addresses;
+    for (const auto& entry : wallet->GetStealthAddresses())
+        addresses.append(qMakePair(QString::fromStdString(entry.Encode()), QString::fromStdString(entry.label)));
+    return addresses;
+}
+
+bool WalletModel::createStealthAddress(const QString& label, QString& address, QString& error)
+{
+    UnlockContext context = requestUnlock();
+    if (!context.isValid()) {
+        error = tr("Unlock the wallet to create a stealth address.");
+        return false;
+    }
+    try {
+        address = QString::fromStdString(wallet->GenerateNewStealthAddress(label.trimmed().toStdString()).Encode());
+        return true;
+    } catch (const std::runtime_error& exception) {
+        error = QString::fromStdString(exception.what());
+        return false;
+    }
+}
+
 bool WalletModel::generateNewPQAddress(const QString &label, QString &addressOut, QString &errorOut)
 {
     addressOut.clear();
@@ -371,6 +400,8 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
     }
 
     std::set<CTxDestination> destinations;
+    CStealthAddress stealthAddress;
+    bool stealth = false;
 
     // Pre-check input data for validity
     Q_FOREACH(const SendCoinsRecipient &rcp, recipients)
@@ -405,13 +436,19 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
         else
         {   // User-entered bitcoin address / amount:
             const CTxDestination destination = DecodeDestination(rcp.address.toStdString());
-            if (!IsValidDestination(destination))
-            {
-                return InvalidAddress;
-            }
             if (rcp.amount <= 0 || rcp.amount > MAX_MONEY - total)
             {
                 return InvalidAmount;
+            }
+            if (!IsValidDestination(destination)) {
+                if (!stealthAddress.Decode(rcp.address.toStdString()))
+                    return InvalidAddress;
+                if (recipients.size() != 1) {
+                    return SendCoinsReturn(TransactionCreationFailed, tr("Send a stealth payment to one recipient at a time."));
+                }
+                stealth = true;
+                total = rcp.amount;
+                continue;
             }
             if (!destinations.insert(destination).second)
                 return DuplicateAddress;
@@ -441,7 +478,10 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
 
         CWalletTx *newTx = transaction.getTransaction();
         CReserveKey *keyChange = transaction.getPossibleKeyChange();
-        bool fCreated = wallet->CreateTransaction(vecSend, *newTx, *keyChange, nFeeRequired, nChangePosRet, strFailReason, coinControl);
+        const bool fCreated = stealth ?
+            wallet->CreateStealthPayment(stealthAddress, total, *newTx, *keyChange, nFeeRequired, nChangePosRet,
+                                         strFailReason, coinControl, fSubtractFeeFromAmount) :
+            wallet->CreateTransaction(vecSend, *newTx, *keyChange, nFeeRequired, nChangePosRet, strFailReason, coinControl);
         transaction.setTransactionFee(nFeeRequired);
         if (fSubtractFeeFromAmount && fCreated)
             transaction.reassignAmounts(nChangePosRet);
@@ -499,8 +539,14 @@ WalletModel::SendCoinsReturn WalletModel::sendCoins(WalletModelTransaction &tran
         }
 
         CReserveKey *keyChange = transaction.getPossibleKeyChange();
-        if(!wallet->CommitTransaction(*newTx, *keyChange))
+        std::string broadcastError;
+        const bool stealth = newTx->mapValue.count("stealth_sent");
+        if (!wallet->CommitTransaction(*newTx, *keyChange, stealth ? &broadcastError : nullptr))
             return TransactionCommitFailed;
+        if (!broadcastError.empty()) {
+            checkBalanceChanged();
+            return SendCoinsReturn(TransactionBroadcastFailed, QString::fromStdString(broadcastError));
+        }
 
         CTransaction* t = (CTransaction*)newTx;
         CDataStream ssTx(SER_NETWORK, PROTOCOL_VERSION);
@@ -517,8 +563,9 @@ WalletModel::SendCoinsReturn WalletModel::sendCoins(WalletModelTransaction &tran
         {
             std::string strAddress = rcp.address.toStdString();
             CTxDestination dest = DecodeDestination(strAddress);
-            std::string strLabel = rcp.label.toStdString();
+            if (IsValidDestination(dest))
             {
+                std::string strLabel = rcp.label.toStdString();
                 LOCK(wallet->cs_wallet);
 
                 std::map<CTxDestination, CAddressBookData>::iterator mi = wallet->mapAddressBook.find(dest);

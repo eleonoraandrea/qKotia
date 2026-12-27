@@ -84,6 +84,7 @@ CBlockIndex *pindexBestHeader = NULL;
 int64_t nTimeBestReceived = 0;
 CWaitableCriticalSection csBestBlock;
 CConditionVariable cvBlockChange;
+uint256 hashBestBlock;
 int nScriptCheckThreads = 0;
 bool fImporting = false;
 bool fReindex = false;
@@ -2842,15 +2843,22 @@ void PruneAndFlush() {
     FlushStateToDisk(state, FLUSH_STATE_NONE);
 }
 
+static void SetActiveChainTip(CBlockIndex* pindexNew)
+{
+    chainActive.SetTip(pindexNew);
+    {
+        boost::unique_lock<boost::mutex> lock(csBestBlock);
+        hashBestBlock = pindexNew ? pindexNew->GetBlockHash() : uint256();
+    }
+    cvBlockChange.notify_all();
+}
+
 /** Update chainActive and related internal data structures. */
 void static UpdateTip(CBlockIndex *pindexNew, const CChainParams& chainParams) {
-    chainActive.SetTip(pindexNew);
-
     // New best block
     nTimeBestReceived = GetTime();
     mempool.AddTransactionsUpdated(1);
-
-    cvBlockChange.notify_all();
+    SetActiveChainTip(pindexNew);
 
     static bool fWarned = false;
     std::vector<std::string> warningMessages;
@@ -3783,37 +3791,30 @@ bool ContextualCheckBlock(const CBlock& block, CValidationState& state, CBlockIn
 #ifdef ENABLE_WALLET
 bool CheckStake(CBlock* pblock, CWallet& wallet, const CChainParams& chainparams)
 {
-    uint256 hashBlock = pblock->GetHash();
-
-    if(!pblock->IsProofOfStake())
+    const uint256 hashBlock = pblock->GetHash();
+    if (!pblock->IsProofOfStake())
         return error("CheckStake() : %s is not a proof-of-stake block", hashBlock.GetHex());
 
     CValidationState state;
-    // verify hash target and signature of coinstake tx
-    if (!CheckProofOfStake(mapBlockIndex[pblock->hashPrevBlock], pblock->vtx[1], pblock->nBits, state))
-        return error("CheckStake() : proof-of-stake checking failed");
-
-    //// debug print
-    LogPrintf("%s\n", pblock->ToString());
-    LogPrintf("out %s\n", FormatMoney(pblock->vtx[1].GetValueOut()));
-
-    // Found a solution
     {
         LOCK(cs_main);
-        if (pblock->hashPrevBlock != chainActive.Tip()->GetBlockHash())
+        CBlockIndex* tip = chainActive.Tip();
+        if (!tip || pblock->hashPrevBlock != tip->GetBlockHash())
             return error("CheckStake() : generated block is stale");
-
-        // Track how many getdata requests this block gets
-        {
-            LOCK(wallet.cs_wallet);
-            wallet.mapRequestCount[hashBlock] = 0;
-        }
-
-        // Process this block the same as if we had received it from another node
-        if (!ProcessNewBlock(state, chainparams, NULL, pblock, true, NULL, false))
-            return error("CheckStake() : ProcessNewBlock, block not accepted");
+        if (!TestBlockValidity(state, chainparams, *pblock, tip, false, true, true))
+            return error("CheckStake() : generated block failed validation: %s", FormatStateMessage(state));
     }
 
+    if (!ProcessNewBlock(state, chainparams, nullptr, pblock, true, nullptr, false))
+        return error("CheckStake() : block not accepted: %s", FormatStateMessage(state));
+
+    LOCK2(cs_main, wallet.cs_wallet);
+    const auto entry = mapBlockIndex.find(hashBlock);
+    if (entry == mapBlockIndex.end() || !chainActive.Contains(entry->second))
+        return false;
+
+    wallet.mapRequestCount.emplace(hashBlock, 0);
+    LogPrint("coinstake", "CheckStake(): accepted %s\n", hashBlock.ToString());
     return true;
 }
 
@@ -3827,75 +3828,38 @@ bool SignBlock(CBlock& block, CWallet& wallet, int64_t& nFees)
         return false;
     }
 
-    int64_t nMinBlockTime = 0;
+    CBlockIndex* pindexTip;
     {
         LOCK(cs_main);
-        CBlockIndex* pindexTip = chainActive.Tip();
+        pindexTip = chainActive.Tip();
         if (!pindexTip || block.hashPrevBlock != pindexTip->GetBlockHash()) {
             LogPrintf("SignBlock(): template is stale\n");
             return false;
         }
-        nMinBlockTime = pindexTip->GetPastTimeLimit() + 1;
+        if (block.GetBlockTime() <= pindexTip->GetPastTimeLimit())
+            return false;
     }
+
+    // The parent changes the kernel even if the timestamp is unchanged.
+    static uint256 lastParent;
+    static int64_t lastSearchTime = 0;
+    const int64_t searchTime = block.GetBlockTime();
+    if (lastParent == block.hashPrevBlock && lastSearchTime == searchTime)
+        return false;
+
+    nLastCoinStakeSearchInterval = lastSearchTime && searchTime > lastSearchTime ? searchTime - lastSearchTime : 1;
+    lastParent = block.hashPrevBlock;
+    lastSearchTime = searchTime;
 
     CKey key;
     CMutableTransaction txCoinStake;
-    CMutableTransaction txCoinBase = block.vtx[0];
+    txCoinStake.nTime = block.nTime;
+    if (!wallet.CreateCoinStake(wallet, pindexTip, block.nBits, 1, nFees, txCoinStake, key))
+        return false;
 
-    const Consensus::Params& consensusParams = Params().GetConsensus();
-    txCoinStake.nTime = GetAdjustedTime();
-    if (consensusParams.IsProtocolV2(txCoinStake.nTime))
-        txCoinStake.nTime &= ~consensusParams.nStakeTimestampMask;
-
-    // Transactions with a timestamp later than the final block time would be
-    // rejected by CheckBlock and also make the collected fees inconsistent
-    // with the coinstake reward. Rebuild the template with a current time.
-    for (size_t i = 1; i < block.vtx.size(); ++i) {
-        if ((int64_t)block.vtx[i].nTime > (int64_t)txCoinStake.nTime) {
-            LogPrintf("SignBlock(): template contains a transaction newer than the candidate block time; rebuilding\n");
-            return false;
-        }
-    }
-
-    int64_t nSearchTime = txCoinStake.nTime; // search to current time
-    static int64_t nLastCoinStakeSearchTime = nSearchTime - 1;
-
-    if (nSearchTime > nLastCoinStakeSearchTime)
-    {
-        if (wallet.CreateCoinStake(wallet, block.nBits, 1, nFees, txCoinStake, key))
-        {
-            if (txCoinStake.nTime >= nMinBlockTime)
-            {
-                // The block timestamp must be at least the newest tx timestamp,
-                // otherwise CheckBlock rejects the block and coinstake fees are wrong.
-                bool fFutureTx = false;
-                for (size_t i = 1; i < block.vtx.size(); ++i) {
-                    if ((int64_t)block.vtx[i].nTime > (int64_t)txCoinStake.nTime) {
-                        fFutureTx = true;
-                        break;
-                    }
-                }
-                if (!fFutureTx) {
-                    // make sure coinstake would meet timestamp protocol
-                    // as it would be the same as the block timestamp
-                    txCoinBase.nTime = block.nTime = txCoinStake.nTime;
-                    block.vtx[0] = txCoinBase;
-
-                    block.vtx.insert(block.vtx.begin() + 1, txCoinStake);
-
-                    block.hashMerkleRoot = BlockMerkleRoot(block);
-
-                    // append a signature to our block
-                    return key.Sign(block.GetHash(), block.vchBlockSig);
-                }
-                LogPrintf("SignBlock(): coinstake time is older than template transactions; rebuilding\n");
-            }
-        }
-        nLastCoinStakeSearchInterval = nSearchTime - nLastCoinStakeSearchTime;
-        nLastCoinStakeSearchTime = nSearchTime;
-    }
-
-    return false;
+    block.vtx.insert(block.vtx.begin() + 1, txCoinStake);
+    block.hashMerkleRoot = BlockMerkleRoot(block);
+    return key.Sign(block.GetHash(), block.vchBlockSig);
 }
 
 #endif
@@ -4380,7 +4344,7 @@ bool static LoadBlockIndexDB()
     BlockMap::iterator it = mapBlockIndex.find(pcoinsTip->GetBestBlock());
     if (it == mapBlockIndex.end())
         return true;
-    chainActive.SetTip(it->second);
+    SetActiveChainTip(it->second);
 
     PruneBlockIndexCandidates();
 
@@ -4552,7 +4516,7 @@ void UnloadBlockIndex()
 {
     LOCK(cs_main);
     setBlockIndexCandidates.clear();
-    chainActive.SetTip(NULL);
+    SetActiveChainTip(nullptr);
     pindexBestInvalid = NULL;
     pindexBestHeader = NULL;
     mempool.clear();

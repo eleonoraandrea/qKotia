@@ -44,7 +44,7 @@ SendCoinsEntry::SendCoinsEntry(const PlatformStyle *platformStyle, QWidget *pare
 #endif
 
     // normal Bitcoin address field
-    GUIUtil::setupAddressWidget(ui->payTo, this);
+    GUIUtil::setupAddressWidget(ui->payTo, this, true);
     // just a label for displaying Bitcoin address(es)
     ui->payTo_is->setFont(GUIUtil::fixedPitchFont());
 
@@ -146,7 +146,7 @@ bool SendCoinsEntry::validate()
     if (recipient.paymentRequest.IsInitialized())
         return retval;
 
-    if (!model->validateAddress(ui->payTo->text()))
+    if (!model->validateSendAddress(ui->payTo->text()))
     {
         ui->payTo->setValid(false);
         retval = false;
@@ -165,7 +165,8 @@ bool SendCoinsEntry::validate()
     }
 
     // Reject dust outputs:
-    if (retval && GUIUtil::isDust(ui->payTo->text(), ui->payAmount->value())) {
+    if (retval && model->validateAddress(ui->payTo->text()) &&
+        GUIUtil::isDust(ui->payTo->text(), ui->payAmount->value())) {
         ui->payAmount->setValid(false);
         retval = false;
     }

@@ -163,6 +163,7 @@ QT_MOC_CPP = \
   qt/moc_walletdialogs.cpp \
   qt/moc_walletframe.cpp \
   qt/moc_walletmodel.cpp \
+  qt/moc_stealthaddressdialog.cpp \
   qt/moc_walletview.cpp
 
 BITCOIN_MM = \

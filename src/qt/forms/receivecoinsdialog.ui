@@ -66,11 +66,22 @@ QTableView#recentRequestsView { background-color: transparent; border: none; }</
     </widget>
    </item>
    <item>
-    <widget class="QLabel" name="receiveSubtitle">
-     <property name="walletSupporting" stdset="0"><bool>true</bool></property>
-     <property name="text"><string>Create a classic payment request or generate a quantum-resistant Q address. All fields are optional.</string></property>
-     <property name="wordWrap"><bool>true</bool></property>
-    </widget>
+     <layout class="QHBoxLayout" name="receiveSubtitleRow">
+      <item>
+       <widget class="QLabel" name="receiveSubtitle">
+        <property name="walletSupporting" stdset="0"><bool>true</bool></property>
+        <property name="text"><string>Create a payment request, generate a Q address, or manage your stealth addresses.</string></property>
+        <property name="wordWrap"><bool>true</bool></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="stealthAddressesButton">
+        <property name="enabled"><bool>false</bool></property>
+        <property name="text"><string>&amp;Stealth addresses...</string></property>
+        <property name="autoDefault"><bool>false</bool></property>
+       </widget>
+      </item>
+     </layout>
    </item>
    <item>
     <widget class="QFrame" name="frame2">

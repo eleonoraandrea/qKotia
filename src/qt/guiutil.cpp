@@ -149,7 +149,7 @@ std::string DummyAddress(const CChainParams &params, const Config &cfg)
     return MakeAddrInvalid(EncodeDestination(dstKey, params, cfg));
 }
 
-void setupAddressWidget(QValidatedLineEdit *widget, QWidget *parent)
+void setupAddressWidget(QValidatedLineEdit *widget, QWidget *parent, bool allowStealth)
 {
     parent->setFocusProxy(widget);
 
@@ -158,11 +158,11 @@ void setupAddressWidget(QValidatedLineEdit *widget, QWidget *parent)
 #if QT_VERSION >= 0x040700
     // We don't want translators to use own addresses in translations
     // and this is the only place, where this address is supplied.
-    widget->setPlaceholderText(QObject::tr("Enter a Kotia address (e.g. %1)")
-                                   .arg(QString::fromStdString(DummyAddress(params, GetConfig()))));
+    widget->setPlaceholderText(allowStealth ? QObject::tr("Enter a Kotia or stealth address") :
+        QObject::tr("Enter a Kotia address (e.g. %1)").arg(QString::fromStdString(DummyAddress(params, GetConfig()))));
 #endif
     widget->setValidator(new BitcoinAddressEntryValidator(params.CashAddrPrefix(), parent));
-    widget->setCheckValidator(new BitcoinAddressCheckValidator(parent));
+    widget->setCheckValidator(new BitcoinAddressCheckValidator(parent, allowStealth));
 }
 
 void setupAmountWidget(QLineEdit *widget, QWidget *parent)

@@ -1,4 +1,11 @@
 # Changelog
+## v2.0.27 (2026-12-27 update)
+- Fixed stealth address derivation, legacy/current metadata handling, live/rescan/locked-wallet scanning, encrypted migration, RPC/CLI conversion and Qt Receive workflow
+- Improved CoinJoin AutoMix full-balance mixing, input randomization, dust/fee/statistics, watch-only exclusion, reactive stop/wait, settings persistence, RPC/CLI validation and Qt unlock/relock/thread-safe lifecycle
+- Added stealth unit/functional tests and CoinJoin AutoMix integration coverage; verified full Linux unit suite, CoinJoin tests, functional tests and Qt5/Qt6 GUI smoke tests
+- Added Windows Qt5 and macOS Qt5 GUI cross builds to the multi-platform release matrix (experimental, not runtime-tested on target systems)
+- Added the post-quantum technical report (`doc/qkotia-post-quantum.pdf`)
+- Full details: doc/release-notes-2026-12-27.md
 ## v2.0.27 (2026-12-26)
 - Enabled ML-DSA-44 Q address rule immediately from genesis on mainnet, testnet and regtest
 - Added immediate Q address creation actions in Receive, File menu, address book and new-wallet dialog

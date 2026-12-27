@@ -171,7 +171,11 @@ void Interrupt(boost::thread_group& threadGroup)
 {
     InterruptHTTPServer();
     InterruptHTTPRPC();
-    InterruptRPC();
+    {
+        boost::unique_lock<boost::mutex> lock(csBestBlock);
+        InterruptRPC();
+    }
+    cvBlockChange.notify_all();
     InterruptREST();
     InterruptTorControl();
     threadGroup.interrupt_all();
@@ -1281,10 +1285,12 @@ bool AppInit2(Config& config, boost::thread_group& threadGroup, CScheduler& sche
 
 #ifdef ENABLE_WALLET
     if (mapArgs.count("-reservebalance")) {
-        if (!ParseMoney(GetArg("-reservebalance", ""), nReserveBalance)) {
+        CAmount reserve;
+        if (!ParseMoney(GetArg("-reservebalance", ""), reserve)) {
             InitError(_("Invalid amount for -reservebalance=<amount>"));
             return false;
         }
+        nReserveBalance = reserve;
     }
 #endif
 

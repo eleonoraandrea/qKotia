@@ -13,6 +13,7 @@
 #include "util.h"
 #include "utilstrencodings.h"
 
+#include <atomic>
 #include <univalue.h>
 
 #include <boost/bind.hpp>
@@ -27,7 +28,7 @@
 using namespace RPCServer;
 using namespace std;
 
-static bool fRPCRunning = false;
+static std::atomic<bool> fRPCRunning{false};
 static bool fRPCInWarmup = true;
 static std::string rpcWarmupStatus("RPC server started");
 static CCriticalSection cs_rpcWarmup;

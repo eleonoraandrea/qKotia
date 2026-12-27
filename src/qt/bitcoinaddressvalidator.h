@@ -33,9 +33,12 @@ class BitcoinAddressCheckValidator : public QValidator
     Q_OBJECT
 
 public:
-    explicit BitcoinAddressCheckValidator(QObject *parent);
+    explicit BitcoinAddressCheckValidator(QObject *parent, bool allowStealth = false);
 
     State validate(QString &input, int &pos) const;
+
+private:
+    const bool allowStealth;
 };
 
 #endif // BITCOIN_QT_BITCOINADDRESSVALIDATOR_H

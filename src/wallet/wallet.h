@@ -10,13 +10,13 @@
 #include "streams.h"
 #include "tinyformat.h"
 #include "ui_interface.h"
+#include "util.h"
 #include "utilstrencodings.h"
 #include "validationinterface.h"
 #include "script/ismine.h"
 #include "wallet/crypter.h"
 #include "wallet/walletdb.h"
 #include "wallet/rpcwallet.h"
-#include "pos.h"
 #include "stealth.h"
 #include "coinjoin.h"
 
@@ -38,7 +38,7 @@ extern CWallet* pwalletMain;
  * Settings
  */
 extern CFeeRate payTxFee;
-extern CAmount nReserveBalance;
+extern std::atomic<CAmount> nReserveBalance;
 extern CAmount nMinimumInputValue;
 extern unsigned int nTxConfirmTarget;
 extern bool bSpendZeroConfChange;
@@ -585,7 +585,6 @@ private:
     int64_t nLastResend;
     bool fBroadcastTransactions;
 
-    std::map<COutPoint, CStakeCache> stakeCache;
 
     /**
      * Used to keep track of spent outpoints, and
@@ -621,11 +620,21 @@ public:
     /**
      * Stealth Address support
      */
-    std::map<CKeyID, CStealthKeyMetadata> mapStealthKeys;
-    std::map<CKeyID, CKey> mapStealthScanKeys;
-    std::map<CKeyID, CKey> mapStealthSpendKeys;
-    std::vector<CStealthAddress> vStealthAddresses;
+private:
+    // The view key is intentionally kept available while the wallet is locked
+    // so incoming payments can be detected. The spend key stays in the normal
+    // wallet keystore and is therefore encrypted when wallet encryption is on.
+    struct StealthView {
+        CStealthAddress address;
+        CKey scanKey;
+    };
+    std::map<CKeyID, StealthView> stealthViews;
+    std::set<CKeyID> legacyStealthKeys;
+    bool MigrateLegacyStealthKeys();
+    bool ScanForStealthPayments(const CTransaction& tx, std::vector<unsigned int>& outputs, bool& pending);
+    void CompleteStealthPayments();
 
+public:
     /**
      * CoinJoin support
      */
@@ -806,7 +815,8 @@ public:
     void MarkDirty();
     bool AddToWallet(const CWalletTx& wtxIn, bool fFromLoadWallet, CWalletDB* pwalletdb);
     void SyncTransaction(const CTransaction& tx, const CBlockIndex *pindex, const CBlock* pblock);
-    bool AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlock* pblock, bool fUpdate);
+    bool AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlock* pblock, bool fUpdate,
+                                  std::vector<unsigned int>* stealthOutputs = nullptr);
     int ScanForWalletTransactions(CBlockIndex* pindexStart, bool fUpdate = false);
     void ReacceptWalletTransactions();
     void ResendWalletTransactions(int64_t nBestBlockTime);
@@ -833,7 +843,7 @@ public:
      */
     bool CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& nFeeRet, int& nChangePosInOut,
                            std::string& strFailReason, const CCoinControl *coinControl = NULL, bool sign = true);
-    bool CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey);
+    bool CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey, std::string* broadcastError = nullptr);
 
     bool AddAccountingEntry(const CAccountingEntry&, CWalletDB & pwalletdb);
 
@@ -973,19 +983,17 @@ public:
     /** Generate a new stealth address */
     CStealthAddress GenerateNewStealthAddress(const std::string& label);
 
-    /** Add a stealth key pair to the wallet */
-    bool AddStealthKeyPair(const CKey& scanKey, const CKey& spendKey);
+    /** Restore the public address and optional view key from the wallet database. */
+    bool LoadStealthView(const CKeyID& scanID, const CStealthAddress& address, const CKey& scanKey, bool legacy);
 
     /** Get all stealth addresses */
     std::vector<CStealthAddress> GetStealthAddresses() const;
 
-    /** Scan a transaction for stealth payments to us */
-    bool ScanForStealthPayments(const CTransaction& tx, std::vector<std::pair<unsigned int, CKey>>& foundPayments);
-
     /** Create a stealth payment to a stealth address */
-    bool CreateStealthPayment(const CStealthAddress& stealthAddr, CAmount nAmount,
-                               CWalletTx& wtxNew, CReserveKey& reservekey,
-                               CAmount& nFeeRet, std::string& strFailReason);
+    bool CreateStealthPayment(const CStealthAddress& stealthAddr, CAmount amount,
+                              CWalletTx& wtxNew, CReserveKey& reservekey, CAmount& fee,
+                              int& changePosition, std::string& error, const CCoinControl* coinControl = nullptr,
+                              bool subtractFee = false);
 
     /** Get stealth balance (from mixed/stealth outputs) */
     CAmount GetStealthBalance() const;
@@ -996,23 +1004,35 @@ public:
 
     /** Enable/disable CoinJoin (persisted to the wallet database) */
     void SetCoinJoinEnabled(bool enabled) {
+        LOCK(cs_wallet);
         fCoinJoinEnabled = enabled;
         if (fFileBacked) {
             CWalletDB walletdb(strWalletFile);
-            walletdb.WriteCoinJoinConfig("enabled", enabled ? "1" : "0");
+            if (!walletdb.WriteCoinJoinConfig("enabled", enabled ? "1" : "0"))
+                LogPrintf("CoinJoin: Failed to persist enabled setting\n");
         }
     }
-    bool IsCoinJoinEnabled() const { return fCoinJoinEnabled; }
+    bool IsCoinJoinEnabled() const {
+        LOCK(cs_wallet);
+        return fCoinJoinEnabled;
+    }
 
     /** Set CoinJoin rounds (persisted to the wallet database) */
     void SetCoinJoinRounds(int rounds) {
+        if (rounds < 1 || rounds > 100)
+            return;
+        LOCK(cs_wallet);
         nCoinJoinRounds = rounds;
         if (fFileBacked) {
             CWalletDB walletdb(strWalletFile);
-            walletdb.WriteCoinJoinConfig("rounds", strprintf("%d", rounds));
+            if (!walletdb.WriteCoinJoinConfig("rounds", strprintf("%d", rounds)))
+                LogPrintf("CoinJoin: Failed to persist rounds setting\n");
         }
     }
-    int GetCoinJoinRounds() const { return nCoinJoinRounds; }
+    int GetCoinJoinRounds() const {
+        LOCK(cs_wallet);
+        return nCoinJoinRounds;
+    }
 
     /** Get CoinJoin mixing progress */
     double GetCoinJoinProgress(CAmount denomination) {
@@ -1065,16 +1085,18 @@ public:
     }
 
     /** Create a CoinJoin transaction */
-    bool CreateCoinJoinTx(CAmount denomination, CWalletTx& wtxNew, CAmount& nFeeRet, bool allowUnconfirmed = false, CAmount mixAmount = 0) {
-        return coinJoin.CreateCoinJoinTransaction(this, denomination, wtxNew, nFeeRet, allowUnconfirmed, mixAmount);
+    bool CreateCoinJoinTx(CAmount denomination, CWalletTx& wtxNew, CAmount& nFeeRet, bool allowUnconfirmed = false,
+                          CAmount mixAmount = 0, CAmount* mixedAmount = nullptr) {
+        return coinJoin.CreateCoinJoinTransaction(this, denomination, wtxNew, nFeeRet, allowUnconfirmed, mixAmount, mixedAmount);
     }
 
     /** Get CoinJoin info */
     std::string GetCoinJoinInfo();
 
     /* Staking */
-    bool CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int64_t nSearchInterval, CAmount& nFees, CMutableTransaction& tx, CKey& key);
-    bool SelectCoinsForStaking(CAmount& nTargetValue, std::set<std::pair<const CWalletTx*,unsigned int> >& setCoinsRet, CAmount& nValueRet) const;
+    bool CreateCoinStake(const CKeyStore& keystore, CBlockIndex* pindexPrev, unsigned int nBits,
+                         int64_t nSearchInterval, CAmount& nFees, CMutableTransaction& tx, CKey& key);
+    bool SelectCoinsForStaking(CAmount nTargetValue, std::set<std::pair<const CWalletTx*,unsigned int> >& setCoinsRet, CAmount& nValueRet) const;
     void AvailableCoinsForStaking(std::vector<COutput>& vCoins) const;
     bool HaveAvailableCoinsForStaking() const;
     uint64_t GetStakeWeight() const;
@@ -1111,7 +1133,6 @@ public:
                                std::string& addressOut, std::string& redeemScriptHex,
                                std::string& error);
 
-    static const bool DEFAULT_STAKE_CACHE = false;
 };
 
 /** A key allocated from the key pool. */

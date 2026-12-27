@@ -53,7 +53,7 @@ namespace GUIUtil
     std::string DummyAddress(const CChainParams &params, const Config &cfg);
 
     // Set up widgets for address and amounts
-    void setupAddressWidget(QValidatedLineEdit *widget, QWidget *parent);
+    void setupAddressWidget(QValidatedLineEdit *widget, QWidget *parent, bool allowStealth = false);
     void setupAmountWidget(QLineEdit *widget, QWidget *parent);
 
     QString bitcoinURIScheme(const CChainParams &, bool useCashAddr);

@@ -165,7 +165,8 @@ private:
 public:
     BlockAssembler(const CChainParams& chainparams);
     /** Construct a new block template with coinbase to scriptPubKeyIn */
-    CBlockTemplate* CreateNewBlock(const CScript& scriptPubKeyIn, int64_t* pFees = 0, bool fProofOfStake = false);
+    CBlockTemplate* CreateNewBlock(const CScript& scriptPubKeyIn, int64_t* pFees = nullptr,
+                                   bool fProofOfStake = false, uint32_t stakeTime = 0);
 
 private:
     // utility functions

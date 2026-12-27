@@ -19,6 +19,7 @@
 #include "main.h"
 #include "net.h"
 #include "policy/policy.h"
+#include "pos.h"
 #include "primitives/block.h"
 #include "primitives/transaction.h"
 #include "script/script.h"
@@ -74,7 +75,7 @@ CFeeRate CWallet::fallbackFee = CFeeRate(DEFAULT_FALLBACK_FEE);
 
 const uint256 CMerkleTx::ABANDON_HASH(uint256S("0000000000000000000000000000000000000000000000000000000000000001"));
 
-CAmount nReserveBalance = 0;
+std::atomic<CAmount> nReserveBalance{0};
 CAmount nMinimumInputValue = 0;
 
 /** @defgroup mapWallet
@@ -197,6 +198,9 @@ bool CWallet::GenerateNewPQKey(CPQKeyID& keyID)
 bool CWallet::AddKeyPubKey(const CKey& secret, const CPubKey &pubkey)
 {
     AssertLockHeld(cs_wallet); // mapKeyMetadata
+    if (fFileBacked && !IsCrypted() &&
+        !CWalletDB(strWalletFile).WriteKey(pubkey, secret.GetPrivKey(), mapKeyMetadata[pubkey.GetID()]))
+        return false;
     if (!CCryptoKeyStore::AddKeyPubKey(secret, pubkey))
         return false;
 
@@ -209,13 +213,6 @@ bool CWallet::AddKeyPubKey(const CKey& secret, const CPubKey &pubkey)
     if (HaveWatchOnly(script))
         RemoveWatchOnly(script);
 
-    if (!fFileBacked)
-        return true;
-    if (!IsCrypted()) {
-        return CWalletDB(strWalletFile).WriteKey(pubkey,
-                                                 secret.GetPrivKey(),
-                                                 mapKeyMetadata[pubkey.GetID()]);
-    }
     return true;
 }
 
@@ -239,22 +236,17 @@ bool CWallet::LoadPQKey(const CPQKey& key, const std::vector<unsigned char>& pub
 bool CWallet::AddCryptedKey(const CPubKey &vchPubKey,
                             const vector<unsigned char> &vchCryptedSecret)
 {
-    if (!CCryptoKeyStore::AddCryptedKey(vchPubKey, vchCryptedSecret))
-        return false;
-    if (!fFileBacked)
-        return true;
-    {
+    if (fFileBacked) {
         LOCK(cs_wallet);
-        if (pwalletdbEncryption)
-            return pwalletdbEncryption->WriteCryptedKey(vchPubKey,
-                                                        vchCryptedSecret,
-                                                        mapKeyMetadata[vchPubKey.GetID()]);
-        else
-            return CWalletDB(strWalletFile).WriteCryptedKey(vchPubKey,
-                                                            vchCryptedSecret,
-                                                            mapKeyMetadata[vchPubKey.GetID()]);
+        const CKeyMetadata& metadata = mapKeyMetadata[vchPubKey.GetID()];
+        if (pwalletdbEncryption) {
+            if (!pwalletdbEncryption->WriteCryptedKey(vchPubKey, vchCryptedSecret, metadata))
+                return false;
+        } else if (!CWalletDB(strWalletFile).WriteCryptedKey(vchPubKey, vchCryptedSecret, metadata)) {
+            return false;
+        }
     }
-    return false;
+    return CCryptoKeyStore::AddCryptedKey(vchPubKey, vchCryptedSecret);
 }
 
 bool CWallet::AddCryptedPQKey(const std::vector<unsigned char>& pubkey,
@@ -363,8 +355,14 @@ bool CWallet::Unlock(const SecureString& strWalletPassphrase)
                 return false;
             if (!crypter.Decrypt(pMasterKey.second.vchCryptedKey, vMasterKey))
                 continue; // try another master key
-            if (CCryptoKeyStore::Unlock(vMasterKey))
+            if (CCryptoKeyStore::Unlock(vMasterKey)) {
+                if (!MigrateLegacyStealthKeys()) {
+                    Lock();
+                    return false;
+                }
+                CompleteStealthPayments();
                 return true;
+            }
         }
     }
     return false;
@@ -694,13 +692,11 @@ void CWallet::AvailableCoinsForStaking(std::vector<COutput>& vCoins) const
 
 bool CWallet::HaveAvailableCoinsForStaking() const
 {
-    vector<COutput> vCoins;
-    AvailableCoinsForStaking(vCoins);
-    return vCoins.size() > 0;
+    return GetStakeWeight() > 0;
 }
 
-// Select some coins without random shuffle or best subset approximation
-bool CWallet::SelectCoinsForStaking(CAmount& nTargetValue, std::set<std::pair<const CWalletTx*,unsigned int> >& setCoinsRet, CAmount& nValueRet) const
+// Each coin may be the kernel if it fits the available balance on its own.
+bool CWallet::SelectCoinsForStaking(CAmount nTargetValue, std::set<std::pair<const CWalletTx*,unsigned int> >& setCoinsRet, CAmount& nValueRet) const
 {
     vector<COutput> vCoins;
     AvailableCoinsForStaking(vCoins);
@@ -708,48 +704,24 @@ bool CWallet::SelectCoinsForStaking(CAmount& nTargetValue, std::set<std::pair<co
     setCoinsRet.clear();
     nValueRet = 0;
 
-    BOOST_FOREACH(COutput output, vCoins)
-    {
-        const CWalletTx *pcoin = output.tx;
-        int i = output.i;
-
-        // Stop if we've chosen enough inputs
-        if (nValueRet >= nTargetValue)
-            break;
-
-        int64_t n = pcoin->vout[i].nValue;
-
-        pair<int64_t,pair<const CWalletTx*,unsigned int> > coin = make_pair(n,make_pair(pcoin, i));
-
-        if (n >= nTargetValue)
-        {
-            // If input value is greater or equal to target then simply insert
-            //    it into the current subset and exit
-            setCoinsRet.insert(coin.second);
-            nValueRet += coin.first;
-            break;
-        }
-        else if (n < nTargetValue + CENT)
-        {
-            setCoinsRet.insert(coin.second);
-            nValueRet += coin.first;
+    for (const COutput& output : vCoins) {
+        const CAmount value = output.tx->vout[output.i].nValue;
+        if (value <= nTargetValue) {
+            setCoinsRet.emplace(output.tx, output.i);
+            nValueRet += value;
         }
     }
 
-    return true;
+    return !setCoinsRet.empty();
 }
 
-bool CWallet::CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int64_t nSearchInterval, CAmount& nFees, CMutableTransaction& tx, CKey& key)
+bool CWallet::CreateCoinStake(const CKeyStore& keystore, CBlockIndex* pindexPrev, unsigned int nBits, int64_t nSearchInterval, CAmount& nFees, CMutableTransaction& tx, CKey& key)
 {
-    CBlockIndex* pindexPrev = NULL;
     {
         LOCK(cs_main);
-        pindexPrev = chainActive.Tip();
+        if (!pindexPrev || pindexPrev != chainActive.Tip())
+            return false;
     }
-    if (!pindexPrev)
-        return false;
-    arith_uint256 bnTargetPerCoinDay;
-    bnTargetPerCoinDay.SetCompact(nBits);
 
     struct CMutableTransaction txNew(tx);
     txNew.vin.clear();
@@ -761,9 +733,9 @@ bool CWallet::CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int
     txNew.vout.push_back(CTxOut(0, scriptEmpty));
 
     // Choose coins to use
-    CAmount nBalance = GetBalance();
+    const CAmount nAvailable = GetBalance() - nReserveBalance.load();
 
-    if (nBalance <= nReserveBalance)
+    if (nAvailable <= 0)
         return false;
 
     vector<const CWalletTx*> vwtxPrev;
@@ -772,28 +744,8 @@ bool CWallet::CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int
     CAmount nValueIn = 0;
 
     // Select coins with suitable depth
-    CAmount nTargetValue = nBalance - nReserveBalance;
-    if (!SelectCoinsForStaking(nTargetValue, setCoins, nValueIn))
+    if (!SelectCoinsForStaking(nAvailable, setCoins, nValueIn))
         return false;
-
-    if (setCoins.empty())
-        return false;
-
-    if (stakeCache.size() > setCoins.size() + 100){
-        //Determining if the cache is still valid is harder than just clearing it when it gets too big, so instead just clear it
-        //when it has more than 100 entries more than the actual setCoins.
-        stakeCache.clear();
-    }
-
-    if (GetBoolArg("-stakecache", DEFAULT_STAKE_CACHE)) {
-        BOOST_FOREACH(const PAIRTYPE(const CWalletTx*, unsigned int)& pcoin, setCoins)
-        {
-            boost::this_thread::interruption_point();
-            COutPoint prevoutStake = COutPoint(pcoin.first->GetHash(), pcoin.second);
-            CacheKernel(stakeCache, prevoutStake, pindexPrev); //this will do a 2 disk loads per op
-        }
-
-    }
 
     int64_t nCredit = 0;
     CScript scriptPubKeyKernel;
@@ -812,7 +764,7 @@ bool CWallet::CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int
             // Search backward in time from the given txNew timestamp
             // Search nSearchInterval seconds back up to nMaxStakeSearchInterval
             COutPoint prevoutStake = COutPoint(pcoin.first->GetHash(), pcoin.second);
-            if (CheckKernel(pindexPrev, nBits, txNew.nTime - n, prevoutStake, stakeCache))
+            if (CheckKernel(pindexPrev, nBits, txNew.nTime - n, prevoutStake))
             {
                 // Found a kernel
                 LogPrint("coinstake", "CreateCoinStake : kernel found\n");
@@ -876,7 +828,7 @@ bool CWallet::CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int
             break; // if kernel is found stop searching
     }
 
-    if (nCredit == 0 || nCredit > nBalance - nReserveBalance)
+    if (nCredit == 0)
         return false;
 
     BOOST_FOREACH(const PAIRTYPE(const CWalletTx*, unsigned int)& pcoin, setCoins)
@@ -890,8 +842,8 @@ bool CWallet::CreateCoinStake(const CKeyStore& keystore, unsigned int nBits, int
             if (txNew.vin.size() >= 10)
                 break;
             // Stop adding inputs if reached reserve limit
-            if (nCredit + pcoin.first->vout[pcoin.second].nValue > nBalance - nReserveBalance)
-                break;
+            if (pcoin.first->nTime > txNew.nTime || pcoin.first->vout[pcoin.second].nValue > nAvailable - nCredit)
+                continue;
             // Do not add additional significant input
             if (pcoin.first->vout[pcoin.second].nValue >= GetStakeCombineThreshold())
                 continue;
@@ -1246,6 +1198,13 @@ bool CWallet::AddToWallet(const CWalletTx& wtxIn, bool fFromLoadWallet, CWalletD
                 wtx.fFromMe = wtxIn.fFromMe;
                 fUpdated = true;
             }
+            for (const char* field : {"stealth_received", "stealth_pending"}) {
+                const auto data = wtxIn.mapValue.find(field);
+                if (data != wtxIn.mapValue.end() && wtx.mapValue[field] != data->second) {
+                    wtx.mapValue[field] = data->second;
+                    fUpdated = true;
+                }
+            }
         }
 
         //// debug print
@@ -1286,7 +1245,8 @@ bool CWallet::AddToWallet(const CWalletTx& wtxIn, bool fFromLoadWallet, CWalletD
  * pblock is optional, but should be provided if the transaction is known to be in a block.
  * If fUpdate is true, existing transactions will be updated.
  */
-bool CWallet::AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlock* pblock, bool fUpdate)
+bool CWallet::AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlock* pblock, bool fUpdate,
+                                      std::vector<unsigned int>* stealthOutputs)
 {
     {
         AssertLockHeld(cs_wallet);
@@ -1306,9 +1266,19 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlock* pbl
 
         bool fExisted = mapWallet.count(tx.GetHash()) != 0;
         if (fExisted && !fUpdate) return false;
-        if (fExisted || IsMine(tx) || IsFromMe(tx))
+        std::vector<unsigned int> outputs;
+        bool pending;
+        const bool stealth = ScanForStealthPayments(tx, outputs, pending);
+        if (stealth || fExisted || IsMine(tx) || IsFromMe(tx))
         {
             CWalletTx wtx(this,tx);
+            if (stealth) {
+                std::string indices;
+                for (unsigned int index : outputs)
+                    indices += std::to_string(index) + " ";
+                wtx.mapValue["stealth_received"] = indices;
+                wtx.mapValue["stealth_pending"] = pending ? "1" : "0";
+            }
 
             // Get merkle branch if transaction was found in a block
             if (pblock)
@@ -1316,9 +1286,13 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransaction& tx, const CBlock* pbl
 
             // Do not flush the wallet here for performance reasons
             // this is safe, as in case of a crash, we rescan the necessary blocks on startup through our SetBestChain-mechanism
-            CWalletDB walletdb(strWalletFile, "r+", false);
-
-            return AddToWallet(wtx, false, &walletdb);
+            std::unique_ptr<CWalletDB> walletdb;
+            if (fFileBacked)
+                walletdb.reset(new CWalletDB(strWalletFile, "r+", false));
+            const bool saved = AddToWallet(wtx, false, walletdb.get());
+            if (saved && stealthOutputs)
+                *stealthOutputs = std::move(outputs);
+            return saved;
         }
     }
     return false;
@@ -3043,8 +3017,10 @@ bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wt
 /**
  * Call after CreateTransaction unless you want to abort
  */
-bool CWallet::CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey)
+bool CWallet::CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey, std::string* broadcastError)
 {
+    if (broadcastError)
+        broadcastError->clear();
     {
         LOCK2(cs_main, cs_wallet);
         // The active tip can change between preparing a payment and confirming it.
@@ -3059,14 +3035,15 @@ bool CWallet::CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey)
             // This is only to keep the database open to defeat the auto-flush for the
             // duration of this scope.  This is the only place where this optimization
             // maybe makes sense; please don't do it anywhere else.
-            CWalletDB* pwalletdb = fFileBacked ? new CWalletDB(strWalletFile,"r+") : NULL;
+            const std::unique_ptr<CWalletDB> pwalletdb(fFileBacked ? new CWalletDB(strWalletFile, "r+") : nullptr);
 
             // Take key pair from key pool so it won't be used again
             reservekey.KeepKey();
 
             // Add tx to wallet, because if it has change it's also ours,
             // otherwise just for transaction history.
-            AddToWallet(wtxNew, false, pwalletdb);
+            if (!AddToWallet(wtxNew, false, pwalletdb.get()))
+                return false;
 
             // Notify that old coins are spent
             set<CWalletTx*> setCoins;
@@ -3077,8 +3054,6 @@ bool CWallet::CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey)
                 NotifyTransactionChanged(this, coin.GetHash(), CT_UPDATED);
             }
 
-            if (fFileBacked)
-                delete pwalletdb;
         }
 
         // Track how many getdata requests our transaction gets
@@ -3089,6 +3064,8 @@ bool CWallet::CommitTransaction(CWalletTx& wtxNew, CReserveKey& reservekey)
             CValidationState state;
             // Broadcast
             if (!wtxNew.AcceptToMemoryPool(false, maxTxFee, state)) {
+                if (broadcastError)
+                    *broadcastError = state.GetRejectReason().empty() ? _("Transaction was not accepted into the mempool") : FormatStateMessage(state);
                 LogPrintf("CommitTransaction(): Transaction cannot be broadcast immediately, %s\n", state.GetRejectReason());
                 // TODO: if we expect the failure to be long term or permanent, instead delete wtx from the wallet and return failure.
             } else {
@@ -3161,6 +3138,12 @@ DBErrors CWallet::LoadWallet(bool& fFirstRunRet)
 
     if (nLoadWalletRet != DB_LOAD_OK)
         return nLoadWalletRet;
+    {
+        LOCK(cs_wallet);
+        if (!IsLocked() && !MigrateLegacyStealthKeys())
+            return DB_LOAD_FAIL;
+        CompleteStealthPayments();
+    }
     fFirstRunRet = !vchDefaultKey.IsValid();
 
     // Restore persisted CoinJoin settings (written by setcoinjoinenabled
@@ -3772,34 +3755,15 @@ CAmount CWallet::GetWatchOnlyStake() const
 
 uint64_t CWallet::GetStakeWeight() const
 {
-    // Choose coins to use
-    CAmount nBalance = GetBalance();
-
-    if (nBalance <= nReserveBalance)
-        return 0;
-
-    vector<const CWalletTx*> vwtxPrev;
-
-    set<pair<const CWalletTx*,unsigned int> > setCoins;
-    CAmount nValueIn = 0;
-
-    CAmount nTargetValue = nBalance - nReserveBalance;
-    if (!SelectCoinsForStaking(nTargetValue, setCoins, nValueIn))
-        return 0;
-
-    if (setCoins.empty())
-        return 0;
-
-    uint64_t nWeight = 0;
-
     LOCK2(cs_main, cs_wallet);
-    BOOST_FOREACH(PAIRTYPE(const CWalletTx*, unsigned int) pcoin, setCoins)
-    {
-		if (pcoin.first->GetDepthInMainChain() >= Params().GetConsensus().nCoinbaseMaturity)
-			nWeight += pcoin.first->vout[pcoin.second].nValue;
-    }
+    const CAmount nAvailable = GetBalance() - nReserveBalance.load();
+    if (nAvailable <= 0)
+        return 0;
 
-    return nWeight;
+    set<pair<const CWalletTx*, unsigned int> > setCoins;
+    CAmount weight;
+    SelectCoinsForStaking(nAvailable, setCoins, weight);
+    return weight;
 }
 
 /** @} */ // end of Actions
@@ -4314,202 +4278,210 @@ bool CMerkleTx::AcceptToMemoryPool(bool fLimitFree, CAmount nAbsurdFee, CValidat
 
 CStealthAddress CWallet::GenerateNewStealthAddress(const std::string& label)
 {
-    AssertLockHeld(cs_wallet);
+    LOCK(cs_wallet);
+    if (IsLocked() || fWalletUnlockStakingOnly)
+        throw std::runtime_error(_("Unlock the wallet to create a stealth address"));
+    if (label.size() > 256)
+        throw std::runtime_error(_("Stealth address label is too long"));
 
     CKey scanKey, spendKey;
     if (!GenerateStealthKeyPair(scanKey, spendKey))
-        throw std::runtime_error(std::string(__func__) + ": Failed to generate stealth key pair");
+        throw std::runtime_error(_("Could not generate the stealth keys"));
 
-    if (!AddStealthKeyPair(scanKey, spendKey))
-        throw std::runtime_error(std::string(__func__) + ": Failed to add stealth key pair");
+    CStealthAddress address = CreateStealthAddress(scanKey.GetPubKey(), spendKey.GetPubKey());
+    address.label = label;
+    if (!AddKeyPubKey(spendKey, address.spendPubKey) ||
+        (fFileBacked && !CWalletDB(strWalletFile).WriteStealthView(address, scanKey)))
+        throw std::runtime_error(_("Could not save the stealth address to the wallet"));
 
-    CStealthAddress sa = CreateStealthAddress(scanKey.GetPubKey(), spendKey.GetPubKey());
-    sa.label = label;
-
-    vStealthAddresses.push_back(sa);
-
-    LogPrintf("CWallet::GenerateNewStealthAddress: Generated new stealth address\n");
-    return sa;
+    LoadStealthView(address.scanPubKey.GetID(), address, scanKey, false);
+    return address;
 }
 
-bool CWallet::AddStealthKeyPair(const CKey& scanKey, const CKey& spendKey)
+bool CWallet::LoadStealthView(const CKeyID& scanID, const CStealthAddress& address, const CKey& scanKey, bool legacy)
 {
     AssertLockHeld(cs_wallet);
+    if (!address.IsValid() || address.scanPubKey.GetID() != scanID ||
+        (scanKey.IsValid() && scanKey.GetPubKey() != address.scanPubKey))
+        return false;
 
-    CKeyID scanID = scanKey.GetPubKey().GetID();
-    CKeyID spendID = spendKey.GetPubKey().GetID();
+    StealthView& view = stealthViews[scanID];
+    if (view.address.spendPubKey.IsValid() && view.address.spendPubKey != address.spendPubKey)
+        return false;
+    // The old key record did not store a label. Prefer address metadata when present.
+    if (!legacy || !view.address.scanPubKey.IsValid())
+        view.address = address;
+    if (scanKey.IsValid())
+        view.scanKey = scanKey;
+    if (legacy)
+        legacyStealthKeys.insert(scanID);
+    nTimeFirstKey = 1;
+    return true;
+}
 
-    CStealthKeyMetadata metadata;
-    metadata.scanKeyID = scanID;
-    metadata.spendKeyID = spendID;
-    metadata.nScanOutputs = 0;
-    metadata.nSpendOutputs = 1;
-
-    mapStealthKeys[scanID] = metadata;
-    mapStealthScanKeys[scanID] = scanKey;
-    mapStealthSpendKeys[spendID] = spendKey;
-
-    // Persist to wallet DB
-    if (fFileBacked) {
-        CWalletDB walletdb(strWalletFile);
-        if (!walletdb.WriteStealthKey(scanID, spendID, scanKey.GetPrivKey(), spendKey.GetPrivKey())) {
-            LogPrintf("CWallet::AddStealthKeyPair: Failed to write stealth key to DB\n");
+bool CWallet::MigrateLegacyStealthKeys()
+{
+    AssertLockHeld(cs_wallet);
+    for (auto it = legacyStealthKeys.begin(); it != legacyStealthKeys.end();) {
+        const StealthView& view = stealthViews.at(*it);
+        CWalletDB db(strWalletFile);
+        CKey scanKey, spendKey;
+        if (!db.ReadStealthKey(*it, scanKey, spendKey) || spendKey.GetPubKey() != view.address.spendPubKey ||
+            (!HaveKey(view.address.spendPubKey.GetID()) && !AddKeyPubKey(spendKey, view.address.spendPubKey)) ||
+            !db.WriteStealthView(view.address, scanKey) || !db.EraseStealthKey(*it)) {
+            LogPrintf("Failed to migrate legacy stealth keys\n");
             return false;
         }
+        it = legacyStealthKeys.erase(it);
     }
-
     return true;
 }
 
 std::vector<CStealthAddress> CWallet::GetStealthAddresses() const
 {
     LOCK(cs_wallet);
-    return vStealthAddresses;
+    std::vector<CStealthAddress> addresses;
+    for (const auto& entry : stealthViews) {
+        const StealthView& view = entry.second;
+        if (view.scanKey.IsValid() && (HaveKey(view.address.spendPubKey.GetID()) || legacyStealthKeys.count(entry.first)))
+            addresses.push_back(view.address);
+    }
+    return addresses;
 }
 
-bool CWallet::ScanForStealthPayments(const CTransaction& tx, std::vector<std::pair<unsigned int, CKey>>& foundPayments)
+bool CWallet::ScanForStealthPayments(const CTransaction& tx, std::vector<unsigned int>& outputs, bool& pending)
 {
-    LOCK(cs_wallet);
-
-    CPubKey ephemPubKey;
-    if (!ExtractEphemeralKey(tx, ephemPubKey))
+    AssertLockHeld(cs_wallet);
+    outputs.clear();
+    pending = false;
+    if (stealthViews.empty())
         return false;
 
-    bool found = false;
+    const auto ephemeralKeys = ExtractStealthEphemeralKeys(tx);
+    if (ephemeralKeys.empty())
+        return false;
 
-    for (unsigned int i = 0; i < tx.vout.size(); i++) {
+    std::multimap<CScript, unsigned int> paymentScripts;
+    for (unsigned int i = 0; i < tx.vout.size(); ++i) {
         const CTxOut& output = tx.vout[i];
-        const CScript& scriptPubKey = output.scriptPubKey;
+        if (output.nValue > 0)
+            paymentScripts.emplace(output.scriptPubKey, i);
+    }
+    if (paymentScripts.empty())
+        return false;
 
-        txnouttype type;
-        std::vector<std::vector<unsigned char>> vSolutions;
-        if (!Solver(scriptPubKey, type, vSolutions) || type != TX_PUBKEYHASH)
-            continue;
-
-        CPubKey outputPubKey(vSolutions[0].begin(), vSolutions[0].end());
-        if (!outputPubKey.IsFullyValid())
-            continue;
-
-        // Try each stealth key pair
-        for (const auto& pair : mapStealthScanKeys) {
-            const CKey& scanKey = pair.second;
-            const CKey& spendKey = mapStealthSpendKeys.at(pair.first);
-
-            CKey oneTimePrivKey;
-            if (ScanStealthOutput(scanKey, spendKey, outputPubKey, ephemPubKey, oneTimePrivKey)) {
-                foundPayments.push_back(std::make_pair(i, oneTimePrivKey));
-                found = true;
-                LogPrintf("CWallet::ScanForStealthPayments: Found stealth payment in tx %s output %d\n",
-                          tx.GetHash().ToString().substr(0, 16), i);
+    std::set<unsigned int> matches;
+    for (const CPubKey& ephemeral : ephemeralKeys) {
+        for (const auto& entry : stealthViews) {
+            const StealthView& view = entry.second;
+            if (!view.scanKey.IsValid() ||
+                (!HaveKey(view.address.spendPubKey.GetID()) && !legacyStealthKeys.count(entry.first)))
+                continue;
+            CPrivKey tweak;
+            const CPubKey pubKey = ScanStealthOutput(view.scanKey, view.address.spendPubKey, ephemeral, tweak);
+            if (!pubKey.IsValid())
+                continue;
+            const CScript script = CreateStealthOutputScript(pubKey);
+            const auto range = paymentScripts.equal_range(script);
+            if (range.first == range.second)
+                continue;
+            if (!HaveKey(pubKey.GetID())) {
+                CKey spendKey, oneTimeKey;
+                const bool imported = GetKey(view.address.spendPubKey.GetID(), spendKey) &&
+                                      DeriveStealthSpendKey(spendKey, tweak, oneTimeKey) &&
+                                      oneTimeKey.GetPubKey() == pubKey && AddKeyPubKey(oneTimeKey, pubKey);
+                if (!imported) {
+                    if (!HaveWatchOnly(script) && !AddWatchOnly(script))
+                        LogPrintf("Could not persist watch-only stealth output in %s\n", tx.GetHash().ToString());
+                    pending = true;
+                }
             }
+            for (auto it = range.first; it != range.second; ++it)
+                matches.insert(it->second);
         }
     }
-
-    return found;
+    outputs.assign(matches.begin(), matches.end());
+    return !outputs.empty();
 }
 
-bool CWallet::CreateStealthPayment(const CStealthAddress& stealthAddr, CAmount nAmount,
-                                    CWalletTx& wtxNew, CReserveKey& reservekey,
-                                    CAmount& nFeeRet, std::string& strFailReason)
+void CWallet::CompleteStealthPayments()
 {
-    LOCK2(cs_main, cs_wallet);
+    AssertLockHeld(cs_wallet);
+    for (auto& entry : mapWallet) {
+        CWalletTx& wtx = entry.second;
+        auto flag = wtx.mapValue.find("stealth_pending");
+        if (flag == wtx.mapValue.end() || flag->second != "1")
+            continue;
 
-    // Derive one-time public key
-    CKey ephemKey;
-    CPubKey oneTimePubKey = DeriveOneTimePublicKey(stealthAddr, ephemKey);
-    if (!oneTimePubKey.IsFullyValid()) {
-        strFailReason = "Failed to derive one-time key";
-        return false;
-    }
+        std::vector<unsigned int> outputs;
+        bool pending;
+        if (!ScanForStealthPayments(wtx, outputs, pending) || pending)
+            continue;
 
-    // Create output script
-    CScript scriptPubKey = CreateStealthOutputScript(oneTimePubKey);
-
-    // Create transaction
-    CMutableTransaction tx;
-    tx.nVersion = 1;
-    tx.nTime = GetAdjustedTime();
-
-    // Select coins
-    std::vector<COutput> vCoins;
-    AvailableCoins(vCoins, true, NULL, false);
-
-    CAmount nValueIn = 0;
-    std::set<std::pair<const CWalletTx*, unsigned int>> setCoins;
-    if (!SelectCoins(vCoins, nAmount + COINJOIN_DEFAULT_FEE, setCoins, nValueIn)) {
-        strFailReason = "Insufficient funds";
-        return false;
-    }
-
-    // Add inputs
-    for (const auto& coin : setCoins) {
-        tx.vin.push_back(CTxIn(coin.first->GetHash(), coin.second));
-    }
-
-    // Add stealth output
-    tx.vout.push_back(CTxOut(nAmount, scriptPubKey));
-
-    // Add ephemeral key in OP_RETURN
-    std::vector<unsigned char> nonce = GenerateStealthNonce();
-    std::vector<unsigned char> data;
-    data.insert(data.end(), nonce.begin(), nonce.end());
-    data.insert(data.end(), ephemKey.GetPubKey().begin(), ephemKey.GetPubKey().end());
-    tx.vout.push_back(CTxOut(0, CScript() << OP_RETURN << data));
-
-    // Calculate change
-    CAmount nChange = nValueIn - nAmount - COINJOIN_DEFAULT_FEE;
-    if (nChange > MIN_CHANGE) {
-        CPubKey changeKey;
-        reservekey.GetReservedKey(changeKey);
-        CScript changeScript = GetScriptForDestination(changeKey.GetID());
-        tx.vout.push_back(CTxOut(nChange, changeScript));
-        reservekey.KeepKey();
-    }
-
-    // Sign inputs
-    for (unsigned int i = 0; i < tx.vin.size(); i++) {
-        const COutPoint& outpoint = tx.vin[i].prevout;
-        auto it = mapWallet.find(outpoint.hash);
-        if (it == mapWallet.end()) continue;
-
-        const CWalletTx& wtx = it->second;
-        if (outpoint.n >= wtx.vout.size()) continue;
-
-        const CScript& scriptPubKey = wtx.vout[outpoint.n].scriptPubKey;
-        SignatureData sigdata;
-        if (!ProduceSignature(
-                MutableTransactionSignatureCreator(this, &tx, i, wtx.vout[outpoint.n].nValue, SIGHASH_ALL),
-                scriptPubKey, sigdata)) {
-            strFailReason = "Failed to sign stealth payment input";
-            return false;
+        flag->second = "0";
+        if (fFileBacked && !CWalletDB(strWalletFile).WriteTx(wtx)) {
+            flag->second = "1";
+            LogPrintf("Could not update stealth payment %s\n", entry.first.ToString());
         }
-        UpdateTransaction(tx, i, sigdata);
+        wtx.MarkDirty();
+        NotifyTransactionChanged(this, entry.first, CT_UPDATED);
+    }
+}
+
+bool CWallet::CreateStealthPayment(const CStealthAddress& address, CAmount amount, CWalletTx& wtxNew,
+                                   CReserveKey& reservekey, CAmount& fee, int& changePosition,
+                                   std::string& error, const CCoinControl* coinControl, bool subtractFee)
+{
+    fee = 0;
+    if (!MoneyRange(amount) || amount == 0) {
+        error = _("Invalid stealth payment amount");
+        return false;
+    }
+    if (IsLocked() || fWalletUnlockStakingOnly) {
+        error = _("Unlock the wallet to send a stealth payment");
+        return false;
+    }
+    CKey ephemeralKey;
+    const CPubKey paymentKey = DeriveOneTimePublicKey(address, ephemeralKey);
+    if (!paymentKey.IsValid()) {
+        error = _("Could not derive the stealth payment key");
+        return false;
     }
 
-    wtxNew = CWalletTx(this, CTransaction(tx));
-    wtxNew.mapValue["stealth"] = "1";
-    nFeeRet = COINJOIN_DEFAULT_FEE;
+    const std::vector<CRecipient> recipients{
+        {CreateStealthOutputScript(paymentKey), amount, subtractFee},
+        {CreateStealthMetadata(ephemeralKey.GetPubKey()), 0, false},
+    };
+    if (!CreateTransaction(recipients, wtxNew, reservekey, fee, changePosition, error, coinControl))
+        return false;
 
+    wtxNew.mapValue["stealth_sent"] = "1";
+    wtxNew.mapValue["to"] = address.Encode();
     return true;
 }
 
 CAmount CWallet::GetStealthBalance() const
 {
     LOCK(cs_wallet);
-    CAmount nBalance = 0;
-
-    for (const auto& pair : mapWallet) {
-        const CWalletTx& wtx = pair.second;
-        if (wtx.mapValue.count("stealth") || wtx.mapValue.count("coinjoin")) {
-            for (unsigned int i = 0; i < wtx.vout.size(); i++) {
-                if (IsMine(wtx.vout[i]) && !IsSpent(wtx.GetHash(), i)) {
-                    nBalance += wtx.vout[i].nValue;
-                }
+    CAmount balance = 0;
+    for (const auto& entry : mapWallet) {
+        const CWalletTx& wtx = entry.second;
+        const auto stealth = wtx.mapValue.find("stealth_received");
+        if (wtx.mapValue.count("coinjoin")) {
+            for (unsigned int i = 0; i < wtx.vout.size(); ++i) {
+                if (IsMine(wtx.vout[i]) && !IsSpent(wtx.GetHash(), i))
+                    balance += wtx.vout[i].nValue;
+            }
+        } else if (stealth != wtx.mapValue.end()) {
+            std::istringstream indices(stealth->second);
+            unsigned int index;
+            while (indices >> index) {
+                if (index < wtx.vout.size() && (IsMine(wtx.vout[index]) & ISMINE_SPENDABLE) && !IsSpent(wtx.GetHash(), index))
+                    balance += wtx.vout[index].nValue;
             }
         }
     }
-
-    return nBalance;
+    return balance;
 }
 
 /* ============================================ */
@@ -4518,12 +4490,21 @@ CAmount CWallet::GetStealthBalance() const
 
 std::string CWallet::GetCoinJoinInfo()
 {
-    LOCK(cs_wallet);
+    bool enabled;
+    int rounds;
+    int depth;
+    {
+        LOCK(cs_wallet);
+        enabled = fCoinJoinEnabled;
+        rounds = nCoinJoinRounds;
+        depth = nCoinJoinDepth;
+    }
 
     std::string info;
-    info += strprintf("Enabled: %s\n", fCoinJoinEnabled ? "Yes" : "No");
-    info += strprintf("Rounds: %d\n", nCoinJoinRounds);
-    info += strprintf("Depth: %d\n", nCoinJoinDepth);
+    info += strprintf("Enabled: %s\n", enabled ? "Yes" : "No");
+    info += strprintf("Rounds: %d\n", rounds);
+    info += strprintf("Depth: %d\n", depth);
+    info += strprintf("Mixing: %s\n", coinJoin.IsMixing() ? "Yes" : "No");
     info += strprintf("Total Mixed: %s\n", FormatMoney(coinJoin.GetTotalMixed()));
     info += strprintf("Total Sessions: %d\n", coinJoin.GetTotalSessions());
     info += strprintf("Total Fees: %s\n", FormatMoney(coinJoin.GetTotalFees()));
@@ -4531,7 +4512,7 @@ std::string CWallet::GetCoinJoinInfo()
     std::vector<CAmount> denoms = coinJoin.GetDenominations();
     info += "\nDenominations:\n";
     for (const auto& d : denoms) {
-        double progress = coinJoin.GetMixingProgress(const_cast<CWallet*>(this), d);
+        double progress = coinJoin.GetMixingProgress(this, d);
         info += strprintf("  %s: %.1f%% mixed\n", FormatMoney(d), progress);
     }
 

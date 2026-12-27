@@ -341,6 +341,120 @@ BOOST_AUTO_TEST_CASE(seed_wallet_creation_multisig_and_restore) {
         failPrimary, failQ, failRedeem, fromMasterKey, error));
 }
 
+BOOST_AUTO_TEST_CASE(legacy_stealth_key_migrates_on_load) {
+    const fs::path dir = pathTemp / "legacy_stealth_key_migrates_on_load";
+    BOOST_REQUIRE(fs::create_directory(dir));
+    const std::string walletFile = (dir / "wallet.dat").string();
+
+    CKey scanKey, spendKey;
+    BOOST_REQUIRE(GenerateStealthKeyPair(scanKey, spendKey));
+    const CStealthAddress address = CreateStealthAddress(scanKey.GetPubKey(), spendKey.GetPubKey());
+    const CKeyID scanID = scanKey.GetPubKey().GetID();
+    const CKeyID spendID = spendKey.GetPubKey().GetID();
+    {
+        CWalletDB walletdb(walletFile, "cr+");
+        BOOST_REQUIRE(walletdb.WriteStealthKey(scanID, spendID,
+                                               scanKey.GetPrivKey(), spendKey.GetPrivKey()));
+    }
+
+    {
+        CWallet wallet(walletFile);
+        bool firstRun = true;
+        BOOST_REQUIRE_EQUAL(wallet.LoadWallet(firstRun), DB_LOAD_OK);
+        const std::vector<CStealthAddress> addresses = wallet.GetStealthAddresses();
+        BOOST_REQUIRE_EQUAL(addresses.size(), 1U);
+        BOOST_CHECK_EQUAL(addresses[0].Encode(), address.Encode());
+        CKey loadedSpend;
+        BOOST_REQUIRE(wallet.GetKey(spendID, loadedSpend));
+        BOOST_CHECK_EQUAL(HexStr(loadedSpend.begin(), loadedSpend.end()),
+                          HexStr(spendKey.begin(), spendKey.end()));
+    }
+
+    CWalletDB walletdb(walletFile, "r+");
+    CKey oldScan, oldSpend;
+    BOOST_CHECK(!walletdb.ReadStealthKey(scanID, oldScan, oldSpend));
+
+    CWallet reloaded(walletFile);
+    bool firstRun = true;
+    BOOST_REQUIRE_EQUAL(reloaded.LoadWallet(firstRun), DB_LOAD_OK);
+    BOOST_REQUIRE_EQUAL(reloaded.GetStealthAddresses().size(), 1U);
+    CKey reloadedSpend;
+    BOOST_REQUIRE(reloaded.GetKey(spendID, reloadedSpend));
+    BOOST_CHECK_EQUAL(HexStr(reloadedSpend.begin(), reloadedSpend.end()),
+                      HexStr(spendKey.begin(), spendKey.end()));
+}
+
+BOOST_AUTO_TEST_CASE(encrypted_legacy_stealth_key_migrates_on_unlock) {
+    const fs::path dir = pathTemp / "encrypted_legacy_stealth_key_migrates_on_unlock";
+    BOOST_REQUIRE(fs::create_directory(dir));
+    const std::string walletFile = (dir / "wallet.dat").string();
+    {
+        CWalletDB createWallet(walletFile, "cr+");
+    }
+
+    CWallet wallet(walletFile);
+    bool firstRun = true;
+    BOOST_REQUIRE_EQUAL(wallet.LoadWallet(firstRun), DB_LOAD_OK);
+    CKey normalKey;
+    normalKey.MakeNewKey(true);
+    {
+        LOCK(wallet.cs_wallet);
+        BOOST_REQUIRE(wallet.AddKeyPubKey(normalKey, normalKey.GetPubKey()));
+    }
+
+    SecureString passphrase;
+    passphrase = "legacy stealth migration passphrase";
+    BOOST_REQUIRE(wallet.EncryptWallet(passphrase));
+    BOOST_CHECK(wallet.IsLocked());
+
+    CKey scanKey, spendKey;
+    BOOST_REQUIRE(GenerateStealthKeyPair(scanKey, spendKey));
+    const CKeyID scanID = scanKey.GetPubKey().GetID();
+    const CKeyID spendID = spendKey.GetPubKey().GetID();
+    {
+        CWalletDB walletdb(walletFile, "r+");
+        BOOST_REQUIRE(walletdb.WriteStealthKey(scanID, spendID,
+                                               scanKey.GetPrivKey(), spendKey.GetPrivKey()));
+    }
+
+    CWallet reloaded(walletFile);
+    firstRun = true;
+    BOOST_REQUIRE_EQUAL(reloaded.LoadWallet(firstRun), DB_LOAD_OK);
+    BOOST_CHECK(reloaded.IsLocked());
+    BOOST_REQUIRE_EQUAL(reloaded.GetStealthAddresses().size(), 1U);
+    BOOST_CHECK(!reloaded.HaveKey(spendID));
+
+    BOOST_REQUIRE(reloaded.Unlock(passphrase));
+    BOOST_CHECK(reloaded.HaveKey(spendID));
+    CKey loadedSpend;
+    BOOST_REQUIRE(reloaded.GetKey(spendID, loadedSpend));
+    BOOST_CHECK_EQUAL(HexStr(loadedSpend.begin(), loadedSpend.end()),
+                      HexStr(spendKey.begin(), spendKey.end()));
+
+    CWalletDB walletdb(walletFile, "r+");
+    CKey oldScan, oldSpend;
+    BOOST_CHECK(!walletdb.ReadStealthKey(scanID, oldScan, oldSpend));
+
+    CWallet reloadedAgain(walletFile);
+    firstRun = true;
+    BOOST_REQUIRE_EQUAL(reloadedAgain.LoadWallet(firstRun), DB_LOAD_OK);
+    BOOST_REQUIRE_EQUAL(reloadedAgain.GetStealthAddresses().size(), 1U);
+    BOOST_CHECK(reloadedAgain.HaveKey(spendID));
+}
+
+BOOST_AUTO_TEST_CASE(malformed_legacy_stealth_key_is_reported) {
+    auto walletdb = TmpDB(pathTemp, "malformed_legacy_stealth_key_is_reported");
+    CKey scanKey, spendKey;
+    BOOST_REQUIRE(GenerateStealthKeyPair(scanKey, spendKey));
+    const CKeyID scanID = scanKey.GetPubKey().GetID();
+    const CPrivKey corrupt{0x01, 0x02, 0x03};
+    BOOST_REQUIRE(walletdb->WriteStealthKey(scanID, spendKey.GetPubKey().GetID(),
+                                           corrupt, spendKey.GetPrivKey()));
+
+    std::unique_ptr<PQWallet> wallet(new PQWallet);
+    BOOST_CHECK_EQUAL(walletdb->LoadWallet(wallet.get()), DB_CORRUPT);
+}
+
 BOOST_AUTO_TEST_CASE(add_to_wallet_without_db_handle_persists) {
     const fs::path dir = pathTemp / "add_to_wallet_without_db_handle_persists";
     BOOST_REQUIRE(fs::create_directory(dir));

@@ -99,6 +99,17 @@ BOOST_AUTO_TEST_CASE(pow_subsidy_by_height)
     BOOST_CHECK_EQUAL(GetProofOfWorkSubsidy(1000001), 100 * COIN);
 }
 
+BOOST_AUTO_TEST_CASE(initial_target_and_stake_time)
+{
+    const Consensus::Params& params = Params(CBaseChainParams::REGTEST).GetConsensus();
+    BOOST_CHECK_EQUAL(GetNextTargetRequired(nullptr, nullptr, params, false),
+                      UintToArith256(params.powLimit).GetCompact());
+    BOOST_CHECK_EQUAL(GetStakeBlockTime(params.nProtocolV2Time, params), params.nProtocolV2Time);
+
+    const int64_t aligned = (params.nProtocolV2Time | params.nStakeTimestampMask) + 1;
+    BOOST_CHECK_EQUAL(GetStakeBlockTime(aligned + params.nStakeTimestampMask, params), aligned);
+}
+
 BOOST_AUTO_TEST_CASE(pos_kernel_bounds_checked)
 {
     CBlockIndex prev;

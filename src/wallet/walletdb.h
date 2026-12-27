@@ -190,8 +190,11 @@ public:
     bool WriteStealthKey(const CKeyID& scanKeyID, const CKeyID& spendKeyID,
                           const CPrivKey& scanPrivKey, const CPrivKey& spendPrivKey);
     bool ReadStealthKey(const CKeyID& scanKeyID, CKey& scanKeyOut, CKey& spendKeyOut);
-    bool WriteStealthAddress(const CStealthAddress& sa);
-    bool ReadStealthAddresses(std::vector<CStealthAddress>& vStealthAddresses);
+    //! Persist the public stealth address and its unencrypted view (scan) key.
+    //! This lets a locked encrypted wallet detect incoming payments; the spend
+    //! key and derived one-time keys are stored as normal encrypted keys.
+    bool WriteStealthView(const CStealthAddress& address, const CKey& scanKey);
+    bool EraseStealthKey(const CKeyID& scanID);
     bool WriteCoinJoinConfig(const std::string& key, const std::string& value);
     bool ReadCoinJoinConfig(const std::string& key, std::string& value);
 

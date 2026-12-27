@@ -72,6 +72,7 @@ private Q_SLOTS:
     void on_receiveButton_clicked();
     void on_generatePQButton_clicked();
     void on_createMultisigButton_clicked();
+    void on_stealthAddressesButton_clicked();
     void on_showRequestButton_clicked();
     void on_removeRequestButton_clicked();
     void on_recentRequestsView_doubleClicked(const QModelIndex &index);

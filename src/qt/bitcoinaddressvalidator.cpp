@@ -4,10 +4,17 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#if defined(HAVE_CONFIG_H)
+#include "config/bitcoin-config.h"
+#endif
+
 #include "bitcoinaddressvalidator.h"
 
 #include "cashaddr.h"
 #include "dstencode.h"
+#ifdef ENABLE_WALLET
+#include "stealth.h"
+#endif
 
 /* Base58 characters are:
      "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -107,19 +114,21 @@ QValidator::State BitcoinAddressEntryValidator::validate(QString &input, int &po
                                                                                 QValidator::Invalid;
 }
 
-BitcoinAddressCheckValidator::BitcoinAddressCheckValidator(QObject *parent) :
-    QValidator(parent)
+BitcoinAddressCheckValidator::BitcoinAddressCheckValidator(QObject *parent, bool allowStealth) :
+    QValidator(parent), allowStealth(allowStealth)
 {
 }
 
 QValidator::State BitcoinAddressCheckValidator::validate(QString &input, int &pos) const
 {
     Q_UNUSED(pos);
-    // Validate the passed Bitcoin address
-    if (IsValidDestinationString(input.toStdString()))
-    {
+    const std::string address = input.toStdString();
+    if (IsValidDestinationString(address))
         return QValidator::Acceptable;
-    }
+#ifdef ENABLE_WALLET
+    if (allowStealth && CStealthAddress().Decode(address))
+        return QValidator::Acceptable;
+#endif
 
     return QValidator::Invalid;
 }

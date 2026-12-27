@@ -335,7 +335,7 @@ void SendCoinsDialog::on_sendButton_clicked()
     // process sendStatus and on error generate message shown to user
     processSendCoinsReturn(sendStatus);
 
-    if (sendStatus.status == WalletModel::OK)
+    if (sendStatus.status == WalletModel::OK || sendStatus.status == WalletModel::TransactionBroadcastFailed)
     {
         accept();
         CoinControlDialog::coinControl->UnSelectAll();
@@ -536,11 +536,16 @@ void SendCoinsDialog::processSendCoinsReturn(const WalletModel::SendCoinsReturn 
         msgParams.first = tr("Duplicate address found: addresses should only be used once each.");
         break;
     case WalletModel::TransactionCreationFailed:
-        msgParams.first = tr("Transaction creation failed!");
+        msgParams.first = sendCoinsReturn.reason.isEmpty() ? tr("Transaction creation failed!") : sendCoinsReturn.reason;
         msgParams.second = CClientUIInterface::MSG_ERROR;
         break;
     case WalletModel::TransactionCommitFailed:
         msgParams.first = tr("The payment could not be saved. Check the wallet balance and network status, then prepare the payment again.");
+        msgParams.second = CClientUIInterface::MSG_ERROR;
+        break;
+    case WalletModel::TransactionBroadcastFailed:
+        msgParams.first = tr("The stealth payment was saved but not broadcast: %1. Check it in Transactions before sending again.")
+                           .arg(sendCoinsReturn.reason);
         msgParams.second = CClientUIInterface::MSG_ERROR;
         break;
     case WalletModel::AbsurdFee:

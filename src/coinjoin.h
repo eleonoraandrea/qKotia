@@ -368,17 +368,20 @@ public:
      * @param nFeeRet Output: fee
      * @param allowUnconfirmed Allow using unconfirmed coins (for multi-round mixing)
      * @param mixAmount Amount to mix (0 = use all available)
+     * @param mixedAmount Optional output: actual value placed in mixed outputs
      * @return true on success
      */
     bool CreateCoinJoinTransaction(CWallet* wallet, CAmount denomination,
-                                     CWalletTx& wtxNew, CAmount& nFeeRet, bool allowUnconfirmed = false, CAmount mixAmount = 0);
+                                     CWalletTx& wtxNew, CAmount& nFeeRet, bool allowUnconfirmed = false,
+                                     CAmount mixAmount = 0, CAmount* mixedAmount = nullptr);
 
     /**
      * Auto-mix wallet balance to target denomination
      * @param wallet Wallet
      * @param denomination Target denomination
      * @param rounds Number of rounds
-     * @param mixAmount Amount to mix (0 = use all available)
+     * @param mixAmount Total amount to mix per round (0 = use all confirmed available funds,
+     *                  reserving fees for the planned transactions)
      * @return Number of mixing transactions created
      */
     int AutoMix(CWallet* wallet, CAmount denomination, int rounds, CAmount mixAmount = 0);

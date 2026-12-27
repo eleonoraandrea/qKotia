@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>700</width>
-    <height>500</height>
+     <width>640</width>
+     <height>420</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -23,15 +23,14 @@
       </font>
      </property>
      <property name="text">
-      <string>Stealth Addresses - Anonymous Receiving</string>
+       <string>Receive with a stealth address</string>
      </property>
     </widget>
    </item>
    <item>
     <widget class="QLabel" name="descriptionLabel">
      <property name="text">
-      <string>Stealth addresses allow you to receive payments anonymously.
-Each payment uses a unique one-time address that only you can detect.</string>
+       <string>Share one address and receive each payment at a fresh destination. Stealth addresses use classical signatures; the view key stays available while locked to detect payments. Back up the full wallet after creating an address.</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
@@ -39,20 +38,33 @@ Each payment uses a unique one-time address that only you can detect.</string>
     </widget>
    </item>
    <item>
-    <widget class="QTableWidget" name="addressList">
-     <property name="editTriggers">
+     <widget class="QTableWidget" name="addressList">
+      <property name="accessibleName"><string>Stealth receiving addresses</string></property>
+      <property name="editTriggers">
       <set>QAbstractItemView::NoEditTriggers</set>
      </property>
-     <property name="alternatingRowColors">
-      <bool>true</bool>
-     </property>
+      <property name="alternatingRowColors">
+       <bool>true</bool>
+      </property>
+      <property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property>
+      <property name="selectionMode"><enum>QAbstractItemView::SingleSelection</enum></property>
+      <property name="horizontalScrollBarPolicy"><enum>Qt::ScrollBarAlwaysOff</enum></property>
     </widget>
    </item>
    <item>
-    <widget class="QLabel" name="countLabel">
-     <property name="text">
-      <string>0 addresses</string>
-     </property>
+     <widget class="QLabel" name="selectedAddressLabel">
+      <property name="text"><string>Selected &amp;address:</string></property>
+      <property name="buddy"><cstring>selectedAddress</cstring></property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QLineEdit" name="selectedAddress">
+      <property name="readOnly"><bool>true</bool></property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QLabel" name="statusLabel">
+      <property name="wordWrap"><bool>true</bool></property>
     </widget>
    </item>
    <item>
@@ -60,21 +72,14 @@ Each payment uses a unique one-time address that only you can detect.</string>
      <item>
       <widget class="QPushButton" name="newAddressButton">
        <property name="text">
-        <string>New Address</string>
+         <string>&amp;New stealth address</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QPushButton" name="copyAddressButton">
        <property name="text">
-        <string>Copy Address</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="deleteAddressButton">
-       <property name="text">
-        <string>Delete</string>
+         <string>&amp;Copy address</string>
        </property>
       </widget>
      </item>
@@ -92,10 +97,8 @@ Each payment uses a unique one-time address that only you can detect.</string>
       </spacer>
      </item>
      <item>
-      <widget class="QPushButton" name="sendButton">
-       <property name="text">
-        <string>Send to Stealth</string>
-       </property>
+       <widget class="QDialogButtonBox" name="closeButtons">
+        <property name="standardButtons"><set>QDialogButtonBox::Close</set></property>
       </widget>
      </item>
     </layout>
@@ -103,5 +106,12 @@ Each payment uses a unique one-time address that only you can detect.</string>
   </layout>
  </widget>
  <resources/>
- <connections/>
+ <connections>
+  <connection>
+   <sender>closeButtons</sender>
+   <signal>rejected()</signal>
+   <receiver>StealthAddressDialog</receiver>
+   <slot>reject()</slot>
+  </connection>
+ </connections>
 </ui>
