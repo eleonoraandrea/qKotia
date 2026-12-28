@@ -16,13 +16,13 @@ Then install [Homebrew](http://brew.sh).
 Dependencies
 ----------------------
 
-    brew install automake berkeley-db4 libtool boost miniupnpc openssl pkg-config protobuf qt libevent
+    brew install autoconf automake berkeley-db@5 libtool boost miniupnpc openssl@3 pkg-config protobuf qtbase qttools libevent
 
 In case you want to build the disk image with `make deploy` (.dmg / optional), you need RSVG
 
     brew install librsvg
 
-NOTE: Qt 6 is preferred and selected by `--with-gui=auto`; install `qt@5` only if you need the Qt 5 fallback.
+The desktop wallet requires Qt 6. Use OpenSSL 3.5 or later with ML-DSA-44.
 
 Build kotia
 ------------------------
@@ -39,7 +39,9 @@ Build kotia
     You can disable the GUI build by passing `--without-gui` to configure.
 
         ./autogen.sh
-        ./configure
+        CPPFLAGS="-I$(brew --prefix berkeley-db@5)/include" \
+          LDFLAGS="-L$(brew --prefix berkeley-db@5)/lib" \
+          ./configure --with-gui=qt6 --with-incompatible-bdb
         make
 
 3.  It is recommended to build and run the unit tests:

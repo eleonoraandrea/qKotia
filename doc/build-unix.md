@@ -99,22 +99,12 @@ ZMQ dependencies:
 Dependencies for the GUI: Ubuntu & Debian
 -----------------------------------------
 
-If you want to build kotia-Qt, install Qt development packages. Qt 6 is preferred;
-`--with-gui=auto` falls back to Qt 5 when Qt 6 is unavailable. Qt 4 remains a legacy
-option; pass `--with-gui=qt4` to select it explicitly.
-To build without GUI pass `--without-gui`.
+The desktop wallet requires Qt 6. Pass `--with-gui=qt6` to require the
+desktop build, or `--without-gui` to build the node and command-line tools only.
 
 To build with Qt 6 on Ubuntu & Debian:
 
     sudo apt-get install qt6-base-dev qt6-tools-dev qt6-tools-dev-tools libprotobuf-dev protobuf-compiler
-
-Qt 5 fallback packages:
-
-    sudo apt-get install libqt5gui5 libqt5core5a libqt5dbus5 qttools5-dev qttools5-dev-tools libprotobuf-dev protobuf-compiler
-
-Alternatively, to build with Qt 4:
-
-    sudo apt-get install libqt4-dev libprotobuf-dev protobuf-compiler
 
 libqrencode (optional) can be installed with:
 
@@ -136,10 +126,6 @@ Optional:
 To build with Qt 6 on Fedora:
 
     sudo dnf install qt6-qttools-devel qt6-qtbase-devel protobuf-devel
-
-Qt 5 fallback packages:
-
-    sudo dnf install qt5-qttools-devel qt5-qtbase-devel protobuf-devel
 
 libqrencode (optional) can be installed with:
 

@@ -40,3 +40,39 @@ To build executables for Windows 64-bit:
 
 For further documentation on the depends system see [README.md](../depends/README.md) in the depends directory.
 
+Qt6 x64 installer
+-----------------
+
+The commands above describe the inherited toolchain. For qKotia, replace the
+legacy OpenSSL from `depends` with a MinGW-w64 build of OpenSSL 3.5 or later.
+The Qt6 installer uses shared Qt6 for Windows x64, with matching native Qt6
+tools (`moc`, `uic`, `rcc`, and `lrelease`) and a native `protoc` matching the
+target Protobuf library. Use a single compatible MinGW-w64 ABI for the target
+libraries and supply their paths in `CPPFLAGS`, `LDFLAGS`, and the configure
+options.
+
+From an out-of-tree build directory, with those paths set:
+
+```sh
+"$source/configure" --host=x86_64-w64-mingw32 --with-gui=qt6 \
+  --with-qtdbus=no --with-qt-incdir="$qt6_headers" \
+  --with-qt-libdir="$qt6_libs" --with-qt-bindir="$native_qt_tools" \
+  --with-boost="$mingw_deps" --with-boost-libdir="$mingw_deps/lib" \
+  --with-incompatible-bdb --disable-tests --disable-bench
+make LIBTOOL_APP_LDFLAGS=
+```
+
+Stage the built executables and consensus DLL. When Libtool produces wrappers
+in `src/` and `src/qt/`, take the real binaries from their `.libs/`
+subdirectories. Add the Windows runtime DLLs and Qt plugins listed in
+[`share/qkotia-win64.nsi`](../share/qkotia-win64.nsi), build information and
+dependency license notices. `qt.conf` must set `Plugins = plugins` in the
+`[Paths]` section. Check the PE imports for each staged executable, DLL and
+plugin to catch missing transitive dependencies before packaging.
+
+With NSIS 3.10 or later and absolute `payload` and `output` paths:
+
+```sh
+makensis "-DPAYLOAD=$payload" "-DOUTPUT=$output" "$source/share/qkotia-win64.nsi"
+```
+

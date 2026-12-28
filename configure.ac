@@ -356,7 +356,7 @@ case $host in
 
          openssl_prefix=`$BREW --prefix openssl 2>/dev/null`
          bdb_prefix=`$BREW --prefix berkeley-db62 2>/dev/null`
-         qt5_prefix=`$BREW --prefix qt5 2>/dev/null`
+         qt6_prefix=`$BREW --prefix qtbase 2>/dev/null`
          if test x$openssl_prefix != x; then
            PKG_CONFIG_PATH="$openssl_prefix/lib/pkgconfig:$PKG_CONFIG_PATH"
            export PKG_CONFIG_PATH
@@ -365,8 +365,8 @@ case $host in
            CPPFLAGS="$CPPFLAGS -I$bdb_prefix/include"
            LIBS="$LIBS -L$bdb_prefix/lib"
          fi
-         if test x$qt5_prefix != x; then
-           PKG_CONFIG_PATH="$qt5_prefix/lib/pkgconfig:$PKG_CONFIG_PATH"
+         if test x$qt6_prefix != x; then
+           PKG_CONFIG_PATH="$qt6_prefix/lib/pkgconfig:$PKG_CONFIG_PATH"
            export PKG_CONFIG_PATH
          fi
        fi
@@ -644,6 +644,7 @@ if test x$bitcoin_enable_qt = xyes && test x$bitcoin_qt_got_major_vers = x6; the
   AC_LANG_POP([C++])
   CXXFLAGS="$ac_save_CXXFLAGS -std=c++17"
   CXXCPP="$ac_save_CXXCPP -std=c++17"
+  OBJCXXFLAGS="$OBJCXXFLAGS -std=c++17"
 fi
 
 AM_CONDITIONAL([HAVE_QT_LRELEASE], [test x$LRELEASE != x])

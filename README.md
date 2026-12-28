@@ -97,7 +97,7 @@ per-denomination progress, live status, stop button). **RPC**:
 
 ### 2.0.27 wallet improvements
 
-- **Qt6 GUI**: build/configure updated for Qt6 (`--with-gui=qt6`, auto-detect Qt6 first) with Qt5 fallback.
+- **Qt6 GUI**: desktop builds use Qt6 (`--with-gui=qt6`). Use `--without-gui` for headless builds.
 - **Refined desktop wallet**: dark Quantum Fusion theme with branded
   navigation bar, prominent balance card, Q status and staking cards,
   redesigned Receive/Send/Transactions/CoinJoin pages, readable empty and
@@ -184,7 +184,7 @@ per-denomination progress, live status, stop button). **RPC**:
 
 ---
 
-## Previous release packages and GitHub Releases
+## Downloads and GitHub Releases
 
 The binary packages are published as GitHub Releases in the repository
 [`eleonoraandrea/qKotia`](https://github.com/eleonoraandrea/qKotia/releases).
@@ -192,7 +192,8 @@ They remain experimental candidates, not production releases.
 
 | Release tag | Content |
 |---|---|
-| [`v2.0.27-candidate-scrypt-hashrate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-scrypt-hashrate) | Newest candidate: corrected Scrypt hashrate estimate at reactivation, with nine rebuilt Linux, Windows and macOS packages. See the [release notes](doc/release-notes-scrypt-hashrate.md). |
+| [`v2.0.27-candidate-qt6`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-qt6) | Qt6 desktop downloads and headless tools. Includes the Windows x64 installer tested under Wine. See the [release notes](doc/release-notes-qt6.md). |
+| [`v2.0.27-candidate-scrypt-hashrate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-scrypt-hashrate) | Previous candidate: corrected Scrypt hashrate estimate at reactivation. See the [release notes](doc/release-notes-scrypt-hashrate.md). |
 | [`v2.0.27-candidate-stealth-coinjoin-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-stealth-coinjoin-multiplatform) | Stealth address derivation/scanning/migration/RPC/Qt fixes, CoinJoin AutoMix/UI/RPC improvements and tests, Linux headless/Qt5/Qt6, Windows headless/Qt5 and macOS x86_64/arm64 headless/Qt5 builds |
 | [`v2.0.27-candidate-wallet-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet-multiplatform) | Previous candidate: BIP39 seed/multisig wallet creation, immediate Q address creation, PoW/PoS/miner/wallet fixes, Qt6 completion, Linux headless/Qt5/Qt6 and Windows/macOS headless builds |
 | [`v2.0.27-candidate-q-immediate-wallet`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-q-immediate-wallet) | Previous candidate: Q rule active from genesis, redesigned wallet UI, explicit Q address creation in Receive; Linux Qt5/Qt6 and Windows/macOS headless cross builds |
@@ -215,15 +216,15 @@ for exactly which tests and platforms were verified.
 ```bash
 ./autogen.sh
 mkdir -p build && cd build
-../configure --with-gui=auto
+../configure --with-gui=qt6
 make -j$(nproc)
 ```
 
-`--with-gui=auto` tries Qt6 first and falls back to Qt5; use `--with-gui=qt6`
-to require Qt6 with no fallback. Other options: `--without-gui` (node only) ·
+`--with-gui=auto` enables the GUI when Qt6 is available. `--with-gui=qt6`
+requires Qt6. Other options: `--without-gui` (node only) ·
 `--disable-tests` · `--with-incompatible-bdb` (BDB 5.3+) · `--disable-bench`
 
-Native dependencies: C++17-capable compiler + Qt6 (Qt5 fallback), matching
+Native dependencies: C++17-capable compiler + Qt6 for the GUI, matching
 Boost headers and libraries, **OpenSSL 3.5+ with ML-DSA-44**, libevent, Berkeley DB 5.3
 (`libdb5.3++-dev`), miniupnpc (optional). Qt Linguist tools (`lrelease`) are
 used to rebuild translation `.qm` files when present; if missing, the build

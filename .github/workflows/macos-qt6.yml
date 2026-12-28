@@ -1,0 +1,112 @@
+name: macOS Qt6 candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+        with:
+          version: '6.10.2'
+          host: mac
+          target: desktop
+          arch: clang_64
+      - name: Install build dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install autoconf automake libtool pkgconf boost berkeley-db@5 openssl@3 libevent protobuf@29 miniupnpc zeromq qrencode
+      - name: Compile the Qt6 wallet
+        run: |
+          set -euo pipefail
+          bdb=$(brew --prefix berkeley-db@5)
+          boost=$(brew --prefix boost)
+          protobuf=$(brew --prefix protobuf@29)
+          openssl=$(brew --prefix openssl@3)
+          export PATH="$protobuf/bin:$PATH"
+          export PKG_CONFIG_PATH="$protobuf/lib/pkgconfig:$openssl/lib/pkgconfig"
+          export CPPFLAGS="-I$bdb/include"
+          export LDFLAGS="-L$bdb/lib -Wl,-rpath,$QT_ROOT_DIR/lib"
+          export QT6_LIBS="-F$QT_ROOT_DIR/lib -framework QtWidgets -framework QtGui -framework QtNetwork -framework QtCore"
+          for module in QtWidgets QtGui QtNetwork QtCore; do
+            QT6_CFLAGS="${QT6_CFLAGS:-} -I$QT_ROOT_DIR/lib/$module.framework/Headers"
+          done
+          export QT6_CFLAGS
+          export LRELEASE="$QT_ROOT_DIR/bin/lrelease"
+          ./autogen.sh
+          mkdir build
+          cd build
+          ../configure --with-gui=qt6 --with-qtdbus=no --with-qt-bindir="$QT_ROOT_DIR/libexec" \
+            --with-boost="$boost" --with-incompatible-bdb --disable-tests --disable-bench \
+            CXXFLAGS='-O2 -g0 -std=c++17 -D_LIBCPP_ENABLE_CXX17_REMOVED_RANDOM_SHUFFLE'
+          make -j"$(sysctl -n hw.ncpu)"
+          make appbundle
+      - name: Bundle dependencies and run the installed wallet
+        shell: bash
+        env:
+          PACKAGE_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          cd build
+          bundle=kotia-Qt.app
+          executable="$bundle/Contents/MacOS/kotia-Qt"
+          "$QT_ROOT_DIR/bin/macdeployqt" "$bundle" -always-overwrite
+          test -d "$bundle/Contents/Frameworks/QtCore.framework"
+          test -f "$bundle/Contents/PlugIns/platforms/libqcocoa.dylib"
+          while IFS= read -r -d '' binary; do
+            if ! file -b "$binary" | grep -q '^Mach-O'; then continue; fi
+            if otool -L "$binary" | tail -n +2 | grep -E '^[[:space:]]+/(opt/homebrew|usr/local|Users)/'; then
+              printf 'Unbundled dynamic library in %s\n' "$binary" >&2
+              exit 1
+            fi
+          done < <(find "$bundle" -type f -print0)
+
+          test "$(uname -m)" = "$PACKAGE_ARCH"
+          codesign --force --deep --sign - "$bundle"
+          data=$(mktemp -d)
+          printf 'rpcuser=qt6-check\nrpcpassword=%s\nrpcport=23985\n' "$(openssl rand -hex 24)" > "$data/kotia.conf"
+          "$executable" -regtest -connect=0 -listen=0 -server=1 -keypool=3 \
+            "-datadir=$data" > "$data/wallet-output.log" 2>&1 &
+          wallet_pid=$!
+          trap 'kill "$wallet_pid" 2>/dev/null || true; tail -80 "$data/wallet-output.log"; tail -80 "$data/regtest/debug.log" || true' EXIT
+          cli=(./src/kotia-cli -regtest "-datadir=$data")
+          ready=false
+          for ((attempt=0; attempt<60; attempt++)); do
+            kill -0 "$wallet_pid"
+            if "${cli[@]}" getblockchaininfo > "$data/chain.json" 2>/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+          jq -e '.chain == "regtest"' "$data/chain.json"
+          address=$("${cli[@]}" getnewpqaddress)
+          "${cli[@]}" validateaddress "$address" | jq -e '.ismine and .ispq'
+          "${cli[@]}" stop
+          wait "$wallet_pid"
+          grep 'Shutdown: done' "$data/regtest/debug.log"
+          trap - EXIT
+
+          cp ../COPYING COPYING.txt
+          cp ../doc/release-notes-qt6.md RELEASE-NOTES.md
+          tar -czf "qKotia-2.0.27-macos-$PACKAGE_ARCH-qt6.tar.gz" "$bundle" COPYING.txt RELEASE-NOTES.md
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-${{ matrix.arch }}-qt6
+          path: build/qKotia-2.0.27-macos-${{ matrix.arch }}-qt6.tar.gz
+          if-no-files-found: error
