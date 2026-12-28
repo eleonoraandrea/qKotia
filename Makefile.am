@@ -43,6 +43,7 @@ BIN_CHECKS=$(top_srcdir)/contrib/devtools/symbol-check.py \
            $(top_srcdir)/contrib/devtools/security-check.py
 
 WINDOWS_PACKAGING = $(top_srcdir)/share/pixmaps/bitcoin.ico \
+  $(top_srcdir)/contrib/devtools/check-win64.py \
   $(top_srcdir)/share/qkotia-win64.nsi \
   $(top_srcdir)/share/pixmaps/nsis-header.bmp \
   $(top_srcdir)/share/pixmaps/nsis-wizard.bmp \
@@ -67,6 +68,7 @@ $(BITCOIN_WIN_INSTALLER): FORCE
 	@test "$(WINDOWS_BITS)" = 64 || { echo "The Qt6 installer requires a Windows x64 build."; exit 1; }
 	@test -n "$(WINDOWS_PAYLOAD)" && test -d "$(WINDOWS_PAYLOAD)" || \
 	  { echo "Set WINDOWS_PAYLOAD to the absolute path of the staged Qt6 runtime; see doc/build-windows.md."; exit 1; }
+	python3 "$(abs_top_srcdir)/contrib/devtools/check-win64.py" "$(WINDOWS_PAYLOAD)"
 	$(MAKENSIS) -V2 "-DOUTPUT=$(abs_top_builddir)/$@" "-DPAYLOAD=$(WINDOWS_PAYLOAD)" "$(abs_top_srcdir)/share/qkotia-win64.nsi"
 endif
 

@@ -192,7 +192,8 @@ They remain experimental candidates, not production releases.
 
 | Release tag | Content |
 |---|---|
-| [`v2.0.27-candidate-qt6`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-qt6) | Qt6 desktop downloads and headless tools. Includes the Windows x64 installer tested under Wine. See the [release notes](doc/release-notes-qt6.md). |
+| [`v2.0.27-candidate-qt6-r2`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-qt6-r2) | Qt6 candidate R2: rebuilt Windows x64 installer and updated multi-platform archive. Tested under Wine; native Windows validation pending. |
+| [`v2.0.27-candidate-qt6`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-qt6) | Qt6 desktop downloads and headless tools. **Avoid the original Windows installer**: incompatible MinGW runtime. See the [release notes](doc/release-notes-qt6.md). |
 | [`v2.0.27-candidate-scrypt-hashrate`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-scrypt-hashrate) | Previous candidate: corrected Scrypt hashrate estimate at reactivation. See the [release notes](doc/release-notes-scrypt-hashrate.md). |
 | [`v2.0.27-candidate-stealth-coinjoin-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-stealth-coinjoin-multiplatform) | Stealth address derivation/scanning/migration/RPC/Qt fixes, CoinJoin AutoMix/UI/RPC improvements and tests, Linux headless/Qt5/Qt6, Windows headless/Qt5 and macOS x86_64/arm64 headless/Qt5 builds |
 | [`v2.0.27-candidate-wallet-multiplatform`](https://github.com/eleonoraandrea/qKotia/releases/tag/v2.0.27-candidate-wallet-multiplatform) | Previous candidate: BIP39 seed/multisig wallet creation, immediate Q address creation, PoW/PoS/miner/wallet fixes, Qt6 completion, Linux headless/Qt5/Qt6 and Windows/macOS headless builds |

@@ -645,6 +645,11 @@ if test x$bitcoin_enable_qt = xyes && test x$bitcoin_qt_got_major_vers = x6; the
   CXXFLAGS="$ac_save_CXXFLAGS -std=c++17"
   CXXCPP="$ac_save_CXXCPP -std=c++17"
   OBJCXXFLAGS="$OBJCXXFLAGS -std=c++17"
+  if test x$TARGET_OS = xwindows; then
+    dnl Qt6 uses shared DLLs. Keep the application's MinGW libstdc++
+    dnl with its compiler; the Qt SDK runtime may lack GCC 13 imports.
+    LIBTOOL_APP_LDFLAGS="-Wc,-static-libstdc++"
+  fi
 fi
 
 AM_CONDITIONAL([HAVE_QT_LRELEASE], [test x$LRELEASE != x])

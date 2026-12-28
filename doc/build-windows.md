@@ -59,22 +59,47 @@ From an out-of-tree build directory, with those paths set:
   --with-qt-libdir="$qt6_libs" --with-qt-bindir="$native_qt_tools" \
   --with-boost="$mingw_deps" --with-boost-libdir="$mingw_deps/lib" \
   --with-incompatible-bdb --disable-tests --disable-bench
-make LIBTOOL_APP_LDFLAGS=
+make
 ```
+
+Use a clean build directory after changing compiler or linker flags. Qt6 Windows
+builds pass `-static-libstdc++` through Libtool to the four programs. Do not
+override `LIBTOOL_APP_LDFLAGS` with an empty value: GCC 13 objects can then
+import `_ZSt21ios_base_library_initv`, absent from the MSYS2 GCC 15.2 runtime.
+Keep the SDK runtime DLLs for Qt and its plugins. Substituting GCC 13's DLL
+would leave Qt6Core, qwindows and ICU without `__cxa_call_terminate`.
 
 Stage the built executables and consensus DLL. When Libtool produces wrappers
 in `src/` and `src/qt/`, take the real binaries from their `.libs/`
 subdirectories. Add the Windows runtime DLLs and Qt plugins listed in
 [`share/qkotia-win64.nsi`](../share/qkotia-win64.nsi), build information and
 dependency license notices. `qt.conf` must set `Plugins = plugins` in the
-`[Paths]` section. Check the PE imports for each staged executable, DLL and
-plugin to catch missing transitive dependencies before packaging.
+`[Paths]` section. Install `pefile==2024.8.26` in the active Python 3.9+
+environment. `make deploy` checks the NSIS file list, x64 architecture, and
+named and ordinal imports against bundled exports before invoking NSIS.
+Windows system libraries and runtime plugin loading still need native testing.
 
 With NSIS 3.10 or later and absolute `payload` and `output` paths:
 
 ```sh
 make deploy "WINDOWS_PAYLOAD=$payload"
 # Or specify a different output filename:
+python3 "$source/contrib/devtools/check-win64.py" "$payload"
 makensis "-DPAYLOAD=$payload" "-DOUTPUT=$output" "$source/share/qkotia-win64.nsi"
 ```
+
+On an offline Windows 10 x64 VM, install into a fresh directory, then run
+from the source root in PowerShell with Python 3:
+
+```powershell
+$app = "$env:LOCALAPPDATA\Programs\qKotia"
+$env:BITCOIND = "$app\kotiad.exe"
+python qa/rpc-tests/pq-payments.py --srcdir="$app"
+```
+
+The test uses temporary Regtest wallets. Check GUI startup separately with
+`kotia-qt.exe -regtest -connect=0 -listen=0 -staking=0 -datadir=<empty-directory>`.
+For `generatetoaddress`, `maxtries` covers the entire request. Check the
+returned array length and chain tip after the RPC completes; an intermediate
+height alone does not establish that mining stopped.
 
