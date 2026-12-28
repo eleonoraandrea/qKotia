@@ -73,6 +73,8 @@ plugin to catch missing transitive dependencies before packaging.
 With NSIS 3.10 or later and absolute `payload` and `output` paths:
 
 ```sh
+make deploy "WINDOWS_PAYLOAD=$payload"
+# Or specify a different output filename:
 makensis "-DPAYLOAD=$payload" "-DOUTPUT=$output" "$source/share/qkotia-win64.nsi"
 ```
 

@@ -444,7 +444,8 @@ translate: $(srcdir)/qt/bitcoinstrings.cpp $(QT_FORMS_UI) $(QT_FORMS_UI) $(BITCO
 	@test -n $(LUPDATE) || echo "lupdate is required for updating translations"
 	$(AM_V_GEN) QT_SELECT=$(QT_SELECT) $(LUPDATE) $^ -locations relative -no-obsolete -ts $(srcdir)/qt/locale/bitcoin_en.ts
 
-$(QT_QRC_LOCALE_CPP): $(QT_QRC_LOCALE) $(QT_LOCALE_DEPS)
+# Use zlib regardless of the host rcc's default. The target Qt may lack Zstd.
+$(QT_QRC_LOCALE_CPP): $(QT_QRC_LOCALE) $(QT_LOCALE_DEPS) $(srcdir)/Makefile.qt.include
 	@test -f $(RCC)
 	@$(MKDIR_P) $(@D)/locale
 	@if test -n "$(LRELEASE)"; then \
@@ -455,19 +456,19 @@ $(QT_QRC_LOCALE_CPP): $(QT_QRC_LOCALE) $(QT_LOCALE_DEPS)
 	    fi; \
 	  done; \
 	  cp -f $< $(@D)/temp_$(<F); \
-	  QT_SELECT=$(QT_SELECT) $(RCC) -name bitcoin_locale $(@D)/temp_$(<F) | \
+	  QT_SELECT=$(QT_SELECT) $(RCC) -compress-algo zlib -name bitcoin_locale $(@D)/temp_$(<F) | \
 	    $(SED) -e '/^\*\*.*Created:/d' -e '/^\*\*.*by:/d' > $@; \
 	  rm -f $(@D)/temp_$(<F); \
 	else \
 	  printf '%s\n' '<RCC><qresource prefix="/translations"></qresource></RCC>' > $(@D)/temp_empty_locale.qrc; \
-	  QT_SELECT=$(QT_SELECT) $(RCC) -name bitcoin_locale $(@D)/temp_empty_locale.qrc | \
+	  QT_SELECT=$(QT_SELECT) $(RCC) -compress-algo zlib -name bitcoin_locale $(@D)/temp_empty_locale.qrc | \
 	    $(SED) -e '/^\*\*.*Created:/d' -e '/^\*\*.*by:/d' > $@; \
 	  rm -f $(@D)/temp_empty_locale.qrc; \
 	fi
 
-$(QT_QRC_CPP): $(QT_QRC) $(QT_FORMS_H) $(RES_ICONS) $(RES_IMAGES) $(RES_MOVIES) $(PROTOBUF_H)
+$(QT_QRC_CPP): $(QT_QRC) $(QT_FORMS_H) $(RES_ICONS) $(RES_IMAGES) $(RES_MOVIES) $(PROTOBUF_H) $(srcdir)/Makefile.qt.include
 	@test -f $(RCC)
-	$(AM_V_GEN) QT_SELECT=$(QT_SELECT) $(RCC) -name bitcoin $< | \
+	$(AM_V_GEN) QT_SELECT=$(QT_SELECT) $(RCC) -compress-algo zlib -name bitcoin $< | \
 	  $(SED) -e '/^\*\*.*Created:/d' -e '/^\*\*.*by:/d' > $@
 
 CLEAN_QT = $(nodist_qt_libbitcoinqt_a_SOURCES) $(QT_QM) $(QT_FORMS_H) qt/*.gcda qt/*.gcno
