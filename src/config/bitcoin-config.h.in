@@ -326,21 +326,6 @@
    your system. */
 #undef PTHREAD_CREATE_JOINABLE
 
-/* Define this symbol if the qt platform is cocoa */
-#undef QT_QPA_PLATFORM_COCOA
-
-/* Define this symbol if the minimal qt platform exists */
-#undef QT_QPA_PLATFORM_MINIMAL
-
-/* Define this symbol if the qt platform is windows */
-#undef QT_QPA_PLATFORM_WINDOWS
-
-/* Define this symbol if the qt platform is xcb */
-#undef QT_QPA_PLATFORM_XCB
-
-/* Define this symbol if qt plugins are static */
-#undef QT_STATICPLUGIN
-
 /* Define to 1 if all of the C89 standard headers exist (not just the ones
    required in a freestanding environment). This macro is provided for
    backward compatibility; new code need not use it. */
