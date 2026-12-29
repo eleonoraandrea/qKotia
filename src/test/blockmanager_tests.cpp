@@ -15,7 +15,11 @@
 
 #include <boost/test/unit_test.hpp>
 #include <test/util/logging.h>
+#include <test/util/random.h>
 #include <test/util/setup_common.h>
+
+#include <utility>
+#include <vector>
 
 using node::BLOCK_SERIALIZATION_HEADER_SIZE;
 using node::BlockManager;
@@ -199,6 +203,47 @@ BOOST_AUTO_TEST_CASE(blockmanager_flush_block_file)
     // Block 2 was not overwritten:
     blockman.ReadBlockFromDisk(read_block, pos2);
     BOOST_CHECK_EQUAL(read_block.nVersion, 2);
+}
+
+BOOST_AUTO_TEST_CASE(blockmanager_read_back)
+{
+    KernelNotifications notifications{*Assert(m_node.shutdown), m_node.exit_status, *Assert(m_node.warnings)};
+    const BlockManager::Options blockman_opts{
+        .chainparams = Params(),
+        .blocks_dir = m_args.GetBlocksDirPath(),
+        .notifications = notifications,
+    };
+    BlockManager blockman{*Assert(m_node.shutdown), blockman_opts};
+    std::vector<std::pair<FlatFilePos, std::vector<uint8_t>>> saved;
+
+    // Save a block, and read it and all blocks before it, from the file that is still open for writing
+    // and through another handle to the file.
+    const auto save_and_read = [&] {
+        CBlock block;
+        block.nVersion = saved.size() + 1;
+        block.vchBlockSig = g_insecure_rand_ctx.randbytes(InsecureRandRange(5000));
+        std::vector<uint8_t> data;
+        VectorWriter{SER_DISK, data, 0, TX_WITH_WITNESS(block)};
+        saved.emplace_back(blockman.SaveBlockToDisk(block, /*nHeight=*/saved.size()), data);
+
+        for (const auto& [pos, expected] : saved) {
+            std::vector<uint8_t> found;
+            BOOST_REQUIRE(blockman.ReadRawBlockFromDisk(found, pos));
+            BOOST_REQUIRE(found == expected);
+
+            found.assign(expected.size(), 0);
+            CAutoFile file{blockman.OpenBlockFile(pos, /*fReadOnly=*/true)};
+            file.read(MakeWritableByteSpan(found));
+            BOOST_REQUIRE(found == expected);
+        }
+    };
+    for (int i = 0; i < 20; ++i) save_and_read();
+    BOOST_CHECK_EQUAL(saved.back().first.nFile, 0);
+
+    // The file is full: it is closed, and the next blocks go to a new one.
+    blockman.GetBlockFileInfo(0)->nSize = MAX_BLOCKFILE_SIZE;
+    for (int i = 0; i < 5; ++i) save_and_read();
+    BOOST_CHECK_EQUAL(saved.back().first.nFile, 1);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

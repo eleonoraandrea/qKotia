@@ -515,31 +515,24 @@ CBlockFileInfo* BlockManager::GetBlockFileInfo(size_t n)
 
 bool BlockManager::UndoWriteToDisk(const CBlockUndo& blockundo, FlatFilePos& pos, const uint256& hashBlock) const
 {
-    // Open history file to append
-    CAutoFile fileout{OpenUndoFile(pos)};
-    if (fileout.IsNull()) {
-        LogError("%s: OpenUndoFile failed\n", __func__);
-        return false;
-    }
-
-    // Write index header
-    unsigned int nSize = GetSerializeSize(blockundo);
-    fileout << GetParams().MessageStart() << nSize;
-
-    // Write undo data
-    long fileOutPos = fileout.tell();
-    if (fileOutPos < 0) {
-        LogError("%s: ftell failed\n", __func__);
-        return false;
-    }
-    pos.nPos = (unsigned int)fileOutPos;
-    fileout << blockundo;
-
-    // calculate & write checksum
+    // Calculate checksum
     HashWriter hasher{};
     hasher << hashBlock;
     hasher << blockundo;
-    fileout << hasher.GetHash();
+
+    // Index header, undo data and checksum
+    const unsigned int nSize = GetSerializeSize(blockundo);
+    DataStream data{};
+    data.reserve(BLOCK_SERIALIZATION_HEADER_SIZE + nSize + uint256::size());
+    data << GetParams().MessageStart() << nSize << blockundo << hasher.GetHash();
+    util::Xor(data, m_xor_key, pos.nPos);
+
+    // Append to history file
+    if (!m_open_undo_file.Write(pos, data)) {
+        LogError("%s: writing failed at %s\n", __func__, pos.ToString());
+        return false;
+    }
+    pos.nPos += BLOCK_SERIALIZATION_HEADER_SIZE;
 
     return true;
 }
@@ -578,6 +571,7 @@ bool BlockManager::UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex& in
 
 bool BlockManager::FlushUndoFile(int block_file, bool finalize)
 {
+    m_open_undo_file.Close();
     FlatFilePos undo_pos_old(block_file, m_blockfile_info[block_file].nUndoSize);
     if (!m_undo_file_seq.Flush(undo_pos_old, finalize)) {
         m_opts.notifications.flushError(_("Flushing undo file to disk failed. This is likely the result of an I/O error."));
@@ -600,6 +594,7 @@ bool BlockManager::FlushBlockFile(int blockfile_num, bool fFinalize, bool finali
     }
     assert(static_cast<int>(m_blockfile_info.size()) > blockfile_num);
 
+    m_open_block_file.Close();
     FlatFilePos block_pos_old(blockfile_num, m_blockfile_info[blockfile_num].nSize);
     if (!m_block_file_seq.Flush(block_pos_old, fFinalize)) {
         m_opts.notifications.flushError(_("Flushing block file to disk failed. This is likely the result of an I/O error."));
@@ -788,25 +783,19 @@ bool BlockManager::FindUndoPos(BlockValidationState& state, int nFile, FlatFileP
 
 bool BlockManager::WriteBlockToDisk(const CBlock& block, FlatFilePos& pos) const
 {
-    // Open history file to append
-    CAutoFile fileout{OpenBlockFile(pos)};
-    if (fileout.IsNull()) {
-        LogError("%s: OpenBlockFile failed\n", __func__);
+    // Index header and block
+    const unsigned int nSize = GetSerializeSize(TX_WITH_WITNESS(block));
+    DataStream data{};
+    data.reserve(BLOCK_SERIALIZATION_HEADER_SIZE + nSize);
+    data << GetParams().MessageStart() << nSize << TX_WITH_WITNESS(block);
+    util::Xor(data, m_xor_key, pos.nPos);
+
+    // Append to history file
+    if (!m_open_block_file.Write(pos, data)) {
+        LogError("%s: writing failed at %s\n", __func__, pos.ToString());
         return false;
     }
-
-    // Write index header
-    unsigned int nSize = GetSerializeSize(TX_WITH_WITNESS(block));
-    fileout << GetParams().MessageStart() << nSize;
-
-    // Write block
-    long fileOutPos = fileout.tell();
-    if (fileOutPos < 0) {
-        LogError("%s: ftell failed\n", __func__);
-        return false;
-    }
-    pos.nPos = (unsigned int)fileOutPos;
-    fileout << TX_WITH_WITNESS(block);
+    pos.nPos += BLOCK_SERIALIZATION_HEADER_SIZE;
 
     return true;
 }
@@ -857,16 +846,13 @@ bool BlockManager::ReadBlockFromDisk(CBlock& block, const FlatFilePos& pos) cons
 {
     block.SetNull();
 
-    // Open history file to read
-    CAutoFile filein{OpenBlockFile(pos, true)};
-    if (filein.IsNull()) {
-        LogError("%s: OpenBlockFile failed for %s\n", __func__, pos.ToString());
+    // Read block
+    std::vector<uint8_t> block_data;
+    if (!ReadRawBlockFromDisk(block_data, pos)) {
         return false;
     }
-
-    // Read block
     try {
-        filein >> TX_WITH_WITNESS(block);
+        SpanReader{block_data} >> TX_WITH_WITNESS(block);
     } catch (const std::exception& e) {
         LogError("%s: Deserialize or I/O error - %s at %s\n", __func__, e.what(), pos.ToString());
         return false;
@@ -903,6 +889,24 @@ bool BlockManager::ReadBlockFromDisk(CBlock& block, const CBlockIndex& index) co
     return true;
 }
 
+bool BlockManager::ReadRawBlockFromOpenFile(std::vector<uint8_t>& block, const FlatFilePos& header_pos) const
+{
+    std::array<uint8_t, BLOCK_SERIALIZATION_HEADER_SIZE> header;
+    if (!m_open_block_file.Read(header_pos, MakeWritableByteSpan(header))) return false;
+    util::Xor(MakeWritableByteSpan(header), m_xor_key, header_pos.nPos);
+
+    MessageStartChars blk_start;
+    unsigned int blk_size;
+    SpanReader{header} >> blk_start >> blk_size;
+    if (blk_start != GetParams().MessageStart() || blk_size > MAX_SIZE) return false;
+
+    const FlatFilePos pos(header_pos.nFile, header_pos.nPos + BLOCK_SERIALIZATION_HEADER_SIZE);
+    block.resize(blk_size);
+    if (!m_open_block_file.Read(pos, MakeWritableByteSpan(block))) return false;
+    util::Xor(MakeWritableByteSpan(block), m_xor_key, pos.nPos);
+    return true;
+}
+
 bool BlockManager::ReadRawBlockFromDisk(std::vector<uint8_t>& block, const FlatFilePos& pos) const
 {
     FlatFilePos hpos = pos;
@@ -913,6 +917,7 @@ bool BlockManager::ReadRawBlockFromDisk(std::vector<uint8_t>& block, const FlatF
         return false;
     }
     hpos.nPos -= 8; // Seek back 8 bytes for meta header
+    if (ReadRawBlockFromOpenFile(block, hpos)) return true;
     CAutoFile filein{OpenBlockFile(hpos, true)};
     if (filein.IsNull()) {
         LogError("%s: OpenBlockFile failed for %s\n", __func__, pos.ToString());

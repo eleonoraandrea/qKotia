@@ -3,12 +3,14 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <cerrno>
 #include <stdexcept>
 
 #include <flatfile.h>
 #include <logging.h>
 #include <tinyformat.h>
 #include <util/fs_helpers.h>
+#include <util/syserror.h>
 
 FlatFileSeq::FlatFileSeq(fs::path dir, const char* prefix, size_t chunk_size) :
     m_dir(std::move(dir)),
@@ -99,4 +101,54 @@ bool FlatFileSeq::Flush(const FlatFilePos& pos, bool finalize) const
 
     fclose(file);
     return true;
+}
+
+bool OpenFlatFile::WriteData(unsigned int offset, Span<const std::byte> data)
+{
+    AssertLockHeld(m_mutex);
+    // After the flush nothing is left in the buffer of this handle
+    return fseek(m_file, offset, SEEK_SET) == 0 &&
+           fwrite(data.data(), 1, data.size(), m_file) == data.size() &&
+           fflush(m_file) == 0;
+}
+
+void OpenFlatFile::CloseFile()
+{
+    AssertLockHeld(m_mutex);
+    if (m_file) fclose(m_file);
+    m_file = nullptr;
+    m_file_num = -1;
+}
+
+bool OpenFlatFile::Write(const FlatFilePos& pos, Span<const std::byte> data)
+{
+    LOCK(m_mutex);
+    if (m_file && m_file_num == pos.nFile && WriteData(pos.nPos, data)) return true;
+
+    // Another file is wanted, or the open one is of no use any more, for example because its drive was
+    // gone for a moment. Open it (again) and write everything to the same position.
+    CloseFile();
+    m_file = m_seq.Open(FlatFilePos(pos.nFile, 0));
+    if (!m_file) return false;
+    m_file_num = pos.nFile;
+    if (WriteData(pos.nPos, data)) return true;
+
+    LogError("%s: writing to file %d failed: %s\n", __func__, pos.nFile, SysErrorString(errno));
+    CloseFile();
+    return false;
+}
+
+bool OpenFlatFile::Read(const FlatFilePos& pos, Span<std::byte> data)
+{
+    LOCK(m_mutex);
+    if (!m_file || m_file_num != pos.nFile) return false;
+    if (fseek(m_file, pos.nPos, SEEK_SET) == 0 && fread(data.data(), 1, data.size(), m_file) == data.size()) return true;
+    CloseFile();
+    return false;
+}
+
+void OpenFlatFile::Close()
+{
+    LOCK(m_mutex);
+    CloseFile();
 }

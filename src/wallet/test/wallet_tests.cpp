@@ -182,6 +182,8 @@ BOOST_FIXTURE_TEST_CASE(scan_for_wallet_transactions, TestChain100Setup)
 
     // blackcoin: unlink the remaining block file directly to simulate missing/corrupted block data.
     {
+        // Kotia: the block file that was written last stays open until it is flushed
+        m_node.chainman->ActiveChainstate().ForceFlushStateToDisk();
         const FlatFilePos new_pos = WITH_LOCK(cs_main, return newTip->GetBlockPos());
         BOOST_REQUIRE(fs::remove(Assert(m_node.chainman)->m_blockman.GetBlockPosFilename(new_pos)));
     }

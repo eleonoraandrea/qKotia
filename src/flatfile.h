@@ -6,9 +6,12 @@
 #ifndef BITCOIN_FLATFILE_H
 #define BITCOIN_FLATFILE_H
 
+#include <cstdio>
 #include <string>
 
 #include <serialize.h>
+#include <span.h>
+#include <sync.h>
 #include <util/fs.h>
 
 struct FlatFilePos
@@ -84,6 +87,44 @@ public:
      * @return true on success, false on failure.
      */
     bool Flush(const FlatFilePos& pos, bool finalize = false) const;
+};
+
+/**
+ * Writes to the files of a FlatFileSeq, and leaves the file that was written last open.
+ *
+ * While the chain is loaded, one small piece after the other is added to the same file. If the file
+ * were opened and closed for each of them, a virus scanner like the one in Windows, which checks
+ * every changed file, would read the whole file again for every block.
+ *
+ * Nothing is held back here: when Write() returns true, any other handle to the file can read the data.
+ */
+class OpenFlatFile
+{
+private:
+    const FlatFileSeq& m_seq;
+
+    Mutex m_mutex;
+    FILE* m_file GUARDED_BY(m_mutex){nullptr};
+    int m_file_num GUARDED_BY(m_mutex){-1};
+
+    bool WriteData(unsigned int offset, Span<const std::byte> data) EXCLUSIVE_LOCKS_REQUIRED(m_mutex);
+    void CloseFile() EXCLUSIVE_LOCKS_REQUIRED(m_mutex);
+
+public:
+    explicit OpenFlatFile(const FlatFileSeq& seq) : m_seq{seq} {}
+    ~OpenFlatFile() { Close(); }
+
+    OpenFlatFile(const OpenFlatFile&) = delete;
+    OpenFlatFile& operator=(const OpenFlatFile&) = delete;
+
+    /** Write data to a position. If its file is not the open one, it is opened and takes the place of the other. */
+    [[nodiscard]] bool Write(const FlatFilePos& pos, Span<const std::byte> data) EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
+
+    /** Read data from a position, but only if its file is the open one. Never opens a file. */
+    [[nodiscard]] bool Read(const FlatFilePos& pos, Span<std::byte> data) EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
+
+    /** Close the open file, if there is one. The next Write() opens a file again. */
+    void Close() EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
 };
 
 #endif // BITCOIN_FLATFILE_H

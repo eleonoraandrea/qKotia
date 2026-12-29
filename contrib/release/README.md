@@ -40,7 +40,7 @@ The proof tells where a package comes from. It does not tell that the program ha
 2. **Libraries.** The recipes in [depends](/depends/README.md) load the source code of all libraries, compare the checksums and
    build them. They become a part of the programs.
 3. **Programs and packages.** [build.sh](build.sh) builds them with the options of the releases of Bitcoin Core.
-4. **Tests on Linux.** All unit tests, all tests of the window, and the functional tests of the parts that are special for Kotia.
+4. **Tests on Linux.** All unit tests, all tests of the window, and the functional tests of the parts that are different in Kotia.
    Then [try.sh](try.sh) tries the finished package: wallets, all kinds of addresses, payments, a restart, a passphrase and
    staking, on a private chain, and an update from a data folder of 2.0.27.
 5. **Tests on Windows** (Windows Server 2025). The setup program, the same trial and all unit tests.

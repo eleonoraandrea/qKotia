@@ -14,6 +14,8 @@ How to update, and what is different for services: `doc/release-notes.md`.
 - A `wallet.dat` that Berkeley DB refuses does not stop the program, if everything in it can be read. It is written into a new
   file, and the old one is kept beside it (`wallet.dat.<number>.bak`).
 - A new node connects to `node1.kotia.cash` and `liteworlds.quest`, and stays connected to them.
+- The files with the blocks stay open while the chain is loaded. Before, a virus scanner like the one in Windows read them
+  again for every block.
 - New wallets can be made from 12 words (BIP39), which also restore the keys of Q addresses.
 - Coins on Q addresses can be used for staking.
 - New kinds of addresses: Q addresses with SegWit (P2MR, `doc/p2mr.md`), SegWit and Taproot. On the main network they

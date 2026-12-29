@@ -162,6 +162,13 @@ Until then the wallet gives out classic addresses (`K...`) and Q addresses
 (`Q...`), and it pays to no others. `getdeploymentinfo` and the *Receive* page show
 how far it is. [p2mr.md](p2mr.md) has the rules.
 
+### Loading the chain
+
+The files with the blocks stay open while the chain is loaded. Older versions open
+and close them for every block, and a virus scanner, like the one in Windows, then
+reads them again each time. On the computer where we measured it, that made loading
+five times slower.
+
 ## For services, pools and scripts
 
 ### Pools

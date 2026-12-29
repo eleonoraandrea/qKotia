@@ -179,6 +179,13 @@ private:
     bool WriteBlockToDisk(const CBlock& block, FlatFilePos& pos) const;
     bool UndoWriteToDisk(const CBlockUndo& blockundo, FlatFilePos& pos, const uint256& hashBlock) const;
 
+    /**
+     * Read a serialized block from the block file that is open for writing. The position is the one of
+     * the separator fields before the block. Returns false if the block is in another file, or if
+     * something is wrong with it. Then the caller has to open the file.
+     */
+    bool ReadRawBlockFromOpenFile(std::vector<uint8_t>& block, const FlatFilePos& header_pos) const;
+
     RecursiveMutex cs_LastBlockFile;
     std::vector<CBlockFileInfo> m_blockfile_info;
 
@@ -238,6 +245,10 @@ private:
 
     const FlatFileSeq m_block_file_seq;
     const FlatFileSeq m_undo_file_seq;
+
+    //! The block file and the undo file that were written last. They stay open until they are flushed.
+    mutable OpenFlatFile m_open_block_file{m_block_file_seq};
+    mutable OpenFlatFile m_open_undo_file{m_undo_file_seq};
 
 public:
     using Options = kernel::BlockManagerOpts;

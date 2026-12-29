@@ -52,10 +52,10 @@ These tests ran from 2026-12-26 to 2026-12-29.
 | Packages for Linux, made with the same recipes | tried on Debian 12, Ubuntu 22.04 and Arch Linux: all good |
 | Packages for Windows, made with the same recipes | tried with Wine: all good |
 
-The last changes came after that: `Q...` addresses at once, the hash rate of the miners, the update without questions
-([below](#what-the-first-trial-on-windows-found)), and the texts. Since then GitHub builds the packages, and with every build it runs all
-unit tests, all tests of the window, the functional tests of the parts that are special for Kotia, and a trial of the finished packages
-on Linux and on Windows Server 2025. A package gets its proof only if all of them are good.
+The last changes came after that: `Q...` addresses at once, the hash rate of the miners, the update without questions and the faster
+loading on Windows ([below](#what-the-first-trials-on-windows-found)), and the texts. Since then GitHub builds the packages, and with
+every build it runs all unit tests, all tests of the window, the functional tests of the parts that are different in Kotia, and a trial
+of the finished packages on Linux and on Windows Server 2025. A package gets its proof only if all of them are good.
 
 ### Where both versions differ
 
@@ -76,7 +76,7 @@ Besides mistakes in the tests themselves:
 
 All of this is fixed.
 
-### What the first trial on Windows found
+### What the first trials on Windows found
 
 The first package from GitHub was tried on a Windows computer that had an older version. It refused the old wallet file, and it did not
 stay connected to the nodes whose names are in the source code. Our tests had missed both, because their data folders were made without
@@ -93,6 +93,12 @@ main network. These things were in the way:
 
 All of this is fixed. `feature_update.py` starts with a data folder from the official Windows program of 2.0.27, and so does the trial of
 the packages on Linux and Windows.
+
+The next package started without trouble on the same computer, but it loaded only 45 to 80 blocks per second, so the whole chain would
+have taken 10 hours or more. As in 2.0.27 and in Bitcoin Core, the files with the blocks were opened and closed for every block, and the
+virus scanner of Windows then read the whole file again. When the scanner left out the data folder, it was more than 200 blocks per
+second. Now these files stay open, and a block that was just stored is read through the same open file. The unit tests check that on
+Linux and Windows.
 
 ## What is not tested
 
