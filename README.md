@@ -73,6 +73,9 @@ page and `getdeploymentinfo` show how far it is. The rules are in
   describes the paths. Wallets without words work as before.
 - Files of older versions (`wallet.dat`) can be used as they are. Make a
   backup before the first start of a new version.
+- If Berkeley DB refuses such a file, for example a copy that was made while the
+  program was running, the wallet writes everything in it into a new file. The
+  old one stays beside it (`wallet.dat.<number>.bak`) and has the same keys.
 - `backupwallet` saves everything. `dumpwallet` and `dumpprivkey` do not
   export the keys of Q addresses.
 - Wallets with words are descriptor wallets (SQLite). Descriptor wallets
@@ -80,9 +83,10 @@ page and `getdeploymentinfo` show how far it is. The rules are in
 
 ## Update from qKotia 2.0.27 or older
 
-The index of the blocks has another format. Start the new version **once** with
-`-reindex`; the window offers it by itself. The blocks on disk are kept. Only
-those after the start of the addresses with SegWit are downloaded again.
+Close the old version, install the new one and start it. It uses the same data
+folder. The index of the blocks has another format, so the first start makes a new
+one from the blocks on disk. This takes a while. Only the blocks after the start of
+the addresses with SegWit are downloaded again.
 
 Two things to know before you change, both explained in the
 [release notes](doc/release-notes.md#how-to-update): words of qKotia 2.0.27 do not

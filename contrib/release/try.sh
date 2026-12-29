@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # try.sh <folder with the programs> <new data folder> [port]: a short trial of a package, on Linux and Windows.
 # It makes a private chain without any connection: two kinds of wallets, all kinds of addresses, payments, a restart, a passphrase
-# and staking.
+# and staking. Then it starts with the data folder of an older version.
 export LC_ALL=C.UTF-8
 set -u
 
@@ -15,11 +15,9 @@ ok() {
   if [ "$2" = "$3" ]; then echo "ok    $1"; else BAD=$((BAD+1)); echo "FAIL  $1: '$2' instead of '$3'"; fi
 }
 cli() { "$B/kotia-cli" $OPT -datadir="$D" "$@" 2>&1 | tr -d '\r'; }
-start() {
-  "$B/kotiad" $OPT -datadir="$D" -connect=0 -listen=0 -discover=0 -dnsseed=0 -testlowdifficulty \
-    -mocktime=$T -staking="${3:-0}" ${2:-} > "$D/out.$1" 2>&1 &
-  # Not with -rpcwait: kotia-cli reads the password before it connects, and that can be too early. On Windows it happens often,
-  # because Windows tries a closed port again for a while.
+# wait_for_node <file with its output>. Not with -rpcwait: kotia-cli reads the password before it connects, and that can be too
+# early. On Windows it happens often, because Windows tries a closed port again for a while.
+wait_for_node() {
   local answer i
   for i in $(seq 60); do
     answer=$(cli getblockcount)
@@ -27,8 +25,13 @@ start() {
     sleep 1
   done
   echo "FAIL  the node does not start: $answer"
-  cat "$D/out.$1"
+  cat "$1"
   exit 1
+}
+start() {
+  "$B/kotiad" $OPT -datadir="$D" -connect=0 -listen=0 -discover=0 -dnsseed=0 -testlowdifficulty \
+    -mocktime=$T -staking="${3:-0}" ${2:-} > "$D/out.$1" 2>&1 &
+  wait_for_node "$D/out.$1"
 }
 stop() { cli stop > /dev/null; wait; }
 later() { T=$((T + 600)); cli setmocktime $T > /dev/null; }
@@ -122,6 +125,25 @@ ok "unlocked for staking: the next block is a staked one" \
   "$(cli getblock "$(cli getblockhash $((h+1)))" | sed -n 's/^  "flags": "\(.*\)",*$/\1/p')" "proof-of-stake"
 stop
 ok "nothing bad in the log" "$(grep -iE "error|corrupt|assert" "$D/regtest/debug.log" | grep -vc "ErrorFile=")" 0
+
+# An update: the data folder as the Windows program of 2.0.27 leaves it, and the same with a wallet file that Berkeley DB refuses.
+# Both have to work as they are, without an option and without a question
+for kind in usable refused; do
+  D="$2/für $kind" # names of users have such letters too
+  mkdir "$D"
+  tar -xz -C "$D" < "$(dirname "$0")/../../test/functional/data/kotia-2.0.27-regtest.tar.gz"
+  [ $kind = usable ] || mv "$D/wallet-bdb6.dat" "$D/regtest/wallet.dat"
+  "$B/kotiad" $OPT -datadir="$D" -connect=0 -listen=0 -discover=0 -dnsseed=0 -staking=0 > "$D/out" 2>&1 &
+  wait_for_node "$D/out"
+  i=0
+  while [ $i -lt 60 ] && [ "$(cli getblockcount) $(cli getbalance)" != "14 100299.99980000" ]; do i=$((i+1)); sleep 1; done
+  ok "update, $kind wallet file: blocks, coins, coins on a Q address" \
+    "$(cli getblockcount) $(cli getbalance) $(cli getreceivedbyaddress QbyQamWxiJjjwoEKkbVHJTxBY7FhZjrsDS)" \
+    "14 100299.99980000 50.00000000"
+  stop
+  ok "update, $kind wallet file: old wallet files" "$(ls "$D/regtest" | grep -c '^wallet\.dat\.[0-9]*\.bak$')" \
+    "$([ $kind = usable ] && echo 0 || echo 1)"
+done
 
 echo "$N checks, $BAD failed"
 [ $BAD = 0 ]

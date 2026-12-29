@@ -184,6 +184,10 @@ QT_TRANSLATE_NOOP("bitcoin-core", ""
 QT_TRANSLATE_NOOP("bitcoin-core", ""
 "The transaction amount is too small to send after the fee has been deducted"),
 QT_TRANSLATE_NOOP("bitcoin-core", ""
+"The wallet file %s could not be opened as it was. Everything in it is in a "
+"new file now. The old file is kept as %s, it has the same keys. Please check "
+"your balance and your addresses. If something is missing, restore a backup."),
+QT_TRANSLATE_NOOP("bitcoin-core", ""
 "This error could occur if this wallet was not shutdown cleanly and was last "
 "loaded using a build with a newer version of Berkeley DB. If so, please use "
 "the software that last loaded this wallet"),

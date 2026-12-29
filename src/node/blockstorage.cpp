@@ -106,6 +106,24 @@ bool BlockTreeDB::ReadFlag(const std::string& name, bool& fValue)
     return true;
 }
 
+namespace {
+/** The first number of every block in the index, see CDiskBlockIndex::DUMMY_VERSION */
+struct RecordVersion {
+    int number{0};
+    SERIALIZE_METHODS(RecordVersion, obj) { READWRITE(VARINT_MODE(obj.number, VarIntMode::NONNEGATIVE_SIGNED)); }
+};
+} // namespace
+
+bool BlockTreeDB::HasOldFormat()
+{
+    std::unique_ptr<CDBIterator> pcursor(NewIterator());
+    pcursor->Seek(std::make_pair(DB_BLOCK_INDEX, uint256()));
+    std::pair<uint8_t, uint256> key;
+    RecordVersion version;
+    return pcursor->Valid() && pcursor->GetKey(key) && key.first == DB_BLOCK_INDEX &&
+           pcursor->GetValue(version) && version.number != CDiskBlockIndex::DUMMY_VERSION;
+}
+
 bool BlockTreeDB::LoadBlockIndexGuts(const Consensus::Params& consensusParams, std::function<CBlockIndex*(const uint256&)> insertBlockIndex, const util::SignalInterrupt& interrupt)
 {
     AssertLockHeld(::cs_main);

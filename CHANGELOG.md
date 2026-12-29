@@ -9,7 +9,11 @@ How to update, and what is different for services: `doc/release-notes.md`.
   those of qKotia 2.0.27, and `doc/kotia-rules.md` has all of them. The number of a version starts with that of Bitcoin
   Core from now on.
 - Two gaps in the checks of amounts are closed. In qKotia 2.0.27 somebody could create coins out of nothing with them.
-- The index of the blocks has another format. Start once with `-reindex` after the update; the blocks on disk are kept.
+- An update needs no option and asks no question. The index of the blocks has another format, so the first start makes a new one
+  from the blocks on disk. The `peers.dat` of older versions can be read.
+- A `wallet.dat` that Berkeley DB refuses does not stop the program, if everything in it can be read. It is written into a new
+  file, and the old one is kept beside it (`wallet.dat.<number>.bak`).
+- A new node connects to `node1.kotia.cash` and `liteworlds.quest`, and stays connected to them.
 - New wallets can be made from 12 words (BIP39), which also restore the keys of Q addresses.
 - Coins on Q addresses can be used for staking.
 - New kinds of addresses: Q addresses with SegWit (P2MR, `doc/p2mr.md`), SegWit and Taproot. On the main network they

@@ -280,6 +280,7 @@ BASE_SCRIPTS = [
     'mempool_package_onemore.py',
     'mempool_package_limits.py',
     'feature_versionbits_warning.py',
+    'feature_update.py --legacy-wallet',
     'feature_newaddresses.py --legacy-wallet',
     'feature_newaddresses.py --descriptors',
     'feature_blocksxor.py',

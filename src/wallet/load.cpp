@@ -98,6 +98,8 @@ bool VerifyWallets(WalletContext& context)
                 chain.initError(error_string);
                 return false;
             }
+        } else if (!error_string.empty()) {
+            chain.initWarning(error_string); // There is a new file, see BerkeleyDatabase::Verify
         }
     }
 

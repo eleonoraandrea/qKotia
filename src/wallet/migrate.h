@@ -15,16 +15,18 @@ using BerkeleyROData = std::map<SerializeData, SerializeData, std::less<>>;
 
 /**
  * A class representing a BerkeleyDB file from which we can only read records.
- * This is used only for migration of legacy to descriptor wallets
+ * This is used for migration of legacy to descriptor wallets, and for wallet files that Berkeley DB refuses (see
+ * BerkeleyDatabase::Rebuild)
  */
 class BerkeleyRODatabase : public WalletDatabase
 {
 private:
     const fs::path m_filepath;
+    const bool m_accept_unflushed;
 
 public:
-    /** Create DB handle */
-    BerkeleyRODatabase(const fs::path& filepath, bool open = true) : WalletDatabase(), m_filepath(filepath)
+    /** Create DB handle. With accept_unflushed the file is also read if something may still be in the log files of Berkeley DB */
+    BerkeleyRODatabase(const fs::path& filepath, bool open = true, bool accept_unflushed = false) : WalletDatabase(), m_filepath(filepath), m_accept_unflushed(accept_unflushed)
     {
         if (open) Open();
     }

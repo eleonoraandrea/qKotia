@@ -386,7 +386,8 @@ class CAddress : public CService
      *  disentangled from client versioning, and now instead:
      *  - The low bits (masked by DISK_VERSION_IGNORE_MASK) store the fixed value DISK_VERSION_INIT,
      *    (in case any code exists that treats it as a client version) but are ignored on
-     *    deserialization.
+     *    deserialization. They cover all bits below DISK_VERSION_ADDRV2, because the versions of
+     *    Kotia before 28 stored 1000000, 1010000 or 2002700 here.
      *  - The high bits (masked by ~DISK_VERSION_IGNORE_MASK) store actual serialization information.
      *    Only 0 or DISK_VERSION_ADDRV2 (equal to the historical ADDRV2_FORMAT) are valid now, and
      *    any other value triggers a deserialization failure. Other values can be added later if
@@ -398,7 +399,7 @@ class CAddress : public CService
      *  not determines the actual format used (as it has no embedded version number).
      */
     static constexpr uint32_t DISK_VERSION_INIT{220000};
-    static constexpr uint32_t DISK_VERSION_IGNORE_MASK{0b00000000'00000111'11111111'11111111};
+    static constexpr uint32_t DISK_VERSION_IGNORE_MASK{0b00011111'11111111'11111111'11111111};
     /** The version number written in disk serialized addresses to indicate V2 serializations.
      * It must be exactly 1<<29, as that is the value that historical versions used for this
      * (they used their internal ADDRV2_FORMAT flag here). */

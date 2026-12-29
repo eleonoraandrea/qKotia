@@ -1632,6 +1632,13 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
             return InitError(error);
         }
 
+        if (status == node::ChainstateLoadStatus::FAILURE_OLD_INDEX) {
+            // The first start after an update. The blocks on disk stay as they are, so there is nothing to ask
+            LogPrintf("The block index is from an older version of Kotia. Making a new one from the blocks on disk\n");
+            do_reindex = true;
+            continue;
+        }
+
         if (!fLoaded && !ShutdownRequested(node)) {
             // first suggest a reindex
             if (!do_reindex) {

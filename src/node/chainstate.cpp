@@ -51,6 +51,8 @@ static ChainstateLoadResult CompleteChainstateInitialization(
     if (options.wipe_block_tree_db) {
         pblocktree->WriteReindexing(true);
         chainman.m_blockman.m_blockfiles_indexed = false;
+    } else if (pblocktree->HasOldFormat()) {
+        return {ChainstateLoadStatus::FAILURE_OLD_INDEX, _("Error loading block database")};
     }
 
     if (chainman.m_interrupt) return {ChainstateLoadStatus::INTERRUPTED, {}};

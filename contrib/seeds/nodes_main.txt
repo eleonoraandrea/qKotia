@@ -2,5 +2,4 @@
 
 # IPv4 nodes
 94.156.144.178:46174 # node1.kotia.cash
-172.67.144.250:46174 # node2.kotia.cash
-104.21.95.132:46174 # node2.kotia.cash
+# liteworlds.quest gets a new address from time to time, so it is only in the source as a name

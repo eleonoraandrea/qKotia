@@ -87,6 +87,11 @@ class BerkeleyBatch;
  **/
 class BerkeleyDatabase : public WalletDatabase
 {
+private:
+    /** Read all records of a file that Berkeley DB refuses, and write them into a new file that takes its place. The old file is
+     *  kept beside it. The warning is for the user: only they can say whether something is missing. */
+    bool Rebuild(bilingual_str& warning, std::string& failure);
+
 public:
     BerkeleyDatabase() = delete;
 
@@ -126,7 +131,8 @@ public:
 
     void ReloadDbEnv() override;
 
-    /** Verifies the environment and database file */
+    /** Verifies the environment and database file, and makes a new file if Berkeley DB can not use this one. If it returns true
+     *  the text in error is a warning for the user, see Rebuild */
     bool Verify(bilingual_str& error);
 
     /** Return path to main database filename */

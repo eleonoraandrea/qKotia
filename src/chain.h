@@ -395,15 +395,18 @@ const CBlockIndex* LastCommonAncestor(const CBlockIndex* pa, const CBlockIndex* 
 /** Used to marshal pointers into hashes for db storage. */
 class CDiskBlockIndex : public CBlockIndex
 {
+public:
     /** Historically CBlockLocator's version field has been written to disk
      * streams as the client version, but the value has never been used.
      *
      * Hard-code to the highest client version ever written.
      * SerParams can be used if the field requires any meaning in the future.
+     *
+     * The versions of Kotia before 28 wrote 1000000, 1010000 or 2002700, and the fields after it in
+     * another order. See BlockTreeDB::HasOldFormat.
      **/
     static constexpr int DUMMY_VERSION = 259900;
 
-public:
     uint256 hashPrev;
     uint256 nHashBlock;
 

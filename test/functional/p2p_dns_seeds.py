@@ -7,7 +7,9 @@
 import itertools
 
 from test_framework.p2p import P2PInterface
+from test_framework.socks5 import Socks5Configuration, Socks5Server
 from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import assert_equal, p2p_port
 
 
 class P2PDNSSeeds(BitcoinTestFramework):
@@ -21,6 +23,7 @@ class P2PDNSSeeds(BitcoinTestFramework):
         self.existing_outbound_connections_test()
         self.existing_block_relay_connections_test()
         self.force_dns_test()
+        self.entry_nodes_test()
         self.wait_time_tests()
 
     def init_arg_tests(self):
@@ -92,6 +95,30 @@ class P2PDNSSeeds(BitcoinTestFramework):
 
         # Restore default for subsequent tests
         self.restart_node(0)
+
+    def entry_nodes_test(self):
+        self.log.info("Check that we connect to the nodes in chainparams by name, and not only to get addresses")
+        conf = Socks5Configuration()
+        conf.addr = ("127.0.0.1", p2p_port(self.num_nodes))
+        conf.unauth = True
+        conf.keep_alive = True
+        proxy = Socks5Server(conf)
+        proxy.start()
+        self.stop_node(0)
+        self.nodes[0].replace_in_config([("connect=0", "#connect=0")])
+        self.start_node(0, ["-forcednsseed", "-dnsseed=1", f"-proxy=127.0.0.1:{conf.addr[1]}"])
+
+        def connection_types():
+            return [peer["connection_type"] for peer in self.nodes[0].getpeerinfo() if peer["addr"] == "dummySeed.invalid."]
+
+        self.wait_until(connection_types)
+        assert_equal(connection_types(), ["outbound-full-relay"])
+
+        # Restore default for subsequent tests
+        self.stop_node(0)
+        self.nodes[0].replace_in_config([("#connect=0", "connect=0")])
+        self.start_node(0)
+        proxy.stop()
 
     def wait_time_tests(self):
         self.log.info("Check the delay before querying DNS seeds")

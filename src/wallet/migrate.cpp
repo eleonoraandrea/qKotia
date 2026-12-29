@@ -9,6 +9,7 @@
 #include <wallet/migrate.h>
 
 #include <optional>
+#include <set>
 #include <variant>
 
 namespace wallet {
@@ -555,7 +556,7 @@ void BerkeleyRODatabase::Open()
 
     // Check the last page number
     uint32_t expected_last_page{uint32_t((size / page_size) - 1)};
-    if (outer_meta.last_page != expected_last_page) {
+    if (!m_accept_unflushed && outer_meta.last_page != expected_last_page) {
         throw std::runtime_error("Last page number could not fit in file");
     }
 
@@ -566,7 +567,7 @@ void BerkeleyRODatabase::Open()
 
     // Check all Log Sequence Numbers (LSN) point to file 0 and offset 1 which indicates that the LSNs were
     // reset and that the log files are not necessary to get all of the data in the database.
-    for (uint32_t i = 0; i < outer_meta.last_page; ++i) {
+    for (uint32_t i = 0; !m_accept_unflushed && i < outer_meta.last_page; ++i) {
         // The LSN is composed of 2 32-bit ints, the first is a file id, the second an offset
         // It will always be the first 8 bytes of a page, so we deserialize it directly for every page
         uint32_t file;
@@ -622,7 +623,7 @@ void BerkeleyRODatabase::Open()
         throw std::runtime_error("Unexpected page size");
     }
 
-    if (inner_meta.last_page > outer_meta.last_page) {
+    if (!m_accept_unflushed && inner_meta.last_page > outer_meta.last_page) {
         throw std::runtime_error("Subdatabase last page is greater than database last page");
     }
 
@@ -631,8 +632,39 @@ void BerkeleyRODatabase::Open()
         throw std::runtime_error("BDB builtin encryption is not supported");
     }
 
+    // Get the data of a key or a value, wherever it is
+    const auto read_data = [&](const std::variant<DataRecord, OverflowRecord>& rec) {
+        if (const DataRecord* drec = std::get_if<DataRecord>(&rec)) {
+            return SerializeData{drec->data.begin(), drec->data.end()};
+        }
+        const OverflowRecord& orec{std::get<OverflowRecord>(rec)};
+        SerializeData data;
+        uint32_t next_page = orec.page_number;
+        // The pages of a damaged file may point to each other, so do not read more pages than there are
+        for (uint32_t i = 0; next_page != 0 && i < expected_last_page; ++i) {
+            SeekToPage(db_file, next_page, page_size);
+            PageHeader opage_header(next_page, inner_meta.other_endian);
+            db_file >> opage_header;
+            if (opage_header.type != PageType::OVERFLOW_DATA) {
+                throw std::runtime_error("Bad overflow record page type");
+            }
+            OverflowPage opage(opage_header);
+            db_file >> opage;
+            data.insert(data.end(), opage.data.begin(), opage.data.end());
+            next_page = opage_header.next_page;
+        }
+        if (data.size() != orec.item_len) {
+            throw std::runtime_error("Overflow record has unexpected length");
+        }
+        return data;
+    };
+    const auto is_deleted = [](const std::variant<DataRecord, OverflowRecord>& rec) {
+        return std::visit([](const auto& r) { return r.m_header.deleted; }, rec);
+    };
+
     // Do a DFS through the BTree, starting at root
     std::vector<uint32_t> pages{inner_meta.root};
+    std::set<uint32_t> seen;
     while (pages.size() > 0) {
         uint32_t curr_page = pages.back();
         // It turns out BDB completely ignores this last_page field and doesn't actually update it to the correct
@@ -642,6 +674,9 @@ void BerkeleyRODatabase::Open()
         //     throw std::runtime_error("Page number is greater than subdatabase last page");
         // }
         pages.pop_back();
+        if (!seen.insert(curr_page).second) {
+            throw std::runtime_error("Page is used more than once");
+        }
         SeekToPage(db_file, curr_page, page_size);
         PageHeader header(curr_page, inner_meta.other_endian);
         db_file >> header;
@@ -662,37 +697,12 @@ void BerkeleyRODatabase::Open()
                 // BDB stores key value pairs in consecutive records, thus an odd number of records is unexpected
                 throw std::runtime_error("Records page has odd number of records");
             }
-            bool is_key = true;
-            std::vector<std::byte> key;
-            for (const std::variant<DataRecord, OverflowRecord>& rec : rec_page.records) {
-                std::vector<std::byte> data;
-                if (const DataRecord* drec = std::get_if<DataRecord>(&rec)) {
-                    if (drec->m_header.deleted) continue;
-                    data = drec->data;
-                } else if (const OverflowRecord* orec = std::get_if<OverflowRecord>(&rec)) {
-                    if (orec->m_header.deleted) continue;
-                    uint32_t next_page = orec->page_number;
-                    while (next_page != 0) {
-                        SeekToPage(db_file, next_page, page_size);
-                        PageHeader opage_header(next_page, inner_meta.other_endian);
-                        db_file >> opage_header;
-                        if (opage_header.type != PageType::OVERFLOW_DATA) {
-                            throw std::runtime_error("Bad overflow record page type");
-                        }
-                        OverflowPage opage(opage_header);
-                        db_file >> opage;
-                        data.insert(data.end(), opage.data.begin(), opage.data.end());
-                        next_page = opage_header.next_page;
-                    }
-                }
-
-                if (is_key) {
-                    key = data;
-                } else {
-                    m_records.emplace(SerializeData{key.begin(), key.end()}, SerializeData{data.begin(), data.end()});
-                    key.clear();
-                }
-                is_key = !is_key;
+            // Berkeley DB marks only the value when it deletes a pair, so always look at both
+            for (size_t i = 0; i < rec_page.records.size(); i += 2) {
+                const auto& key{rec_page.records[i]};
+                const auto& value{rec_page.records[i + 1]};
+                if (is_deleted(key) || is_deleted(value)) continue;
+                m_records.emplace(read_data(key), read_data(value));
             }
             break;
         }

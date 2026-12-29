@@ -113,8 +113,9 @@ window_tests() {
 # The tests of the parts that are special for Kotia. Those that have two kinds run for both kinds of wallets.
 functional_tests() {
   "$tree/test/functional/test_runner.py" --jobs="$jobs" --timeout-factor=4 --combinedlogslen=200 \
-    feature_newaddresses.py feature_p2mr.py mempool_dust.py mining_basic.py rpc_blockchain.py rpc_validateaddress.py \
-    wallet_mnemonic.py wallet_p2mr.py wallet_pqaddress.py wallet_staking.py
+    feature_addrman.py feature_config_args.py feature_newaddresses.py feature_p2mr.py feature_update.py mempool_dust.py \
+    mining_basic.py p2p_dns_seeds.py rpc_blockchain.py rpc_validateaddress.py tool_wallet.py wallet_migration.py \
+    wallet_mnemonic.py wallet_multiwallet.py wallet_p2mr.py wallet_pqaddress.py wallet_staking.py
 }
 
 # A short trial of the programs in the package

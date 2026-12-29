@@ -2281,16 +2281,14 @@ void CConnman::ThreadDNSAddressSeed()
             }
 
             LogPrintf("Loading addresses from DNS seed %s\n", seed);
-            // If -proxy is in use, we make an ADDR_FETCH connection to the DNS resolved peer address
-            // for the base dns seed domain in chainparams
-            if (HaveNameProxy()) {
-                AddAddrFetch(seed);
-            } else {
+            // Kotia has no DNS seeders, the names in chainparams are nodes that are always there. Connect to them by name and
+            // stay connected (see ProcessAddrFetch): they send the addresses of the others and have all blocks.
+            AddAddrFetch(seed);
+            // Remember their addresses too, except if a proxy resolves the names
+            if (!HaveNameProxy()) {
                 std::vector<CAddress> vAdd;
-                constexpr ServiceFlags requiredServiceBits{SeedsServiceFlags()};
-                std::string host = strprintf("x%x.%s", requiredServiceBits, seed);
                 CNetAddr resolveSource;
-                if (!resolveSource.SetInternal(host)) {
+                if (!resolveSource.SetInternal(seed)) {
                     continue;
                 }
                 // Limit number of IPs learned from a single DNS seed. This limit exists to prevent the results from
@@ -2298,21 +2296,13 @@ void CConnman::ThreadDNSAddressSeed()
                 // bounded to 33 already, but it is possible for it to use TCP where a larger number of results can be
                 // returned.
                 unsigned int nMaxIPs = 32;
-                const auto addresses{LookupHost(host, nMaxIPs, true)};
-                if (!addresses.empty()) {
-                    for (const CNetAddr& ip : addresses) {
-                        CAddress addr = CAddress(CService(ip, m_params.GetDefaultPort()), requiredServiceBits);
-                        addr.nTime = rng.rand_uniform_delay(Now<NodeSeconds>() - 3 * 24h, -4 * 24h); // use a random age between 3 and 7 days old
-                        vAdd.push_back(addr);
-                        found++;
-                    }
-                    addrman.Add(vAdd, resolveSource);
-                } else {
-                    // If the seed does not support a subdomain with our desired service bits,
-                    // we make an ADDR_FETCH connection to the DNS resolved peer address for the
-                    // base dns seed domain in chainparams
-                    AddAddrFetch(seed);
+                for (const CNetAddr& ip : LookupHost(seed, nMaxIPs, true)) {
+                    CAddress addr = CAddress(CService(ip, m_params.GetDefaultPort()), SeedsServiceFlags());
+                    addr.nTime = rng.rand_uniform_delay(Now<NodeSeconds>() - 3 * 24h, -4 * 24h); // use a random age between 3 and 7 days old
+                    vAdd.push_back(addr);
+                    found++;
                 }
+                addrman.Add(vAdd, resolveSource);
             }
             --seeds_right_now;
         }
@@ -2346,10 +2336,14 @@ void CConnman::ProcessAddrFetch()
     // Attempt v2 connection if we support v2 - we'll reconnect with v1 if our
     // peer doesn't support it or immediately disconnects us for another reason.
     const bool use_v2transport(GetLocalServices() & NODE_P2P_V2);
+    // An ADDR_FETCH connection ends as soon as the addresses are there. Keep those to the nodes in chainparams: a new node may
+    // need a long time to find others that are online among all these addresses.
+    const std::vector<std::string>& entry_nodes{m_params.DNSSeeds()};
+    const bool is_entry_node{std::find(entry_nodes.begin(), entry_nodes.end(), strDest) != entry_nodes.end()};
     CAddress addr;
     CSemaphoreGrant grant(*semOutbound, /*fTry=*/true);
     if (grant) {
-        OpenNetworkConnection(addr, false, std::move(grant), strDest.c_str(), ConnectionType::ADDR_FETCH, use_v2transport);
+        OpenNetworkConnection(addr, false, std::move(grant), strDest.c_str(), is_entry_node ? ConnectionType::OUTBOUND_FULL_RELAY : ConnectionType::ADDR_FETCH, use_v2transport);
     }
 }
 

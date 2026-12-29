@@ -145,9 +145,9 @@ public:
         assert(consensus.hashGenesisBlock == uint256{"000008e4586479cd9dc5832b262414a60f152381e371cf7940ffe9f5aa4b80a0"});
         assert(genesis.hashMerkleRoot == uint256{"f0701c31be26a51c1c8d1bc857c4b49a5d54349ad912b42102ca2c0a164d1513"});
 
+        // These are nodes and no DNS seeders, see CConnman::ThreadDNSAddressSeed
         vSeeds.emplace_back("node1.kotia.cash");
-        vSeeds.emplace_back("node2.kotia.cash");
-        vSeeds.emplace_back("secondnode.kotia.cash");
+        vSeeds.emplace_back("liteworlds.quest");
 
         base58Prefixes[PUBKEY_ADDRESS] = std::vector<unsigned char>(1,46);
         base58Prefixes[SCRIPT_ADDRESS] = std::vector<unsigned char>(1,45);

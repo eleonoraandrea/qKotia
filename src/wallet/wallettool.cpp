@@ -54,6 +54,7 @@ static std::shared_ptr<CWallet> MakeWallet(const std::string& name, const fs::pa
         tfm::format(std::cerr, "%s\n", error.original);
         return nullptr;
     }
+    if (!error.empty()) tfm::format(std::cerr, "%s\n", error.original);
 
     // dummy chain interface
     std::shared_ptr<CWallet> wallet_instance{new CWallet(/*chain=*/nullptr, name, std::move(database)), WalletToolReleaseWallet};

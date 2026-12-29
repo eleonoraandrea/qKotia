@@ -92,6 +92,7 @@ Subdirectory | File(s)           | Description
 `database/`  | BDB logging files | Part of BDB environment; created at start and deleted on shutdown; a user *must keep it as safe* as personal wallet `wallet.dat`
 `./`         | `db.log`          | BDB error file
 `./`         | `wallet.dat`      | Personal wallet (a BDB database) with keys and transactions
+`./`         | `wallet.dat.*.bak` | Old wallet file that BDB refused; everything in it was written into a new `wallet.dat`. It has the same keys, a user *must keep it as safe* as `wallet.dat`
 `./`         | `.walletlock`     | BDB wallet lock file
 
 ### SQLite database based wallets

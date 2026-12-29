@@ -50,6 +50,7 @@ enum class ChainstateLoadStatus {
     FAILURE_FATAL, //!< Fatal error which should not prompt to reindex
     FAILURE_INCOMPATIBLE_DB,
     FAILURE_INSUFFICIENT_DBCACHE,
+    FAILURE_OLD_INDEX, //!< The block index is from a version of Kotia before 28. Reindexing makes a new one
     INTERRUPTED,
 };
 

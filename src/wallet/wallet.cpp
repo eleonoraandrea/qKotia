@@ -285,6 +285,10 @@ std::shared_ptr<CWallet> LoadWalletInternal(WalletContext& context, const std::s
             error = Untranslated("Wallet file verification failed.") + Untranslated(" ") + error;
             return nullptr;
         }
+        if (!error.empty()) { // There is a new file, see BerkeleyDatabase::Verify
+            warnings.push_back(error);
+            error.clear();
+        }
 
         context.chain->initMessage(_("Loading wallet…").translated);
         std::shared_ptr<CWallet> wallet = CWallet::Create(context, name, std::move(database), options.create_flags, error, warnings);

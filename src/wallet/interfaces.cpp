@@ -716,6 +716,7 @@ public:
         bilingual_str error;
         auto db = MakeWalletDatabase(wallet_name, options, status, error);
         if (!db) return false;
+        if (!error.empty()) m_context.chain->initWarning(error); // There is a new file, see BerkeleyDatabase::Verify
         return WalletBatch(*db).IsEncrypted();
     }
     std::string getWalletDir() override

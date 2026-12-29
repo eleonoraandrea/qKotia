@@ -9,6 +9,7 @@
 #include <util/time.h>
 #include <wallet/bdb.h>
 #include <wallet/db.h>
+#include <wallet/migrate.h>
 
 #include <sync.h>
 #include <util/check.h>
@@ -313,6 +314,67 @@ BerkeleyDatabase::BerkeleyDatabase(std::shared_ptr<BerkeleyEnvironment> env, fs:
     assert(inserted.second);
 }
 
+/* Berkeley DB refuses some files although all records are in them:
+ * - A copy of the file of a program that was running or was killed, without the folder "database" beside it: its pages still have
+ *   the numbers of these log files.
+ * - Files of Berkeley DB 6 or later. The records are stored in the same way, but we use 5.3.
+ * - Files with a small damage. The versions of Kotia before 28 went on with a file that had failed the check.
+ */
+bool BerkeleyDatabase::Rebuild(bilingual_str& warning, std::string& failure)
+{
+    const fs::path file_path{env->Directory() / m_filename};
+    const fs::path new_path{file_path + ".new"};
+    const fs::path backup_path{fs::PathFromString(strprintf("%s.%d.bak", fs::PathToString(file_path), GetTime()))};
+    FILE* error_file{nullptr};
+    env->dbenv->get_errfile(&error_file);
+
+    try {
+        const BerkeleyRODatabase old_db{file_path, /*open=*/true, /*accept_unflushed=*/true};
+        if (old_db.m_records.empty()) throw std::runtime_error("There are no records in it");
+
+        fs::remove(new_path); // is there if this was interrupted before
+        {
+            Db db(nullptr, DB_CXX_NO_EXCEPTIONS);
+            db.set_errfile(error_file);
+            int ret{db.open(nullptr, fs::PathToString(new_path).c_str(), "main", DB_BTREE, DB_CREATE, S_IRUSR | S_IWUSR)};
+            for (auto it{old_db.m_records.begin()}; ret == 0 && it != old_db.m_records.end(); ++it) {
+                Dbt key(const_cast<std::byte*>(it->first.data()), it->first.size());
+                Dbt value(const_cast<std::byte*>(it->second.data()), it->second.size());
+                ret = db.put(nullptr, &key, &value, DB_NOOVERWRITE);
+            }
+            const int close_ret{db.close(0)};
+            if (ret == 0) ret = close_ret;
+            if (ret != 0) throw std::runtime_error(strprintf("Error %d while writing a new file", ret));
+        }
+        if (BerkeleyRODatabase{new_path}.m_records != old_db.m_records) {
+            throw std::runtime_error("The new file does not have the same records");
+        }
+
+        // There is a complete wallet file at every moment
+        fs::copy_file(file_path, backup_path, fs::copy_options::none);
+        FILE* backup_file{fsbridge::fopen(backup_path, "rb+")};
+        const bool backup_written{backup_file && FileCommit(backup_file)};
+        if (backup_file) fclose(backup_file);
+        if (!backup_written) throw std::runtime_error("The old file can not be kept");
+        // On Windows a virus scanner can still have the new file open for a moment
+        for (int tries{50}; !RenameOver(new_path, file_path); --tries) {
+            if (tries == 0) throw std::runtime_error("The new file can not take the place of the old one");
+            UninterruptibleSleep(100ms);
+        }
+
+        LogPrintf("Berkeley DB can not use this file. All %d records are in a new file now, and the old one is kept as %s\n",
+                  old_db.m_records.size(), fs::PathToString(backup_path));
+        warning = strprintf(_("The wallet file %s could not be opened as it was. Everything in it is in a new file now. The old file is kept as %s, it has the same keys. Please check your balance and your addresses. If something is missing, restore a backup."),
+                            fs::quoted(fs::PathToString(file_path)), fs::quoted(fs::PathToString(backup_path)));
+        return true;
+    } catch (const std::exception& e) {
+        failure = e.what();
+        std::error_code ec;
+        fs::remove(new_path, ec);
+        return false;
+    }
+}
+
 bool BerkeleyDatabase::Verify(bilingual_str& errorStr)
 {
     fs::path walletDir = env->Directory();
@@ -329,13 +391,19 @@ bool BerkeleyDatabase::Verify(bilingual_str& errorStr)
     {
         assert(m_refcount == 0);
 
-        Db db(env->dbenv.get(), 0);
         const std::string strFile = fs::PathToString(m_filename);
-        int result = db.verify(strFile.c_str(), nullptr, nullptr, 0);
-        if (result != 0) {
+        const auto is_usable = [&] {
+            Db db(env->dbenv.get(), 0);
+            return db.verify(strFile.c_str(), nullptr, nullptr, 0) == 0;
+        };
+        bilingual_str warning;
+        std::string failure;
+        if (!is_usable() && !(Rebuild(warning, failure) && is_usable())) {
             errorStr = strprintf(_("%s corrupt. Try using the wallet tool kotia-wallet to salvage or restoring a backup."), fs::quoted(fs::PathToString(file_path)));
+            if (!failure.empty()) errorStr += Untranslated(strprintf(" (%s)", failure));
             return false;
         }
+        if (!warning.empty()) errorStr = warning;
     }
     // also return true if files does not exists
     return true;

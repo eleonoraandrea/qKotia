@@ -49,15 +49,24 @@ To update is the only protection.
    minutes.
 3. Install the new version: run the setup program (Windows) or unpack the
    archive.
-4. Start it **once** with `-reindex`, because the index of the blocks has another
-   format. `kotia-qt` offers it by itself (*Do you want to rebuild the block
-   database now?*). Without it, `kotiad` stops with *Error loading block
-   database*. The blocks on disk are kept. Only those after the start of the new
-   addresses are downloaded again. This first start takes a while, and your coins
-   are only all there when it is done.
+4. Start it. The index of the blocks has another format, so the first start makes
+   a new one from the blocks on your disk. Only the blocks after the start of the
+   new addresses are downloaded again. This takes a while, and your coins are only
+   all there when it is done.
 5. Check that all your coins are there. If your wallet has a passphrase, make a
    new backup then, and delete the old ones. The reason is
    [below](#wallets-with-a-passphrase).
+
+### If a message says that your wallet file could not be opened as it was
+
+This is usually harmless. Berkeley DB, the database of the wallet, refuses some
+files even though everything is in them, for example a copy that was made while
+the old version was running. Then this version writes everything into a new
+`wallet.dat`, and keeps the old file beside it as `wallet.dat.<number>.bak`.
+
+The old file has the same keys, so nobody else may get it. When all your coins are
+there, make a new backup and delete it. If something is missing, restore an older
+backup.
 
 Older versions can not open the wallets that this version makes.
 

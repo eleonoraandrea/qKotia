@@ -52,9 +52,10 @@ These tests ran from 2026-12-26 to 2026-12-29.
 | Packages for Linux, made with the same recipes | tried on Debian 12, Ubuntu 22.04 and Arch Linux: all good |
 | Packages for Windows, made with the same recipes | tried with Wine: all good |
 
-The last changes came after that: `Q...` addresses at once, the hash rate of the miners, and the texts. Since then GitHub builds the
-packages, and with every build it runs all unit tests, all tests of the window, the functional tests of the parts that are special for
-Kotia, and a trial of the finished packages on Linux and on Windows Server 2025. A package gets its proof only if all of them are good.
+The last changes came after that: `Q...` addresses at once, the hash rate of the miners, the update without questions
+([below](#what-the-first-trial-on-windows-found)), and the texts. Since then GitHub builds the packages, and with every build it runs all
+unit tests, all tests of the window, the functional tests of the parts that are special for Kotia, and a trial of the finished packages
+on Linux and on Windows Server 2025. A package gets its proof only if all of them are good.
 
 ### Where both versions differ
 
@@ -75,10 +76,28 @@ Besides mistakes in the tests themselves:
 
 All of this is fixed.
 
+### What the first trial on Windows found
+
+The first package from GitHub was tried on a Windows computer that had an older version. It refused the old wallet file, and it did not
+stay connected to the nodes whose names are in the source code. Our tests had missed both, because their data folders were made without
+any connection and were always closed properly. We made the update again with data folders of six older packages and with one from the
+main network. These things were in the way:
+
+- **`wallet.dat`:** Berkeley DB refuses a copy that was made while the program was running, and files from Berkeley DB 6 or later. Older
+  versions ignored the result of this check. Now everything in such a file is written into a new one, and the old one is kept.
+- **`peers.dat`:** the older versions of Kotia write a version number in it that this version did not expect. So it stopped at every file
+  with addresses.
+- **The index of the blocks:** `kotiad` stopped and `kotia-qt` asked, instead of making a new one.
+- **The first connections:** one name was missing, two were of no use, and a new node left these nodes again as soon as it had the
+  addresses of others. Now it stays connected to `node1.kotia.cash` and `liteworlds.quest`.
+
+All of this is fixed. `feature_update.py` starts with a data folder from the official Windows program of 2.0.27, and so does the trial of
+the packages on Linux and Windows.
+
 ## What is not tested
 
-- **The window on a real Windows computer.** It was tried with Wine. On GitHub's Windows only the node, the wallet commands, the setup program
-  and the unit tests run.
+- **The window on a real Windows computer.** It was only tried for a short time there, and longer with Wine. On GitHub's Windows only the
+  node, the wallet commands, the setup program and the unit tests run.
 - **macOS.** There is no package yet.
 - **The start of the new addresses on the main network.** It can only be tried on private chains before it happens there.
 - **Old stealth payments.** We have read in the code how 2.0.27 stores their keys, but not tried it with real payments.
