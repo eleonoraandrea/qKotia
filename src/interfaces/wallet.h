@@ -101,8 +101,8 @@ public:
     // Get a new address.
     virtual util::Result<CTxDestination> getNewDestination(const OutputType type, const std::string& label) = 0;
 
-    //! Get a new Q address.
-    virtual util::Result<CTxDestination> getNewPQDestination(const std::string& label) = 0;
+    //! Get a new Q address, or the SegWit address of a new Q key (OutputType::BECH32M).
+    virtual util::Result<CTxDestination> getNewPQDestination(const std::string& label, OutputType type) = 0;
 
     //! Return whether the wallet can have Q addresses.
     virtual bool canHavePQAddresses() = 0;

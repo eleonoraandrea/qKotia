@@ -138,9 +138,7 @@ static RPCHelpMan createmultisig()
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "createmultisig cannot create bech32m multisig addresses");
                 }
                 output_type = parsed.value();
-                if (!IsOutputTypeAvailable(output_type)) {
-                    throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
-                }
+                EnsureOutputTypeAvailable(output_type);
             }
 
             FlatSigningProvider keystore;
@@ -259,9 +257,7 @@ static RPCHelpMan deriveaddresses()
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, error);
             }
 
-            if (const auto type{desc->GetOutputType()}; type && !IsOutputTypeAvailable(*type)) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
-            }
+            EnsureDescriptorAvailable(*desc);
 
             if (!desc->IsRange() && request.params.size() > 1) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Range should not be specified for an un-ranged descriptor");

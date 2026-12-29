@@ -64,6 +64,11 @@ bool HidingSigningProvider::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const
     return m_provider->GetPQKey(keyid, key);
 }
 
+bool HidingSigningProvider::GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const
+{
+    return m_provider->GetP2MRKeyID(output, keyid);
+}
+
 bool FlatSigningProvider::GetCScript(const CScriptID& scriptid, CScript& script) const { return LookupHelper(scripts, scriptid, script); }
 bool FlatSigningProvider::GetPubKey(const CKeyID& keyid, CPubKey& pubkey) const { return LookupHelper(pubkeys, keyid, pubkey); }
 bool FlatSigningProvider::GetKeyOrigin(const CKeyID& keyid, KeyOriginInfo& info) const
@@ -89,6 +94,7 @@ bool FlatSigningProvider::GetTaprootBuilder(const XOnlyPubKey& output_key, Tapro
 }
 bool FlatSigningProvider::GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const { return LookupHelper(pq_pubkeys, keyid, pubkey); }
 bool FlatSigningProvider::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const { return LookupHelper(pq_keys, keyid, key); }
+bool FlatSigningProvider::GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const { return LookupHelper(p2mr_keys, output, keyid); }
 
 FlatSigningProvider& FlatSigningProvider::Merge(FlatSigningProvider&& b)
 {
@@ -99,6 +105,7 @@ FlatSigningProvider& FlatSigningProvider::Merge(FlatSigningProvider&& b)
     tr_trees.merge(b.tr_trees);
     pq_pubkeys.merge(b.pq_pubkeys);
     pq_keys.merge(b.pq_keys);
+    p2mr_keys.merge(b.p2mr_keys);
     return *this;
 }
 
@@ -309,6 +316,14 @@ bool MultiSigningProvider::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const
 {
     for (const auto& provider: m_providers) {
         if (provider->GetPQKey(keyid, key)) return true;
+    }
+    return false;
+}
+
+bool MultiSigningProvider::GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const
+{
+    for (const auto& provider: m_providers) {
+        if (provider->GetP2MRKeyID(output, keyid)) return true;
     }
     return false;
 }

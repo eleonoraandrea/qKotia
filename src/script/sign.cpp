@@ -103,6 +103,28 @@ bool MutableTransactionSignatureCreator::CreatePQSig(const SigningProvider& prov
     return key.Sign(SignatureHash(scriptCode, m_txto, nIn, SIGHASH_ALL, amount, sigversion, m_txdata), sig);
 }
 
+bool MutableTransactionSignatureCreator::CreateMLDSA44Sig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const uint256& leaf_hash) const
+{
+    CPQKey key;
+    if (!provider.GetPQKey(keyid, key)) return false;
+
+    // As in CreateSchnorrSig: everything the signature covers has to be there
+    if (!m_txdata || !m_txdata->m_bip341_taproot_ready || !m_txdata->m_spent_outputs_ready) return false;
+
+    ScriptExecutionData execdata;
+    execdata.m_annex_init = true;
+    execdata.m_annex_present = false;
+    execdata.m_codeseparator_pos_init = true;
+    execdata.m_codeseparator_pos = 0xFFFFFFFF;
+    execdata.m_tapleaf_hash_init = true;
+    execdata.m_tapleaf_hash = leaf_hash;
+    uint256 hash;
+    if (!SignatureHashSchnorr(hash, execdata, m_txto, nIn, nHashType, SigVersion::P2MR, *m_txdata, MissingDataBehavior::FAIL)) return false;
+    if (!key.Sign(hash, sig)) return false;
+    if (nHashType) sig.push_back(nHashType);
+    return true;
+}
+
 static bool GetCScript(const SigningProvider& provider, const SignatureData& sigdata, const CScriptID& scriptid, CScript& script)
 {
     if (provider.GetCScript(scriptid, script)) {
@@ -502,6 +524,19 @@ static bool SignStep(const SigningProvider& provider, const BaseSignatureCreator
     case TxoutType::WITNESS_V1_TAPROOT:
         return SignTaproot(provider, creator, WitnessV1Taproot(XOnlyPubKey{vSolutions[0]}), sigdata, ret);
 
+    case TxoutType::WITNESS_V2_P2MR: {
+        // Only trees with a single script and a single key, see GetP2MRForKey()
+        CPQKeyID keyid;
+        std::vector<unsigned char> pubkey;
+        if (!provider.GetP2MRKeyID(WitnessV2P2MR{uint256{vSolutions[0]}}, keyid) || !provider.GetPQPubKey(keyid, pubkey)) return false;
+        const CScript script{GetP2MRScriptForKey(pubkey)};
+        if (!creator.CreateMLDSA44Sig(provider, sig, keyid, ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, script))) return false;
+        ret.push_back(Cat(std::move(pubkey), sig));
+        ret.push_back(ToByteVector(script));
+        ret.push_back({TAPROOT_LEAF_TAPSCRIPT | 1}); // The control block
+        return true;
+    }
+
     case TxoutType::ANCHOR:
         return true;
     } // no default case, so the compiler can warn about missing cases
@@ -578,7 +613,7 @@ bool ProduceSignature(const SigningProvider& provider, const BaseSignatureCreato
         sigdata.scriptWitness.stack = result;
         sigdata.witness = true;
         result.clear();
-    } else if (whichType == TxoutType::WITNESS_V1_TAPROOT && !P2SH) {
+    } else if ((whichType == TxoutType::WITNESS_V1_TAPROOT || whichType == TxoutType::WITNESS_V2_P2MR) && !P2SH) {
         sigdata.witness = true;
         if (solved) {
             sigdata.scriptWitness.stack = std::move(result);
@@ -781,6 +816,7 @@ public:
     bool CheckECDSASignature(const std::vector<unsigned char>& sig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override { return sig.size() != 0; }
     bool CheckSchnorrSignature(Span<const unsigned char> sig, Span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const override { return sig.size() != 0; }
     bool CheckPQSignature(const std::vector<unsigned char>& sig, const std::vector<unsigned char>& pubkey, const CScript& scriptCode, SigVersion sigversion) const override { return sig.size() != 0; }
+    bool CheckMLDSA44Signature(Span<const unsigned char> sig, Span<const unsigned char> key, ScriptExecutionData& execdata, ScriptError* serror) const override { return sig.size() != 0; }
     bool CheckLockTime(const CScriptNum& nLockTime) const override { return true; }
     bool CheckSequence(const CScriptNum& nSequence) const override { return true; }
 };
@@ -817,6 +853,11 @@ public:
         return true;
     }
     bool CreatePQSig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const override
+    {
+        sig.assign(MLDSA44_SIGNATURE_SIZE, '\000');
+        return true;
+    }
+    bool CreateMLDSA44Sig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const uint256& leaf_hash) const override
     {
         sig.assign(MLDSA44_SIGNATURE_SIZE, '\000');
         return true;

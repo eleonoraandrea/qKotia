@@ -1044,9 +1044,7 @@ static RPCHelpMan createwalletdescriptor()
             if (!output_type) {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[0].get_str()));
             }
-            if (!IsOutputTypeAvailable(*output_type)) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
-            }
+            EnsureOutputTypeAvailable(*output_type);
 
             UniValue options{request.params[1].isNull() ? UniValue::VOBJ : request.params[1]};
             UniValue internal_only{options["internal"]};

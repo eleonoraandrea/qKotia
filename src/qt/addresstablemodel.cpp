@@ -374,7 +374,7 @@ QString AddressTableModel::addRow(const QString &type, const QString &label, con
     {
         // Generate a new address to associate with given label
         const auto new_destination = [&] {
-            return pq_address ? walletModel->wallet().getNewPQDestination(strLabel) : walletModel->wallet().getNewDestination(address_type, strLabel);
+            return pq_address ? walletModel->wallet().getNewPQDestination(strLabel, address_type) : walletModel->wallet().getNewDestination(address_type, strLabel);
         };
         if (auto dest{new_destination()}) {
             strAddress = EncodeDestination(*dest);

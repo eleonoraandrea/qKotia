@@ -177,7 +177,7 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
         // Without the Q rule anyone could use the Q coins of others as kernels here.
         uint32_t script_flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_CHECKPQ};
         if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
-            script_flags |= SCRIPT_VERIFY_WITNESS;
+            script_flags |= SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_P2MR;
         }
         if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_TAPROOT)) {
             script_flags |= SCRIPT_VERIFY_TAPROOT;

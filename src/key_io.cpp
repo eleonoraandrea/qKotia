@@ -73,9 +73,17 @@ public:
         return bech32::Encode(bech32::Encoding::BECH32M, m_params.Bech32HRP(), data);
     }
 
+    std::string operator()(const WitnessV2P2MR& merkle_root) const
+    {
+        std::vector<unsigned char> data = {2};
+        data.reserve(53);
+        ConvertBits<8, 5, true>([&](unsigned char c) { data.push_back(c); }, merkle_root.begin(), merkle_root.end());
+        return bech32::Encode(bech32::Encoding::BECH32M, m_params.Bech32HRP(), data);
+    }
+
     // blackcoin: intentionally kept intact for displaying historical/on-chain unknown-witness
-    // outputs (decoderawtransaction, getblock, etc.). DecodeDestination() rejects v2..v16 and
-    // non-32-byte v1, so EncodeDestination/DecodeDestination deliberately do not round-trip
+    // outputs (decoderawtransaction, getblock, etc.). DecodeDestination() rejects v3..v16 and
+    // non-32-byte v1 and v2, so EncodeDestination/DecodeDestination deliberately do not round-trip
     // for WitnessUnknown (or PayToAnchor).
     std::string operator()(const WitnessUnknown& id) const
     {
@@ -232,15 +240,26 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
                 return CNoDestination();
             }
 
+            if (version == 2) {
+                if (data.size() == WITNESS_V2_P2MR_SIZE) {
+                    static_assert(WITNESS_V2_P2MR_SIZE == uint256::size());
+                    WitnessV2P2MR merkle_root;
+                    std::copy(data.begin(), data.end(), merkle_root.begin());
+                    return merkle_root;
+                }
+                error_str = strprintf("Invalid Bech32 v2 address program size (%d %s), expected %d", data.size(), byte_str, WITNESS_V2_P2MR_SIZE);
+                return CNoDestination();
+            }
+
             if (version > 16) {
                 error_str = "Invalid Bech32 address witness version";
                 return CNoDestination();
             }
 
-            // blackcoin: reject unassigned/unsupported witness versions v2..v16 (both mempool policy
+            // blackcoin: reject unassigned/unsupported witness versions v3..v16 (both mempool policy
             // and Protocol V3.2 block validation reject them; rejecting here prevents validateaddress
             // false positives and stuck CommitTransaction() sends to incompatible fork addresses).
-            error_str = strprintf("Unsupported Bech32 witness version %d (only v0 and v1 are supported)", version);
+            error_str = strprintf("Unsupported Bech32 witness version %d (only v0, v1 and v2 are known)", version);
             return CNoDestination();
         } else {
             error_str = strprintf("Invalid padding in Bech32 data section");

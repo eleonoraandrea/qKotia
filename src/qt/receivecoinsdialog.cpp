@@ -23,8 +23,9 @@
 #include <QSettings>
 #include <QTextDocument>
 
-//! Entry of the address type list that is not an OutputType
+//! Entries of the address type list that are not an OutputType
 static constexpr int PQ_ADDRESS{-1};
+static constexpr int PQ_SEGWIT_ADDRESS{-2};
 
 ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWidget *parent) :
     QDialog(parent, GUIUtil::dialog_flags),
@@ -99,11 +100,15 @@ void ReceiveCoinsDialog::setModel(WalletModel *_model)
         };
         add_address_type(OutputType::LEGACY, tr("Classic (K...)"), tr("The address every Kotia wallet knows."));
         if (model->wallet().canHavePQAddresses()) {
+            const QString tooltip{model->wallet().hasMnemonic() ?
+                tr("A post-quantum address protected by ML-DSA-44. Your words restore it. Spending its coins takes more space than spending classic ones.") :
+                tr("A post-quantum address protected by ML-DSA-44. Back up the wallet file after creating it. Spending its coins takes more space than spending classic ones.")};
             ui->addressType->addItem(tr("Quantum Q (Q...)"), PQ_ADDRESS);
-            ui->addressType->setItemData(ui->addressType->count() - 1,
-                model->wallet().hasMnemonic() ? tr("A post-quantum address protected by ML-DSA-44. Your words restore it. Spending its coins takes more space than spending classic ones.") :
-                                                tr("A post-quantum address protected by ML-DSA-44. Back up the wallet file after creating it. Spending its coins takes more space than spending classic ones."),
-                Qt::ToolTipRole);
+            ui->addressType->setItemData(ui->addressType->count() - 1, tooltip, Qt::ToolTipRole);
+            if (IsOutputTypeAvailable(OutputType::BECH32)) {
+                ui->addressType->addItem(tr("Quantum Q (SegWit)"), PQ_SEGWIT_ADDRESS);
+                ui->addressType->setItemData(ui->addressType->count() - 1, QString(tooltip + " " + tr("This form needs about a quarter of the space of the other one, but older wallets do not know it.")), Qt::ToolTipRole);
+            }
         }
         if (IsOutputTypeAvailable(OutputType::BECH32)) {
             add_address_type(OutputType::BECH32, tr("Bech32 (SegWit)"), tr("Generates a native segwit address (BIP-173). Some old wallets don't support it."));
@@ -163,8 +168,11 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
     QString address;
     QString label = ui->reqLabel->text();
     /* Generate new receiving address */
-    const bool pq_address{ui->addressType->currentData().toInt() == PQ_ADDRESS};
-    const OutputType address_type = pq_address ? OutputType::LEGACY : (OutputType)ui->addressType->currentData().toInt();
+    const int selected{ui->addressType->currentData().toInt()};
+    const bool pq_address{selected == PQ_ADDRESS || selected == PQ_SEGWIT_ADDRESS};
+    const OutputType address_type = selected == PQ_ADDRESS        ? OutputType::LEGACY :
+                                    selected == PQ_SEGWIT_ADDRESS ? OutputType::BECH32M :
+                                                                    (OutputType)selected;
     address = model->getAddressTableModel()->addRow(AddressTableModel::Receive, label, "", address_type, pq_address);
 
     switch(model->getAddressTableModel()->getEditStatus())

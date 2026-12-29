@@ -75,9 +75,11 @@ static void SetKotiaRules(Consensus::Params& consensus)
     consensus.signet_blocks = false;
     consensus.signet_challenge.clear();
 
-    // BIP68 (relative lock times), BIP113 (median time) and SegWit are not part
-    // of Kotia. OP_CHECKSEQUENCEVERIFY is, see GetBlockScriptFlags().
+    // BIP68 (relative lock times) and BIP113 (median time) are not part of
+    // Kotia. OP_CHECKSEQUENCEVERIFY is, see GetBlockScriptFlags().
     consensus.CSVHeight = std::numeric_limits<int>::max();
+    // SegWit with the Q script trees (see doc/p2mr.md) is only in use on the test networks.
+    // Whether and when the main network gets it is up to the project.
     consensus.SegwitHeight = std::numeric_limits<int>::max();
     consensus.MinBIP9WarningHeight = 0;
     for (auto& deployment : consensus.vDeployments) {
@@ -86,6 +88,8 @@ static void SetKotiaRules(Consensus::Params& consensus)
         deployment.min_activation_height = 0;
     }
     consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 28;
+    // Taproot stays off everywhere. Its coins could always be spent with a key that a quantum computer
+    // can break, and its signatures as they are here do not cover the time of a transaction.
     consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].bit = 2;
 
     consensus.enforce_BIP94 = false;
@@ -195,6 +199,7 @@ public:
         consensus.fPowAllowMinDifficultyBlocks = true;
         consensus.fPowNoRetargeting = false;
         consensus.fPoSNoRetargeting = false;
+        consensus.SegwitHeight = 1;
         consensus.nRuleChangeActivationThreshold = 108; // 75% for test chains
         consensus.nMinerConfirmationWindow = 144;
 
@@ -268,6 +273,7 @@ public:
         consensus.fPowAllowMinDifficultyBlocks = true;
         consensus.fPowNoRetargeting = true;
         consensus.fPoSNoRetargeting = true;
+        consensus.SegwitHeight = 0; // Always active unless overridden
         consensus.nRuleChangeActivationThreshold = 108; // 75% for regtest
         consensus.nMinerConfirmationWindow = 144; // Faster than normal for regtest (144 instead of 2016)
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 0;
@@ -330,16 +336,16 @@ public:
         m_assumeutxo_data = {
             {   // For use by unit tests
                 .height = 110,
-                .hash_serialized = AssumeutxoHash{uint256{"f94d2c0abcf7e3e81b9c7ec951030d576790d7d057044c4cfae12e65005c787f"}},
+                .hash_serialized = AssumeutxoHash{uint256{"7bd195bb5b7006742f0d3c2590a7d04030d84bd022d25e940e895379a690d5ea"}},
                 .m_chain_tx_count = 111,
-                .blockhash = consteval_ctor(uint256{"8dca21bae01d186502be1319b98521bf3559be44ef01d81bb82fc4f4e5713ea5"}),
+                .blockhash = consteval_ctor(uint256{"569e4c5ce5c7daccd0782c9facdcde1edecb431394748b0b6e05e21395d9b132"}),
             },
             {
                 // For use by test/functional/feature_assumeutxo.py
                 .height = 299,
-                .hash_serialized = AssumeutxoHash{uint256{"f7ec3d93c29d175901d378f70df86b21352f9d6a4f53ef28a0d6001779fe73bd"}},
+                .hash_serialized = AssumeutxoHash{uint256{"5aba7143078099d8796b40adea0d75374e2ce4634bd54caf1c52ce7965d1e1d2"}},
                 .m_chain_tx_count = 334,
-                .blockhash = consteval_ctor(uint256{"8d792d22deeeddd7fd1a5f7e891f3d8b6de6786ce6b886d4ac8efa72cb707d34"}),
+                .blockhash = consteval_ctor(uint256{"c76e1b28b7dfcbb94c6fea3a85398b8bbf867c2a96d4f6c5f53240648f40b3ee"}),
             },
         };
 

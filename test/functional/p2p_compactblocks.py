@@ -60,7 +60,10 @@ from test_framework.util import (
     assert_equal,
     softfork_active,
 )
-from test_framework.wallet import MiniWallet
+from test_framework.wallet import (
+    MiniWallet,
+    MiniWalletMode,
+)
 
 
 # TestP2PConn: A peer we use to send messages to bitcoind, and store responses.
@@ -622,6 +625,8 @@ class CompactBlocksTest(BitcoinTestFramework):
     def test_low_work_compactblocks(self, test_node):
         # A compactblock with insufficient work won't get its header included
         node = self.nodes[0]
+        if node.getblockcount() < 150:
+            self.generate(node, 150 - node.getblockcount())
         hashPrevBlock = int(node.getblockhash(node.getblockcount() - 150), 16)
         block = self.build_block_on_tip(node)
         block.hashPrevBlock = hashPrevBlock
@@ -899,7 +904,7 @@ class CompactBlocksTest(BitcoinTestFramework):
 
 
     def run_test(self):
-        self.wallet = MiniWallet(self.nodes[0])
+        self.wallet = MiniWallet(self.nodes[0], mode=MiniWalletMode.WITNESS_OP_TRUE)
 
         # Setup the p2p connections
         self.segwit_node = self.nodes[0].add_p2p_connection(TestP2PConn())

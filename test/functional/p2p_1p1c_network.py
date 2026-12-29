@@ -124,7 +124,7 @@ class PackageRelayTest(BitcoinTestFramework):
         return packages_to_submit, txns_to_send
 
     def run_test(self):
-        self.wallet = MiniWallet(self.nodes[1])
+        self.wallet = MiniWallet(self.nodes[1], mode=MiniWalletMode.WITNESS_OP_TRUE)
         self.wallet_nonsegwit = MiniWallet(self.nodes[2], mode=MiniWalletMode.RAW_P2PK)
         self.generate(self.wallet_nonsegwit, 10)
         self.generate(self.wallet, 120)

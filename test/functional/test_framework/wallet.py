@@ -19,6 +19,7 @@ from test_framework.address import (
     key_to_p2sh_p2wpkh,
     key_to_p2wpkh,
     output_key_to_p2tr,
+    script_to_p2wsh,
 )
 from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.descriptors import descsum_create
@@ -31,6 +32,7 @@ from test_framework.messages import (
     COutPoint,
     CTransaction,
     CTxIn,
+    CTxInWitness,
     CTxOut,
     hash256,
     ser_compact_size,
@@ -39,6 +41,7 @@ from test_framework.messages import (
 from test_framework.script import (
     CScript,
     OP_1,
+    OP_DROP,
     OP_NOP,
     OP_RETURN,
     OP_TRUE,
@@ -78,12 +81,16 @@ class MiniWalletMode(Enum):
          mode       |    description    |  address  | standard | scriptSig  | signing
     ----------------+-------------------+-----------+----------+------------+----------
     ADDRESS_OP_TRUE | anyone-can-spend  |  P2SH     |   yes    |    no      |   no
+    WITNESS_OP_TRUE | anyone-can-spend  |  P2WSH    |   yes    |    no      |   no
     RAW_OP_TRUE     | anyone-can-spend  |  - (raw)  |   no     |    yes     |   no
     RAW_P2PK        | pay-to-public-key |  - (raw)  |   yes    |    yes     |   yes
+
+    WITNESS_OP_TRUE is for the tests that need a witness in each transaction. It takes a chain with SegWit.
     """
     ADDRESS_OP_TRUE = 1
     RAW_OP_TRUE = 2
     RAW_P2PK = 3
+    WITNESS_OP_TRUE = 4
 
 
 class MiniWallet:
@@ -106,6 +113,10 @@ class MiniWallet:
         elif mode == MiniWalletMode.ADDRESS_OP_TRUE:
             tag = None if tag_name is None else hash256(tag_name.encode())
             self._address, self._redeem_script = create_deterministic_address_p2sh_op_true(tag)
+            self._scriptPubKey = address_to_scriptpubkey(self._address)
+        elif mode == MiniWalletMode.WITNESS_OP_TRUE:
+            self._witness_script = CScript([OP_TRUE] if tag_name is None else [hash256(tag_name.encode()), OP_DROP, OP_TRUE])
+            self._address = script_to_p2wsh(self._witness_script)
             self._scriptPubKey = address_to_scriptpubkey(self._address)
 
         # When the pre-mined test framework chain is used, it contains coinbase
@@ -193,6 +204,10 @@ class MiniWallet:
         elif self._mode == MiniWalletMode.ADDRESS_OP_TRUE:
             for i in tx.vin:
                 i.scriptSig = CScript([bytes(self._redeem_script)])
+        elif self._mode == MiniWalletMode.WITNESS_OP_TRUE:
+            tx.wit.vtxinwit = [CTxInWitness() for _ in tx.vin]
+            for i in tx.wit.vtxinwit:
+                i.scriptWitness.stack = [bytes(self._witness_script)]
         else:
             assert False
 
@@ -216,7 +231,7 @@ class MiniWallet:
         return descsum_create(f'raw({self._scriptPubKey.hex()})')
 
     def get_address(self):
-        assert_equal(self._mode, MiniWalletMode.ADDRESS_OP_TRUE)
+        assert self._mode in (MiniWalletMode.ADDRESS_OP_TRUE, MiniWalletMode.WITNESS_OP_TRUE)
         return self._address
 
     def get_utxo(self, *, txid: str = '', vout: Optional[int] = None, mark_as_spent=True, confirmed_only=False) -> dict:
@@ -373,6 +388,9 @@ class MiniWallet:
         elif self._mode == MiniWalletMode.ADDRESS_OP_TRUE:
             # 1 byte length + script in the scriptSig, 23 bytes scriptPubKey, 64 bytes other
             vsize = Decimal(88 + len(self._redeem_script))
+        elif self._mode == MiniWalletMode.WITNESS_OP_TRUE:
+            # 98 bytes without the witness, 2 for its marker and flag, 2 for the lengths
+            vsize = Decimal(math.ceil((98 * WITNESS_SCALE_FACTOR + 4 + len(self._witness_script)) / WITNESS_SCALE_FACTOR))
         elif self._mode == MiniWalletMode.RAW_P2PK:
             vsize = Decimal(172)  # P2PK (73 bytes scriptSig + 35 bytes scriptPubKey + 64 bytes other)
         else:

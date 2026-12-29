@@ -32,6 +32,7 @@ enum class TxoutType {
     WITNESS_V0_SCRIPTHASH,
     WITNESS_V0_KEYHASH,
     WITNESS_V1_TAPROOT,
+    WITNESS_V2_P2MR, //!< the Merkle root of a tree of scripts, without a key path (Kotia, see doc/p2mr.md)
     WITNESS_UNKNOWN, //!< Only for Witness versions not already defined above
 };
 
@@ -57,6 +58,9 @@ TxoutType Solver(const CScript& scriptPubKey, std::vector<std::vector<unsigned c
 
 /** Generate a P2PK script for the given pubkey. */
 CScript GetScriptForRawPubKey(const CPubKey& pubkey);
+
+/** Generate the script for a P2MR tree that the given ML-DSA-44 public key can spend on its own. */
+CScript GetP2MRScriptForKey(const std::vector<unsigned char>& mldsa44_pubkey);
 
 /** Determine if script is a "multi_a" script. Returns (threshold, keyspans) if so, and nullopt otherwise.
  *  The keyspans refer to bytes in the passed script. */

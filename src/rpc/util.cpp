@@ -341,6 +341,16 @@ public:
         return obj;
     }
 
+    UniValue operator()(const WitnessV2P2MR& merkle_root) const
+    {
+        UniValue obj(UniValue::VOBJ);
+        obj.pushKV("isscript", true);
+        obj.pushKV("iswitness", true);
+        obj.pushKV("witness_version", 2);
+        obj.pushKV("witness_program", HexStr(merkle_root));
+        return obj;
+    }
+
     UniValue operator()(const PayToAnchor& anchor) const
     {
         UniValue obj(UniValue::VOBJ);
@@ -1335,6 +1345,18 @@ std::pair<int64_t, int64_t> ParseDescriptorRange(const UniValue& value)
         throw JSONRPCError(RPC_INVALID_PARAMETER, "Range is too large");
     }
     return {low, high};
+}
+
+void EnsureOutputTypeAvailable(OutputType type)
+{
+    if (IsOutputTypeAvailable(type)) return;
+    const bool only_taproot{IsOutputTypeAvailable(OutputType::BECH32)};
+    throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("%s addresses are not in use on this chain", only_taproot ? "Taproot" : "SegWit"));
+}
+
+void EnsureDescriptorAvailable(const Descriptor& desc)
+{
+    if (!desc.IsAvailable()) EnsureOutputTypeAvailable(*CHECK_NONFATAL(desc.GetOutputType()));
 }
 
 std::vector<CScript> EvalDescriptorStringOrObject(const UniValue& scanobject, FlatSigningProvider& provider, const bool expand_priv)

@@ -163,7 +163,7 @@ public:
         LOCK(m_wallet->cs_wallet);
         return m_wallet->GetNewDestination(type, label);
     }
-    util::Result<CTxDestination> getNewPQDestination(const std::string& label) override { return m_wallet->GetNewPQDestination(label); }
+    util::Result<CTxDestination> getNewPQDestination(const std::string& label, OutputType type) override { return m_wallet->GetNewPQDestination(label, type); }
     bool canHavePQAddresses() override { return m_wallet->IsLegacy() && !m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
     bool hasMnemonic() override
     {

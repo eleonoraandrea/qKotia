@@ -20,6 +20,7 @@ from test_framework.script import (
     CScript,
     OP_NOP,
 )
+from test_framework.segwit_addr import encode_segwit_address
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.descriptors import descsum_create
 from test_framework.util import (
@@ -579,7 +580,7 @@ class ImportMultiTest(BitcoinTestFramework):
         # Test ranged descriptor fails if range is not specified
         xpriv = "xprv9s21ZrQH143K46GArNrbnFjQxXy7UdJhjiyQAfK2tnHgR66Z3qCKALbEqV3ZJFPZsgGEQhLk44y8bRXdtt3b24c15qXwBHh1kaHuXByA16G"
         addresses = ["TQhu5b5X8LXoFrMxkaRGDy4eLSBHvZkBJu", "TA1wzMyZRR7PqfP2GufNEx8rQp55XMeHYx"] # hdkeypath=m/0'/0'/0' and 1'
-        addresses += ["bcrt1qrd3n235cj2czsfmsuvqqpr3lu6lg0ju7scl8gn", "bcrt1qfqeppuvj0ww98r6qghmdkj70tv8qpchehegrg8"] # wpkh subscripts corresponding to the above addresses
+        addresses += ["kotrt1qrd3n235cj2czsfmsuvqqpr3lu6lg0ju739fl38", "kotrt1qfqeppuvj0ww98r6qghmdkj70tv8qpcheky7m3n"] # wpkh subscripts corresponding to the above addresses
         desc = "sh(wpkh(" + xpriv + "/0'/0'/*'" + "))"
         self.log.info("Ranged descriptor import should fail without a specified range")
         self.test_importmulti({"desc": descsum_create(desc),
@@ -748,12 +749,23 @@ class ImportMultiTest(BitcoinTestFramework):
         self.log.info("Bech32m addresses and descriptors cannot be imported")
         self.test_importmulti(
             {
-                "scriptPubKey": {"address": "bcrt1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqc8gma6"},
+                "scriptPubKey": {"address": encode_segwit_address("kotrt", 2, bytes(32))},
                 "timestamp": "now",
             },
             success=False,
             error_code=-5,
             error_message="Bech32m addresses cannot be imported into legacy wallets",
+        )
+        # Kotia: Taproot addresses are not in use at all
+        taproot_address = encode_segwit_address("kotrt", 1, bytes(32))
+        self.test_importmulti(
+            {
+                "scriptPubKey": {"address": taproot_address},
+                "timestamp": "now",
+            },
+            success=False,
+            error_code=-5,
+            error_message=f'Invalid address "{taproot_address}"',
         )
         self.test_importmulti(
             {
@@ -859,11 +871,11 @@ class ImportMultiTest(BitcoinTestFramework):
         assert_equal(wrpc.getwalletinfo()["private_keys_enabled"], False)
         xpub = "xpub6A9ymt3RrfmAZwdzyPFRRUTuzj6n2canQdxfUMpGzS1RAARSVDsXkpxcRwrBoKyEadebQHWbWGcokvSEogKukfLGQeBZAGHHoHXm6R5kFhf"
         addresses = [
-            'bcrt1qtmp74ayg7p24uslctssvjm06q5phz4yrxucgnv', # m/0'/0'/0
-            'bcrt1q8vprchan07gzagd5e6v9wd7azyucksq2xc76k8', # m/0'/0'/1
-            'bcrt1qtuqdtha7zmqgcrr26n2rqxztv5y8rafjp9lulu', # m/0'/0'/2
-            'bcrt1qau64272ymawq26t90md6an0ps99qkrse58m640', # m/0'/0'/3
-            'bcrt1qsg97266hrh6cpmutqen8s4s962aryy77jp0fg0', # m/0'/0'/4
+            'kotrt1qtmp74ayg7p24uslctssvjm06q5phz4yr8pws2c', # m/0'/0'/0
+            'kotrt1q8vprchan07gzagd5e6v9wd7azyucksq289gz0n', # m/0'/0'/1
+            'kotrt1qtuqdtha7zmqgcrr26n2rqxztv5y8rafjqcfyxg', # m/0'/0'/2
+            'kotrt1qau64272ymawq26t90md6an0ps99qkrse46dzvm', # m/0'/0'/3
+            'kotrt1qsg97266hrh6cpmutqen8s4s962aryy77nue33m', # m/0'/0'/4
         ]
         result = wrpc.importmulti(
             [{

@@ -9,6 +9,7 @@ import uuid
 
 from decimal import Decimal
 from test_framework.address import output_key_to_p2tr
+from test_framework.blocktools import TAPROOT_ACTIVE
 from test_framework.key import H_POINT
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
@@ -183,8 +184,7 @@ def compute_taproot_address(pubkey, scripts):
     return output_key_to_p2tr(taproot_construct(pubkey, scripts).output_pubkey)
 
 def compute_raw_taproot_address(pubkey):
-    # blackcoin: regtest Bech32/Bech32m HRP is "blrt"
-    return encode_segwit_address("blrt", 1, pubkey)
+    return encode_segwit_address("kotrt", 1, pubkey)
 
 class WalletTaprootTest(BitcoinTestFramework):
     """Test generation and spending of P2TR address outputs."""
@@ -195,7 +195,8 @@ class WalletTaprootTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
         self.setup_clean_chain = True
-        self.extra_args = [['-keypool=100', '-staking=0'], ['-keypool=100', '-staking=0']]
+        # Kotia: no chain has Taproot
+        self.extra_args = [['-keypool=100', '-staking=0', TAPROOT_ACTIVE]] * 2
         self.supports_cli = False
 
     def skip_test_if_missing_module(self):

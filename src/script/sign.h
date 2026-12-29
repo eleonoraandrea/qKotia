@@ -36,6 +36,8 @@ public:
     virtual bool CreateSchnorrSig(const SigningProvider& provider, std::vector<unsigned char>& sig, const XOnlyPubKey& pubkey, const uint256* leaf_hash, const uint256* merkle_root, SigVersion sigversion) const =0;
     /** Create the ML-DSA-44 signature of a Q address. It has no hash type, it always signs everything. */
     virtual bool CreatePQSig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const =0;
+    /** Create the ML-DSA-44 signature for a script of a P2MR output. Its hash type is that of a Schnorr signature. */
+    virtual bool CreateMLDSA44Sig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const uint256& leaf_hash) const =0;
 };
 
 /** A signature creator for transactions. */
@@ -55,6 +57,7 @@ public:
     bool CreateSig(const SigningProvider& provider, std::vector<unsigned char>& vchSig, const CKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const override;
     bool CreateSchnorrSig(const SigningProvider& provider, std::vector<unsigned char>& sig, const XOnlyPubKey& pubkey, const uint256* leaf_hash, const uint256* merkle_root, SigVersion sigversion) const override;
     bool CreatePQSig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const override;
+    bool CreateMLDSA44Sig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const uint256& leaf_hash) const override;
 };
 
 /** A signature checker that accepts all signatures */

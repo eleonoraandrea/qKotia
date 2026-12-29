@@ -112,6 +112,7 @@ class PeerTxRelayer(P2PTxInvStore):
 
 class OrphanHandlingTest(BitcoinTestFramework):
     def set_test_params(self):
+        self.setup_clean_chain = True
         self.num_nodes = 1
         self.extra_args = [[]]
 
@@ -571,7 +572,7 @@ class OrphanHandlingTest(BitcoinTestFramework):
         self.nodes[0].setmocktime(int(time.time()))
         self.wallet_nonsegwit = MiniWallet(self.nodes[0], mode=MiniWalletMode.RAW_P2PK)
         self.generate(self.wallet_nonsegwit, 10)
-        self.wallet = MiniWallet(self.nodes[0])
+        self.wallet = MiniWallet(self.nodes[0], mode=MiniWalletMode.WITNESS_OP_TRUE)
         self.generate(self.wallet, 160)
         self.test_arrival_timing_orphan()
         self.test_orphan_rejected_parents_exceptions()

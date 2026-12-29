@@ -71,6 +71,7 @@ static std::map<std::string, unsigned int> mapFlagNames = {
     {std::string("DISCOURAGE_UPGRADABLE_TAPROOT_VERSION"), (unsigned int)SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION},
     {std::string("DERKEY"), (unsigned int)SCRIPT_VERIFY_DERKEY},
     {std::string("CHECKPQ"), (unsigned int)SCRIPT_VERIFY_CHECKPQ},
+    {std::string("P2MR"), (unsigned int)SCRIPT_VERIFY_P2MR},
 };
 
 unsigned int ParseScriptFlags(std::string strFlags)
@@ -893,14 +894,14 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     CKey key = GenerateRandomKey();
     t.vout[0].scriptPubKey = GetScriptForDestination(PKHash(key.GetPubKey()));
 
-    constexpr auto CheckIsStandard = [](const auto& t, bool segwit = false) {
+    constexpr auto CheckIsStandard = [](const auto& t, bool segwit = false, bool taproot = false) {
         std::string reason;
-        BOOST_CHECK(IsStandardTx(CTransaction{t}, MAX_OP_RETURN_RELAY, g_bare_multi, g_dust, reason, segwit));
+        BOOST_CHECK(IsStandardTx(CTransaction{t}, MAX_OP_RETURN_RELAY, g_bare_multi, g_dust, reason, segwit, taproot));
         BOOST_CHECK(reason.empty());
     };
-    constexpr auto CheckIsNotStandard = [](const auto& t, const std::string& reason_in, bool segwit = false) {
+    constexpr auto CheckIsNotStandard = [](const auto& t, const std::string& reason_in, bool segwit = false, bool taproot = false) {
         std::string reason;
-        BOOST_CHECK(!IsStandardTx(CTransaction{t}, MAX_OP_RETURN_RELAY, g_bare_multi, g_dust, reason, segwit));
+        BOOST_CHECK(!IsStandardTx(CTransaction{t}, MAX_OP_RETURN_RELAY, g_bare_multi, g_dust, reason, segwit, taproot));
         BOOST_CHECK_EQUAL(reason_in, reason);
     };
 
@@ -1105,19 +1106,22 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     t.vout[0].nValue = 5399;
     CheckIsNotStandard(t, "dust");
 
-    // Outputs with a witness program are standard where SegWit is in use. Elsewhere anyone could spend them.
-    const auto CheckWitnessOutput = [&](const CScript& script, CAmount dust_threshold) {
+    // Outputs with a witness program are standard where SegWit is in use, and those of Taproot where Taproot is in use
+    // too. Elsewhere anyone could spend them.
+    const auto CheckWitnessOutput = [&](const CScript& script, CAmount dust_threshold, bool taproot = false) {
         t.vout[0].scriptPubKey = script;
         t.vout[0].nValue = dust_threshold;
-        CheckIsStandard(t, /*segwit=*/true);
-        CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/false);
+        CheckIsStandard(t, /*segwit=*/true, taproot);
+        CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/false, taproot);
+        if (taproot) CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/true, /*taproot=*/false);
         t.vout[0].nValue = dust_threshold - 1;
-        CheckIsNotStandard(t, "dust", /*segwit=*/true);
-        CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/false);
+        CheckIsNotStandard(t, "dust", /*segwit=*/true, taproot);
+        CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/false, taproot);
     };
     CheckWitnessOutput(CScript() << OP_0 << std::vector<unsigned char>(20, 0), 2940); // P2WPKH
     CheckWitnessOutput(CScript() << OP_0 << std::vector<unsigned char>(32, 0), 3300); // P2WSH
-    CheckWitnessOutput(CScript() << OP_1 << std::vector<unsigned char>(32, 0), 3300); // P2TR (Invalid xonly key ok!)
+    CheckWitnessOutput(CScript() << OP_1 << std::vector<unsigned char>(32, 0), 3300, /*taproot=*/true); // P2TR (Invalid xonly key ok!)
+    CheckWitnessOutput(CScript() << OP_2 << std::vector<unsigned char>(32, 0), 30810); // P2MR
 
     // Witness programs without a rule are not standard, no matter how many coins they get (non-32-byte pushes are undefined for version 1)
     for (int op = OP_1; op <= OP_16; op += 1) {

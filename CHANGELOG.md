@@ -9,6 +9,8 @@ which it is based, follow below.
 - The index of the blocks has another format. Start once with `-reindex` after the update; the blocks on disk are kept.
 - New wallets can be made from 12 words (BIP39), which also restore the keys of Q addresses.
 - Coins on Q addresses can be used for staking.
+- SegWit with trees of scripts for Q keys (P2MR, `doc/p2mr.md`), on testnet and regtest only. It is not active on the
+  main network.
 - A payment is never older than the coins it spends, even if the clock of the computer is slow.
 - Wallets with Q addresses use Berkeley DB 5.3 like qKotia 2.0.27, so that both can open the same file.
 - Addresses are written in Base58. `kotia:q...` and `kotia:p...` are still understood.

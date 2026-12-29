@@ -139,7 +139,7 @@ ImportNode = collections.namedtuple("ImportNode", "rescan")
 IMPORT_NODES = [ImportNode(rescan) for rescan in (False, True)]
 
 # Rescans start at the earliest block up to 2 hours before the key timestamp.
-TIMESTAMP_WINDOW = 2 * 60 * 60
+TIMESTAMP_WINDOW = 10 * 60
 
 AMOUNT_DUST = 0.00005460
 

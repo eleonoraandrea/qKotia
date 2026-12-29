@@ -422,6 +422,8 @@ void CoinControlDialog::updateLabels(CCoinControl& m_coin_control, WalletModel *
             } else if (witnessversion == 1) { // P2TR key-path spend
                 // 1 WU (witness item count) + 65 WU (Schnorr signature with len byte)
                 nBytesInputs += 66 / WITNESS_SCALE_FACTOR;
+            } else if (witnessversion == 2) { // P2MR spend with one ML-DSA-44 key
+                nBytesInputs += P2MR_MLDSA44_WITNESS_SIZE / WITNESS_SCALE_FACTOR;
             } else {
                 // not supported, should be unreachable
                 throw std::runtime_error("Trying to spend future segwit version script");

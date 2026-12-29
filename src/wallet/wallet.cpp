@@ -2692,7 +2692,7 @@ util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, c
     return op_dest;
 }
 
-util::Result<CTxDestination> CWallet::GetNewPQDestination(const std::string& label)
+util::Result<CTxDestination> CWallet::GetNewPQDestination(const std::string& label, OutputType type)
 {
     LOCK(cs_wallet);
     LegacyScriptPubKeyMan* spk_man = GetLegacyScriptPubKeyMan();
@@ -2700,7 +2700,7 @@ util::Result<CTxDestination> CWallet::GetNewPQDestination(const std::string& lab
         return util::Error{_("Error: Q addresses need a legacy wallet")};
     }
 
-    auto op_dest = spk_man->GetNewPQDestination();
+    auto op_dest = spk_man->GetNewPQDestination(type);
     if (op_dest) {
         SetAddressBook(*op_dest, label, AddressPurpose::RECEIVE);
     }
@@ -3969,6 +3969,8 @@ void CWallet::SetupDescriptorScriptPubKeyMans()
                 if (!desc->GetOutputType()) {
                     continue;
                 }
+                // Kotia: the signer does not know which types of addresses are in use on this chain
+                if (!desc->IsAvailable()) continue;
                 OutputType t =  *desc->GetOutputType();
                 auto spk_manager = std::unique_ptr<ExternalSignerScriptPubKeyMan>(new ExternalSignerScriptPubKeyMan(*this, m_keypool_size));
                 spk_manager->SetupDescriptor(batch, std::move(desc));

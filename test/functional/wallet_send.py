@@ -203,7 +203,7 @@ class WalletSendTest(BitcoinTestFramework):
             assert_equal(res, [{"success": True}, {"success": True}])
 
         for _ in range(3):
-            a2_receive = w2.getnewaddress()
+            a2_receive = w2.getnewaddress(address_type="bech32" if self.options.descriptors else "legacy")
             if not self.options.descriptors:
                 # Because legacy wallets use exclusively hardened derivation, we can't do a ranged import like we do for descriptors
                 a2_change = w2.getrawchangeaddress() # doesn't actually use change derivation

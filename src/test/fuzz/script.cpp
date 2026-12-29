@@ -53,8 +53,8 @@ FUZZ_TARGET(script, .init = initialize_script)
     }
 
     TxoutType which_type;
-    // blackcoin: pass witnessEnabled=true and allow WITNESS_UNKNOWN to be non-standard
-    bool is_standard_ret = IsStandard(script, std::nullopt, which_type, /*witnessEnabled=*/true);
+    // blackcoin: pass true for the witness outputs and allow WITNESS_UNKNOWN to be non-standard
+    bool is_standard_ret = IsStandard(script, std::nullopt, which_type, /*witnessEnabled=*/true, /*taprootEnabled=*/true);
     if (!is_standard_ret) {
         assert(which_type == TxoutType::NONSTANDARD ||
                which_type == TxoutType::NULL_DATA ||
@@ -168,7 +168,7 @@ FUZZ_TARGET(script, .init = initialize_script)
             const bool expect_decode_roundtrip =
                 !std::holds_alternative<WitnessUnknown>(tx_destination_1) &&
                 !std::holds_alternative<PayToAnchor>(tx_destination_1) &&
-                (!witness_v0 || consensus.HasSegwit()) &&
+                ((!witness_v0 && !std::holds_alternative<WitnessV2P2MR>(tx_destination_1)) || consensus.HasSegwit()) &&
                 (!std::holds_alternative<WitnessV1Taproot>(tx_destination_1) || consensus.HasTaproot());
             if (expect_decode_roundtrip) {
                 Assert(tx_destination_1 == DecodeDestination(encoded_dest));

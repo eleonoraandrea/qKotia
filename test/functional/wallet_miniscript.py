@@ -4,6 +4,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test Miniscript descriptors integration in the wallet."""
 
+from test_framework.blocktools import TAPROOT_ACTIVE
 from test_framework.descriptors import descsum_create
 from test_framework.psbt import PSBT, PSBT_IN_SHA256
 from test_framework.test_framework import BitcoinTestFramework
@@ -209,6 +210,8 @@ class WalletMiniscriptTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.rpc_timeout = 180
+        # Relative lock times need version 2, the default is version 1
+        self.extra_args = [[TAPROOT_ACTIVE, "-txversion=2"]]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -241,7 +244,7 @@ class WalletMiniscriptTest(BitcoinTestFramework):
         )
 
         self.log.info("Testing we detect funds sent to one of them")
-        addr = self.ms_wo_wallet.getnewaddress()
+        addr = self.ms_wo_wallet.getnewaddress(address_type=addr_type)
         txid = self.funder.sendtoaddress(addr, 0.01)
         self.wait_until(
             lambda: len(self.ms_wo_wallet.listunspent(minconf=0, addresses=[addr])) == 1
@@ -271,7 +274,7 @@ class WalletMiniscriptTest(BitcoinTestFramework):
         self.log.info("Generating an address for it and testing it detects funds")
         addr_type = "bech32m" if is_taproot else "bech32"
         addr = self.ms_sig_wallet.getnewaddress(address_type=addr_type)
-        txid = self.funder.sendtoaddress(addr, 0.01)
+        txid = self.funder.sendtoaddress(addr, 0.02)
         self.wait_until(lambda: txid in self.funder.getrawmempool())
         self.funder.generatetoaddress(1, self.funder.getnewaddress())
         utxo = self.ms_sig_wallet.listunspent(addresses=[addr])[0]
@@ -289,7 +292,7 @@ class WalletMiniscriptTest(BitcoinTestFramework):
                     "sequence": seq,
                 }
             ],
-            [{dest_addr: 0.009}],
+            [{dest_addr: 0.01}],  # The last transaction of this test has 82 kvB, at the lowest feerate of Kotia
             lt,
         )
 

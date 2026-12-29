@@ -302,6 +302,8 @@ protected:
     // The keys of the Q addresses, in one of the two
     PQKeyMap m_pq_keys GUARDED_BY(cs_KeyStore);
     CryptedPQKeyMap m_crypted_pq_keys GUARDED_BY(cs_KeyStore);
+    //! The same keys by the Merkle root of their SegWit address, see GetP2MRForKey(). Empty on a chain without SegWit.
+    std::map<WitnessV2P2MR, CPQKeyID> m_p2mr_keys GUARDED_BY(cs_KeyStore);
     WatchOnlySet setWatchOnly GUARDED_BY(cs_KeyStore);
     WatchKeyMap mapWatchKeys GUARDED_BY(cs_KeyStore);
 
@@ -323,6 +325,7 @@ protected:
     bool AddWatchOnlyInMem(const CScript &dest);
     virtual bool AddKeyPubKeyInner(const CKey& key, const CPubKey &pubkey);
     bool AddCryptedKeyInner(const CPubKey &vchPubKey, const std::vector<unsigned char> &vchCryptedSecret);
+    CPQKeyID LearnPQPubKey(const PQPubKey& pubkey) EXCLUSIVE_LOCKS_REQUIRED(cs_KeyStore);
 
 public:
     using ScriptPubKeyMan::ScriptPubKeyMan;
@@ -348,6 +351,7 @@ public:
     bool GetKeyOrigin(const CKeyID& keyid, KeyOriginInfo& info) const override;
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
+    bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
 
     bool HaveMnemonic() const;
     //! The entropy of the words. The wallet has to be unlocked.
@@ -505,8 +509,8 @@ public:
 
     util::Result<CTxDestination> GetNewDestination(const OutputType type) override;
 
-    //! A new Q address
-    util::Result<CTxDestination> GetNewPQDestination();
+    //! A new Q address, or the SegWit address of a new Q key (OutputType::BECH32M)
+    util::Result<CTxDestination> GetNewPQDestination(OutputType type = OutputType::LEGACY);
     //! True if a Q address was handed out or used. The prepared keys of a wallet with words do not count.
     bool HavePQAddress() const;
 
@@ -648,6 +652,7 @@ public:
     bool HaveKey(const CKeyID &address) const override { return false; }
     bool GetKeyOrigin(const CKeyID& keyid, KeyOriginInfo& info) const override { return m_spk_man.GetKeyOrigin(keyid, info); }
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override { return m_spk_man.GetPQPubKey(keyid, pubkey); }
+    bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override { return m_spk_man.GetP2MRKeyID(output, keyid); }
 };
 
 class DescriptorScriptPubKeyMan : public ScriptPubKeyMan

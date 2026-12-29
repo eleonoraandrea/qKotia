@@ -111,6 +111,18 @@ std::string ScriptErrorString(const ScriptError serror)
             return "OP_CHECKMULTISIG(VERIFY) is not available in tapscript";
         case SCRIPT_ERR_TAPSCRIPT_MINIMALIF:
             return "OP_IF/NOTIF argument must be minimal in tapscript";
+        case SCRIPT_ERR_P2MR_CONTROL_BLOCK:
+            return "Invalid P2MR control block";
+        case SCRIPT_ERR_P2MR_ELEMENT_SIZE:
+            return "A stack element of more than 520 bytes can not be copied, hashed or tested";
+        case SCRIPT_ERR_MLDSA44_SIG_SIZE:
+            return "Invalid ML-DSA-44 signature size";
+        case SCRIPT_ERR_MLDSA44_PUBKEY:
+            return "The ML-DSA-44 public key is not the one that the script asks for";
+        case SCRIPT_ERR_MLDSA44_SIG_HASHTYPE:
+            return "Invalid ML-DSA-44 signature hash type";
+        case SCRIPT_ERR_MLDSA44_SIG:
+            return "Invalid ML-DSA-44 signature";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

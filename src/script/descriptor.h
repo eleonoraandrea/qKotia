@@ -147,6 +147,9 @@ struct Descriptor {
     /** @return The OutputType of the scriptPubKey(s) produced by this descriptor. Or nullopt if indeterminate (multiple or none) */
     virtual std::optional<OutputType> GetOutputType() const = 0;
 
+    /** Whether the rules of the chain protect the coins of its addresses, see IsOutputTypeAvailable() */
+    virtual bool IsAvailable() const = 0;
+
     /** Get the size of the scriptPubKey for this descriptor. */
     virtual std::optional<int64_t> ScriptSize() const = 0;
 

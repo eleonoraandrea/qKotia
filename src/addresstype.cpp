@@ -7,6 +7,7 @@
 #include <crypto/sha256.h>
 #include <hash.h>
 #include <pubkey.h>
+#include <script/interpreter.h>
 #include <script/script.h>
 #include <script/solver.h>
 #include <uint256.h>
@@ -51,6 +52,12 @@ CScriptID ToScriptID(const ScriptHash& script_hash)
 WitnessV0ScriptHash::WitnessV0ScriptHash(const CScript& in)
 {
     CSHA256().Write(in.data(), in.size()).Finalize(begin());
+}
+
+WitnessV2P2MR GetP2MRForKey(const std::vector<unsigned char>& mldsa44_pubkey)
+{
+    // The hash of the only leaf is the root
+    return WitnessV2P2MR{ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, GetP2MRScriptForKey(mldsa44_pubkey))};
 }
 
 bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet)
@@ -108,6 +115,10 @@ bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet)
         WitnessV1Taproot tap;
         std::copy(vSolutions[0].begin(), vSolutions[0].end(), tap.begin());
         addressRet = tap;
+        return true;
+    }
+    case TxoutType::WITNESS_V2_P2MR: {
+        addressRet = WitnessV2P2MR(uint256(vSolutions[0]));
         return true;
     }
     case TxoutType::ANCHOR: {
@@ -178,6 +189,11 @@ public:
         return CScript() << OP_1 << ToByteVector(tap);
     }
 
+    CScript operator()(const WitnessV2P2MR& merkle_root) const
+    {
+        return CScript() << OP_2 << ToByteVector(merkle_root);
+    }
+
     CScript operator()(const WitnessUnknown& id) const
     {
         return CScript() << CScript::EncodeOP_N(id.GetWitnessVersion()) << id.GetWitnessProgram();
@@ -195,6 +211,7 @@ public:
     bool operator()(const WitnessV0KeyHash& dest) const { return true; }
     bool operator()(const WitnessV0ScriptHash& dest) const { return true; }
     bool operator()(const WitnessV1Taproot& dest) const { return true; }
+    bool operator()(const WitnessV2P2MR& dest) const { return true; }
     bool operator()(const WitnessUnknown& dest) const { return true; }
 };
 } // namespace

@@ -34,6 +34,10 @@ first block. Use `getnewpqaddress` or the *Receive* page to create one.
 - A signature with its key has about 3,800 bytes. One payment can spend at
   most 26 Q coins.
 - Q addresses need a legacy wallet (Berkeley DB). They can be used for staking.
+- On testnet and regtest the same keys also have SegWit addresses (`tkot1z...`
+  and `kotrt1z...`). To spend from them costs about a quarter. The rule is
+  described in [doc/p2mr.md](doc/p2mr.md). It is **not active on the main
+  network**.
 
 ### Wallets
 

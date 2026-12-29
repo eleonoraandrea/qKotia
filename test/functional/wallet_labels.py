@@ -12,6 +12,7 @@ RPCs tested are:
 from collections import defaultdict
 
 from test_framework.blocktools import COINBASE_MATURITY
+from test_framework.segwit_addr import encode_segwit_address
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 from test_framework.wallet_util import test_address
@@ -190,18 +191,20 @@ class WalletLabelsTest(BitcoinTestFramework):
         self.invalid_label_name_test()
 
         if self.options.descriptors:
-            # This is a descriptor wallet test because of segwit v1+ addresses
+            # This is a descriptor wallet test because of segwit v2 addresses
             self.log.info('Check watchonly labels')
             node.createwallet(wallet_name='watch_only', disable_private_keys=True)
             wallet_watch_only = node.get_wallet_rpc('watch_only')
             BECH32_VALID = {
-                '✔️_VER15_PROG40': 'bcrt10qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqxkg7fn',
-                '✔️_VER16_PROG03': 'bcrt1sqqqqq8uhdgr',
-                '✔️_VER16_PROB02': 'bcrt1sqqqq4wstyw',
+                '✔️_VER0_PROG20': encode_segwit_address("kotrt", 0, bytes(20)),
+                '✔️_VER0_PROG32': encode_segwit_address("kotrt", 0, bytes(32)),
+                '✔️_VER2_PROG32': encode_segwit_address("kotrt", 2, bytes(32)),
             }
             BECH32_INVALID = {
-                '❌_VER15_PROG41': 'bcrt1sqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqajlxj8',
-                '❌_VER16_PROB01': 'bcrt1sqq5r4036',
+                # Taproot is not in use
+                '❌_VER1_PROG32': encode_segwit_address("kotrt", 1, bytes(32)),
+                '❌_VER2_PROG40': encode_segwit_address("kotrt", 2, bytes(40)),
+                '❌_VER16_PROG02': encode_segwit_address("kotrt", 16, bytes(2)),
             }
             for l in BECH32_VALID:
                 ad = BECH32_VALID[l]

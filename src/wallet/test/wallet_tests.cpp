@@ -722,7 +722,9 @@ BOOST_FIXTURE_TEST_CASE(BasicOutputTypesTest, ListCoinsTest)
     // For each OutputType, We expect 2 UTXOs in our wallet following the self transfer:
     //   1. One UTXO as the recipient
     //   2. One UTXO from the change, due to payment address matching logic
+    // There is no such logic in a wallet with legacy as its default type (the one of Kotia): its change is always legacy
 
+    wallet->m_default_address_type = OutputType::BECH32;
     for (const auto& out_type : OUTPUT_TYPES) {
         if (out_type == OutputType::UNKNOWN || !IsOutputTypeAvailable(out_type)) continue;
         expected_coins_sizes[out_type] = 2U;

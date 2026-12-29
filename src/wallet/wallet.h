@@ -789,8 +789,8 @@ public:
     void MarkDestinationsDirty(const std::set<CTxDestination>& destinations) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
 
     util::Result<CTxDestination> GetNewDestination(const OutputType type, const std::string label);
-    //! A new Q address. Only legacy wallets can hold its key.
-    util::Result<CTxDestination> GetNewPQDestination(const std::string& label);
+    //! A new Q address, or the SegWit address of a new Q key (OutputType::BECH32M). Only legacy wallets can hold its key.
+    util::Result<CTxDestination> GetNewPQDestination(const std::string& label, OutputType type = OutputType::LEGACY);
     util::Result<CTxDestination> GetNewChangeDestination(const OutputType type);
 
     isminetype IsMine(const CTxDestination& dest) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);

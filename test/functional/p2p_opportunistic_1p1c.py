@@ -262,10 +262,10 @@ class PackageRelayTest(BitcoinTestFramework):
         low_fee_parent = self.create_tx_below_mempoolminfee(self.wallet)
         high_fee_child = self.wallet.create_self_transfer(utxo_to_spend=low_fee_parent["new_utxo"], fee_rate=99*FEERATE_UNIT)
 
-        # Create invalid version of parent with a bad signature.
+        # Create invalid version of parent with a bad script. It has the same size:
+        # for a larger one, the fee would be below the minimum that no child can make up for.
         tx_parent_bad_wit = tx_from_hex(low_fee_parent["hex"])
-        tx_parent_bad_wit.wit.vtxinwit.append(CTxInWitness())
-        tx_parent_bad_wit.wit.vtxinwit[0].scriptWitness.stack = [b'garbage']
+        tx_parent_bad_wit.wit.vtxinwit[0].scriptWitness.stack = [b'0']
 
         package_sender = node.add_p2p_connection(P2PInterface())
         fake_parent_sender = node.add_p2p_connection(P2PInterface())
@@ -385,7 +385,7 @@ class PackageRelayTest(BitcoinTestFramework):
         # we give each subtest a different nSequence for its transactions.
         self.sequence = MAX_BIP125_RBF_SEQUENCE
 
-        self.wallet = MiniWallet(node)
+        self.wallet = MiniWallet(node, mode=MiniWalletMode.WITNESS_OP_TRUE)
         self.wallet_nonsegwit = MiniWallet(node, mode=MiniWalletMode.RAW_P2PK)
         self.generate(self.wallet_nonsegwit, 10)
         self.generate(self.wallet, 20)

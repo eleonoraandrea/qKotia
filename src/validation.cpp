@@ -815,10 +815,11 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     if (tx.HasWitness() && !witnessEnabled) {
         return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "no-witness-yet");
     }
+    const bool taprootEnabled{DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_TAPROOT)};
 
     // Rather not work on nonstandard transactions (unless -testnet/-regtest)
     std::string reason;
-    if (m_pool.m_opts.require_standard && !IsStandardTx(tx, m_pool.m_opts.max_datacarrier_bytes, m_pool.m_opts.permit_bare_multisig, m_pool.m_opts.dust_relay_feerate, reason, witnessEnabled)) {
+    if (m_pool.m_opts.require_standard && !IsStandardTx(tx, m_pool.m_opts.max_datacarrier_bytes, m_pool.m_opts.permit_bare_multisig, m_pool.m_opts.dust_relay_feerate, reason, witnessEnabled, taprootEnabled)) {
         return state.Invalid(TxValidationResult::TX_NOT_STANDARD, reason);
     }
 
@@ -2179,9 +2180,9 @@ static unsigned int GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     }
 
     // Enforce WITNESS rules whenever P2SH is in effect (and the segwit
-    // deployment is active).
+    // deployment is active). The Q script trees (P2MR) are a part of SegWit on Kotia.
     if (flags & SCRIPT_VERIFY_P2SH && DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
-        flags |= SCRIPT_VERIFY_WITNESS;
+        flags |= SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_P2MR;
     }
 
     // Enforce CHECKLOCKTIMEVERIFY (BIP65) and BIP147 NULLDUMMY
@@ -3765,8 +3766,7 @@ static bool CheckWitnessMalleation(const CBlock& block, bool expect_witness_comm
     if (expect_witness_commitment) {
         if (block.m_checked_witness_commitment) return true;
 
-        int commitpos = GetWitnessCommitmentIndex(block);
-        if (commitpos != NO_WITNESS_COMMITMENT) {
+        if (const auto commitment{GetWitnessCommitment(block)}) {
             assert(!block.vtx.empty() && !block.vtx[0]->vin.empty());
             const auto& witness_stack{block.vtx[0]->vin[0].scriptWitness.stack};
 
@@ -3783,7 +3783,7 @@ static bool CheckWitnessMalleation(const CBlock& block, bool expect_witness_comm
             uint256 hash_witness = BlockWitnessMerkleRoot(block, /*mutated=*/nullptr);
 
             CHash256().Write(hash_witness).Write(witness_stack[0]).Finalize(hash_witness);
-            if (memcmp(hash_witness.begin(), &block.vtx[0]->vout[commitpos].scriptPubKey[6], 32)) {
+            if (hash_witness != *commitment) {
                 return state.Invalid(
                     /*result=*/BlockValidationResult::BLOCK_MUTATED,
                     /*reject_reason=*/"bad-witness-merkle-match",
@@ -3857,15 +3857,10 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cs-time", "coinstake timestamp violation");
 
     if (block.IsProofOfStake()) {
-        // Coinbase output must be empty if proof-of-stake block
-        int commitpos = GetWitnessCommitmentIndex(block);
-        if (commitpos == NO_WITNESS_COMMITMENT) {
-            if (block.vtx[0]->vout.size() != 1 || !block.vtx[0]->vout[0].IsEmpty())
-                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-not-empty", "coinbase output not empty for proof-of-stake block");
-        } else {
-            if (block.vtx[0]->vout.size() != 2 || !block.vtx[0]->vout[0].IsEmpty() || block.vtx[0]->vout[1].nValue)
-                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-not-empty", "coinbase output not empty for proof-of-stake block");
-        }
+        // Coinbase output must be empty if proof-of-stake block. A commitment to the witnesses
+        // is in the scriptSig of the coinbase, see GetWitnessCommitment().
+        if (block.vtx[0]->vout.size() != 1 || !block.vtx[0]->vout[0].IsEmpty())
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-not-empty", "coinbase output not empty for proof-of-stake block");
 
         // Second transaction must be coinstake
         if (block.vtx.size() < 2 || !block.vtx[1]->IsCoinStake())
@@ -3914,9 +3909,8 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
 
 void ChainstateManager::UpdateUncommittedBlockStructures(CBlock& block, const CBlockIndex* pindexPrev) const
 {
-    int commitpos = GetWitnessCommitmentIndex(block);
     static const std::vector<unsigned char> nonce(32, 0x00);
-    if (commitpos != NO_WITNESS_COMMITMENT && DeploymentActiveAfter(pindexPrev, *this, Consensus::DEPLOYMENT_SEGWIT) && !block.vtx[0]->HasWitness()) {
+    if (GetWitnessCommitment(block) && DeploymentActiveAfter(pindexPrev, *this, Consensus::DEPLOYMENT_SEGWIT) && !block.vtx[0]->HasWitness()) {
         CMutableTransaction tx(*block.vtx[0]);
         tx.vin[0].scriptWitness.stack.resize(1);
         tx.vin[0].scriptWitness.stack[0] = nonce;
@@ -3927,25 +3921,22 @@ void ChainstateManager::UpdateUncommittedBlockStructures(CBlock& block, const CB
 std::vector<unsigned char> ChainstateManager::GenerateCoinbaseCommitment(CBlock& block, const CBlockIndex* pindexPrev) const
 {
     std::vector<unsigned char> commitment;
-    int commitpos = GetWitnessCommitmentIndex(block);
     std::vector<unsigned char> ret(32, 0x00);
-    // Kotia: before SegWit the coinbase of a staked block has exactly one, empty output
-    if (commitpos == NO_WITNESS_COMMITMENT && DeploymentActiveAfter(pindexPrev, *this, Consensus::DEPLOYMENT_SEGWIT)) {
+    if (!GetWitnessCommitment(block) && DeploymentActiveAfter(pindexPrev, *this, Consensus::DEPLOYMENT_SEGWIT)) {
         uint256 witnessroot = BlockWitnessMerkleRoot(block, nullptr);
         CHash256().Write(witnessroot).Write(ret).Finalize(witnessroot);
-        CTxOut out;
-        out.nValue = 0;
-        out.scriptPubKey.resize(MINIMUM_WITNESS_COMMITMENT);
-        out.scriptPubKey[0] = OP_RETURN;
-        out.scriptPubKey[1] = 0x24;
-        out.scriptPubKey[2] = 0xaa;
-        out.scriptPubKey[3] = 0x21;
-        out.scriptPubKey[4] = 0xa9;
-        out.scriptPubKey[5] = 0xed;
-        memcpy(&out.scriptPubKey[6], witnessroot.begin(), 32);
-        commitment = std::vector<unsigned char>(out.scriptPubKey.begin(), out.scriptPubKey.end());
+        CScript script;
+        script.insert(script.end(), WITNESS_COMMITMENT_START.begin(), WITNESS_COMMITMENT_START.end());
+        script.insert(script.end(), witnessroot.begin(), witnessroot.end());
         CMutableTransaction tx(*block.vtx[0]);
-        tx.vout.push_back(out);
+        if (block.IsProofOfStake()) {
+            CScript& script_sig{tx.vin[0].scriptSig};
+            script_sig.insert(script_sig.end(), script.begin(), script.end());
+        } else {
+            script.insert(script.begin(), OP_RETURN);
+            tx.vout.emplace_back(0, script);
+        }
+        commitment = std::vector<unsigned char>(script.begin(), script.end());
         block.vtx[0] = MakeTransactionRef(std::move(tx));
     }
     UpdateUncommittedBlockStructures(block, pindexPrev);
@@ -4101,10 +4092,6 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-proof-type",
                                  "the header names another kind of proof than the block has");
         }
-        // CheckBlock() lets a staked block commit to its witnesses, but not before SegWit
-        if (fProofOfStake && block.vtx[0]->vout.size() != 1 && !DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
-            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-not-empty", "coinbase output not empty for proof-of-stake block");
-        }
         // Blocks arrive in any order. While one before this is missing, the difficulty has
         // to wait for ConnectBlock(): a guess would mark a good block as invalid for good.
         if (pindexPrev->HaveNumChainTxs() && block.nBits != GetNextTargetRequired(pindexPrev, consensusParams, fProofOfStake)) {
@@ -4148,7 +4135,7 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     // * We build a merkle tree with all those witness hashes as leaves (similar to the hashMerkleRoot in the block header).
     // * There must be at least one output whose scriptPubKey is a single 36-byte push, the first 4 bytes of which are
     //   {0xaa, 0x21, 0xa9, 0xed}, and the following 32 bytes are SHA256^2(witness root, witness reserved value). In case there are
-    //   multiple, the last one is used.
+    //   multiple, the last one is used. A staked block has the same 36-byte push at the end of the scriptSig of its coinbase.
     if (!CheckWitnessMalleation(block, DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT), state)) {
         return false;
     }

@@ -36,6 +36,8 @@ Output descriptors currently support:
 - Pay-to-script-hash scripts (P2SH), through the `sh` function.
 - Pay-to-witness-script-hash scripts (P2WSH), through the `wsh` function.
 - Pay-to-taproot outputs (P2TR), through the `tr` function.
+- Outputs of Q addresses (ML-DSA-44 keys), through the `pqkh` function.
+- Pay-to-Merkle-Root outputs (P2MR, see [p2mr.md](p2mr.md)) with one ML-DSA-44 key, through the `mr` function.
 - Multisig scripts, through the `multi` function.
 - Multisig scripts where the public keys are sorted lexicographically, through the `sortedmulti` function.
 - Multisig scripts inside taproot script trees, through the `multi_a` (and `sortedmulti_a`) function.
@@ -81,6 +83,8 @@ Descriptors consist of several types of expressions. The top level expression is
 - `multi_a(k,KEY_1,KEY_2,...,KEY_N)` (only inside `tr`): k-of-n multisig script using OP_CHECKSIG, OP_CHECKSIGADD, and OP_NUMEQUAL.
 - `sortedmulti_a(k,KEY_1,KEY_2,...,KEY_N)` (only inside `tr`): similar to `multi_a`, but the (x-only) public keys in it will be sorted lexicographically.
 - `tr(KEY)` or `tr(KEY,TREE)` (top level only): P2TR output with the specified key as internal key, and optionally a tree of script paths.
+- `pqkh(PQKEY)` (top level only): the output of the Q address of the given ML-DSA-44 public key.
+- `mr(pqk(PQKEY))` (top level only): P2MR output with a single script, which has the given ML-DSA-44 public key.
 - `addr(ADDR)` (top level only): the script which ADDR expands to.
 - `raw(HEX)` (top level only): the script whose hex encoding is HEX.
 - `rawtr(KEY)` (top level only): P2TR output with the specified key as output key. NOTE: while it's possible to use this to construct wallets, it has several downsides, like being unable to prove no hidden script path exists. Use at your own risk.
@@ -101,6 +105,9 @@ Descriptors consist of several types of expressions. The top level expression is
     - Optionally followed by a single `/*` or `/*'` final step to denote all (direct) unhardened or hardened children.
     - The usage of hardened derivation steps requires providing the private key.
 
+`PQKEY` expressions are ML-DSA-44 public keys in hex (2624 characters). They have no key origin information and no
+derivation steps, and `pqkh` and `mr` can not be imported into a wallet.
+
 (Anywhere a `'` suffix is permitted to denote hardened derivation, the suffix `h` can be used instead.)
 
 `TREE` expressions:
@@ -108,9 +115,10 @@ Descriptors consist of several types of expressions. The top level expression is
 - An open brace `{`, a `TREE` expression, a comma `,`, a `TREE` expression, and a closing brace `}`
 
 `ADDR` expressions are any type of supported address:
-- P2PKH addresses (base58, of the form `1...` for mainnet or `[nm]...` for testnet). Note that P2PKH addresses in descriptors cannot be used for P2PK outputs (use the `pk` function instead).
-- P2SH addresses (base58, of the form `3...` for mainnet or `2...` for testnet, defined in [BIP 13](https://github.com/bitcoin/bips/blob/master/bip-0013.mediawiki)).
-- Segwit addresses (bech32 and bech32m, of the form `bc1...` for mainnet or `tb1...` for testnet, defined in [BIP 173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki) and [BIP 350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki)).
+- P2PKH addresses (base58, of the form `K...` for mainnet or `T...` for testnet). Note that P2PKH addresses in descriptors cannot be used for P2PK outputs (use the `pk` function instead).
+- P2SH addresses (base58, of the form `K...` for mainnet or `T...` for testnet, defined in [BIP 13](https://github.com/bitcoin/bips/blob/master/bip-0013.mediawiki)).
+- Q addresses (base58, of the form `Q...` on every chain).
+- Segwit addresses on a chain that has SegWit (bech32 and bech32m, of the form `kot1...` for mainnet or `tkot1...` for testnet, defined in [BIP 173](https://github.com/bitcoin/bips/blob/master/bip-0173.mediawiki) and [BIP 350](https://github.com/bitcoin/bips/blob/master/bip-0350.mediawiki)).
 
 ## Explanation
 

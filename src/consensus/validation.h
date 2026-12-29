@@ -6,16 +6,28 @@
 #ifndef BITCOIN_CONSENSUS_VALIDATION_H
 #define BITCOIN_CONSENSUS_VALIDATION_H
 
-#include <string>
 #include <consensus/consensus.h>
-#include <primitives/transaction.h>
 #include <primitives/block.h>
+#include <primitives/transaction.h>
+#include <span.h>
+#include <uint256.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <string>
 
 /** Index marker for when no witness commitment is present in a coinbase transaction. */
 static constexpr int NO_WITNESS_COMMITMENT{-1};
 
 /** Minimum size of a witness commitment structure. Defined in BIP 141. **/
 static constexpr size_t MINIMUM_WITNESS_COMMITMENT{38};
+
+/** Size of the witness commitment of a staked block (Kotia), see GetWitnessCommitment(). **/
+static constexpr size_t STAKED_WITNESS_COMMITMENT{37};
+/** What a witness commitment starts with: a push of 36 bytes and the header defined in BIP 141. **/
+static constexpr std::array<unsigned char, 5> WITNESS_COMMITMENT_START{0x24, 0xaa, 0x21, 0xa9, 0xed};
 
 /** A "reason" why a transaction was invalid, suitable for determining whether the
   * provider of the transaction should be banned/ignored/disconnected/etc.
@@ -163,7 +175,8 @@ static inline int64_t GetTransactionInputWeight(const CTxIn& txin)
     return ::GetSerializeSize(TX_NO_WITNESS(txin)) * (WITNESS_SCALE_FACTOR - 1) + ::GetSerializeSize(TX_WITH_WITNESS(txin)) + ::GetSerializeSize(txin.scriptWitness.stack);
 }
 
-/** Compute at which vout of the block's coinbase transaction the witness commitment occurs, or -1 if not found */
+/** Compute at which vout of the block's coinbase transaction the witness commitment occurs, or -1 if not found.
+ *  A staked block has none there, see GetWitnessCommitment(). */
 inline int GetWitnessCommitmentIndex(const CBlock& block)
 {
     int commitpos = NO_WITNESS_COMMITMENT;
@@ -182,6 +195,28 @@ inline int GetWitnessCommitmentIndex(const CBlock& block)
         }
     }
     return commitpos;
+}
+
+/** The commitment of a block to its witnesses, or nothing if it has none.
+ *
+ * A mined block has it in an output of its coinbase, as BIP 141 says. The coinbase of a staked block has exactly one
+ * output, an empty one, and versions without SegWit insist on that. So a staked block has it at the end of the
+ * scriptSig of its coinbase, where it is a push of 36 bytes: these versions stay on the same chain. */
+inline std::optional<uint256> GetWitnessCommitment(const CBlock& block)
+{
+    if (block.vtx.empty()) return std::nullopt;
+    if (block.IsProofOfStake()) {
+        if (block.vtx[0]->vin.empty()) return std::nullopt;
+        const Span<const unsigned char> script{block.vtx[0]->vin[0].scriptSig};
+        if (script.size() < STAKED_WITNESS_COMMITMENT) return std::nullopt;
+        const auto commitment{script.last(STAKED_WITNESS_COMMITMENT)};
+        if (!std::equal(WITNESS_COMMITMENT_START.begin(), WITNESS_COMMITMENT_START.end(), commitment.begin())) return std::nullopt;
+        return uint256{commitment.last(uint256::size())};
+    }
+    const int index{GetWitnessCommitmentIndex(block)};
+    if (index == NO_WITNESS_COMMITMENT) return std::nullopt;
+    const Span<const unsigned char> script{block.vtx[0]->vout[index].scriptPubKey};
+    return uint256{script.subspan(1 + WITNESS_COMMITMENT_START.size(), uint256::size())};
 }
 
 #endif // BITCOIN_CONSENSUS_VALIDATION_H

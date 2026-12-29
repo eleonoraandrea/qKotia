@@ -50,8 +50,9 @@ util::Result<CTxDestination> LegacyScriptPubKeyMan::GetNewDestination(const Outp
     return GetDestinationForKey(new_key, type);
 }
 
-util::Result<CTxDestination> LegacyScriptPubKeyMan::GetNewPQDestination()
+util::Result<CTxDestination> LegacyScriptPubKeyMan::GetNewPQDestination(OutputType type)
 {
+    assert(type == OutputType::LEGACY || (type == OutputType::BECH32M && Params().GetConsensus().HasSegwit()));
     LOCK(cs_KeyStore);
     if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
         return util::Error{_("Error: Private keys are disabled for this wallet")};
@@ -67,7 +68,10 @@ util::Result<CTxDestination> LegacyScriptPubKeyMan::GetNewPQDestination()
             return util::Error{_("Error: Unable to create a Q address")};
         }
         m_mnemonic_chain = chain;
-        return CTxDestination{PQKeyHash(m_mnemonic_pq_keys[index])};
+        const CPQKeyID& id{m_mnemonic_pq_keys[index]};
+        std::vector<unsigned char> pubkey;
+        if (type == OutputType::LEGACY || !GetPQPubKey(id, pubkey)) return CTxDestination{PQKeyHash(id)};
+        return CTxDestination{GetP2MRForKey(pubkey)};
     }
     CPQKey key;
     std::vector<unsigned char> pubkey;
@@ -77,7 +81,8 @@ util::Result<CTxDestination> LegacyScriptPubKeyMan::GetNewPQDestination()
     }
     // Nothing in the wallet says how old such a key is
     UpdateTimeFirstKey(1);
-    return CTxDestination{PQKeyHash(GetPQKeyID(pubkey))};
+    if (type == OutputType::LEGACY) return CTxDestination{PQKeyHash(GetPQKeyID(pubkey))};
+    return CTxDestination{GetP2MRForKey(pubkey)};
 }
 
 typedef std::vector<unsigned char> valtype;
@@ -141,6 +146,7 @@ IsMineResult IsMineInner(const LegacyDataSPKM& keystore, const CScript& scriptPu
     TxoutType whichType = Solver(scriptPubKey, vSolutions);
 
     CKeyID keyID;
+    CPQKeyID pq_keyid;
     switch (whichType) {
     case TxoutType::NONSTANDARD:
     case TxoutType::NULL_DATA:
@@ -187,6 +193,12 @@ IsMineResult IsMineInner(const LegacyDataSPKM& keystore, const CScript& scriptPu
         break;
     case TxoutType::PQKEYHASH:
         if (sigversion == IsMineSigVersion::TOP && keystore.HavePQKey(CPQKeyID(uint160(vSolutions[0])))) {
+            ret = std::max(ret, IsMineResult::SPENDABLE);
+        }
+        break;
+    case TxoutType::WITNESS_V2_P2MR:
+        // Without SegWit the keystore knows none of them: anyone could spend their coins
+        if (sigversion == IsMineSigVersion::TOP && keystore.GetP2MRKeyID(WitnessV2P2MR{uint256(vSolutions[0])}, pq_keyid) && keystore.HavePQKey(pq_keyid)) {
             ret = std::max(ret, IsMineResult::SPENDABLE);
         }
         break;
@@ -515,13 +527,19 @@ std::vector<WalletDestination> LegacyScriptPubKeyMan::MarkUnusedAddresses(const 
     if (HaveMnemonic()) {
         // Q addresses from the words that this wallet file did not hand out itself
         CTxDestination dest;
-        if (ExtractDestination(script, dest) && std::holds_alternative<PQKeyHash>(dest)) {
+        CPQKeyID id;
+        if (ExtractDestination(script, dest) &&
+            (std::holds_alternative<PQKeyHash>(dest) ||
+             (std::holds_alternative<WitnessV2P2MR>(dest) && GetP2MRKeyID(std::get<WitnessV2P2MR>(dest), id)))) {
+            if (const PQKeyHash* key_hash{std::get_if<PQKeyHash>(&dest)}) id = ToPQKeyID(*key_hash);
             const auto unused{m_mnemonic_pq_keys.begin() + std::min<size_t>(m_mnemonic_chain.nPQNext, m_mnemonic_pq_keys.size())};
-            const auto it{std::find(unused, m_mnemonic_pq_keys.end(), ToPQKeyID(std::get<PQKeyHash>(dest)))};
+            const auto it{std::find(unused, m_mnemonic_pq_keys.end(), id)};
             if (it != m_mnemonic_pq_keys.end()) {
                 // Like above: all addresses up to this one, as any of them could have been used
                 for (auto key{unused}; key <= it; ++key) {
                     result.push_back({PQKeyHash(*key), /*internal=*/false});
+                    std::vector<unsigned char> pubkey;
+                    if (Params().GetConsensus().HasSegwit() && GetPQPubKey(*key, pubkey)) result.push_back({GetP2MRForKey(pubkey), /*internal=*/false});
                 }
                 m_mnemonic_chain.nPQNext = it - m_mnemonic_pq_keys.begin() + 1;
                 WalletBatch(m_storage.GetDatabase()).WriteMnemonicChain(m_mnemonic_chain);
@@ -916,12 +934,20 @@ bool LegacyScriptPubKeyMan::AddKeyPubKeyWithDB(WalletBatch& batch, const CKey& s
     return true;
 }
 
+CPQKeyID LegacyDataSPKM::LearnPQPubKey(const PQPubKey& pubkey)
+{
+    AssertLockHeld(cs_KeyStore);
+    const CPQKeyID id{GetPQKeyID(pubkey)};
+    if (Params().GetConsensus().HasSegwit()) m_p2mr_keys.emplace(GetP2MRForKey(pubkey), id);
+    return id;
+}
+
 bool LegacyDataSPKM::LoadPQKey(const CPQKey& key, const std::vector<unsigned char>& pubkey)
 {
     std::vector<unsigned char> derived;
     if (!key.GetPubKey(derived) || derived != pubkey) return false;
     LOCK(cs_KeyStore);
-    m_pq_keys[GetPQKeyID(pubkey)] = {pubkey, key};
+    m_pq_keys[LearnPQPubKey(pubkey)] = {pubkey, key};
     return true;
 }
 
@@ -929,7 +955,7 @@ bool LegacyDataSPKM::LoadCryptedPQKey(const std::vector<unsigned char>& pubkey, 
 {
     LOCK(cs_KeyStore);
     if (pubkey.size() != MLDSA44_PUBLIC_KEY_SIZE || !m_pq_keys.empty()) return false;
-    m_crypted_pq_keys[GetPQKeyID(pubkey)] = {pubkey, crypted_seed};
+    m_crypted_pq_keys[LearnPQPubKey(pubkey)] = {pubkey, crypted_seed};
     return true;
 }
 
@@ -974,6 +1000,15 @@ bool LegacyDataSPKM::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const
     return m_storage.WithEncryptionKey([&](const CKeyingMaterial& encryption_key) {
         return DecryptPQKey(encryption_key, it->second.second, it->second.first, key);
     });
+}
+
+bool LegacyDataSPKM::GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const
+{
+    LOCK(cs_KeyStore);
+    const auto it = m_p2mr_keys.find(output);
+    if (it == m_p2mr_keys.end()) return false;
+    keyid = it->second;
+    return true;
 }
 
 bool LegacyScriptPubKeyMan::AddPQKeyWithDB(WalletBatch& batch, const CPQKey& key, const std::vector<unsigned char>& pubkey)
@@ -2155,6 +2190,9 @@ std::unordered_set<CScript, SaltedSipHasher> LegacyDataSPKM::GetScriptPubKeys() 
 
     for (const CPQKeyID& keyid : GetPQKeys()) {
         spks.insert(GetScriptForDestination(PQKeyHash(keyid)));
+    }
+    for (const auto& [output, _] : m_p2mr_keys) {
+        spks.insert(GetScriptForDestination(output));
     }
 
     // For every script in mapScript, only the ISMINE_SPENDABLE ones are being tracked.

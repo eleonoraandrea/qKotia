@@ -57,6 +57,7 @@ RPCHelpMan getnewaddress()
         } else if (parsed.value() == OutputType::BECH32M && pwallet->GetLegacyScriptPubKeyMan()) {
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Legacy wallets cannot provide bech32m addresses");
         }
+        EnsureOutputTypeAvailable(*parsed);
         output_type = parsed.value();
     }
 
@@ -77,6 +78,8 @@ RPCHelpMan getnewpqaddress()
                 "The key is part of the wallet file and of no dump: make a new backup with backupwallet afterwards.\n",
                 {
                     {"label", RPCArg::Type::STR, RPCArg::Default{""}, "The label name for the address to be linked to, as in getnewaddress."},
+                    {"address_type", RPCArg::Type::STR, RPCArg::Default{"legacy"}, "The address type to use. Options are \"legacy\" for an address that starts with Q, which every Kotia wallet knows, and\n"
+                                                                                  "\"bech32m\" for a SegWit address, which needs about a quarter of the space when its coins are spent. The latter is not in use on every chain."},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "address", "The new Q address"
@@ -93,9 +96,18 @@ RPCHelpMan getnewpqaddress()
     LOCK(pwallet->cs_wallet);
 
     const std::string label{LabelFromValue(request.params[0])};
+    OutputType output_type{OutputType::LEGACY};
+    if (!request.params[1].isNull()) {
+        const auto parsed{ParseOutputType(request.params[1].get_str())};
+        if (parsed != OutputType::LEGACY && parsed != OutputType::BECH32M) {
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[1].get_str()));
+        }
+        output_type = *parsed;
+        if (output_type == OutputType::BECH32M) EnsureOutputTypeAvailable(OutputType::BECH32); // Any SegWit will do, it is not a Taproot address
+    }
     EnsureWalletIsUnlocked(*pwallet);
 
-    auto op_dest = pwallet->GetNewPQDestination(label);
+    auto op_dest = pwallet->GetNewPQDestination(label, output_type);
     if (!op_dest) {
         throw JSONRPCError(RPC_WALLET_ERROR, util::ErrorString(op_dest).original);
     }
@@ -138,6 +150,7 @@ RPCHelpMan getrawchangeaddress()
         } else if (parsed.value() == OutputType::BECH32M && pwallet->GetLegacyScriptPubKeyMan()) {
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Legacy wallets cannot provide bech32m addresses");
         }
+        EnsureOutputTypeAvailable(*parsed);
         output_type = parsed.value();
     }
 
@@ -322,9 +335,8 @@ RPCHelpMan addmultisigaddress()
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[3].get_str()));
         } else if (parsed.value() == OutputType::BECH32M) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Bech32m multisig addresses cannot be created with legacy wallets");
-        } else if (!IsOutputTypeAvailable(*parsed)) {
-            throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
         }
+        EnsureOutputTypeAvailable(*parsed);
         output_type = parsed.value();
     }
 
@@ -555,6 +567,19 @@ public:
     }
 
     UniValue operator()(const WitnessV1Taproot& id) const { return UniValue(UniValue::VOBJ); }
+
+    UniValue operator()(const WitnessV2P2MR& output) const
+    {
+        UniValue obj(UniValue::VOBJ);
+        CPQKeyID keyid;
+        std::vector<unsigned char> pubkey;
+        if (provider && provider->GetP2MRKeyID(output, keyid) && provider->GetPQPubKey(keyid, pubkey)) {
+            obj.pushKV("algorithm", "ML-DSA-44");
+            obj.pushKV("pubkey", HexStr(pubkey));
+        }
+        return obj;
+    }
+
     UniValue operator()(const PayToAnchor& id) const { return UniValue(UniValue::VOBJ); }
     UniValue operator()(const WitnessUnknown& id) const { return UniValue(UniValue::VOBJ); }
 };

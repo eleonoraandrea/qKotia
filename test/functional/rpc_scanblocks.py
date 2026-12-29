@@ -8,7 +8,14 @@ from test_framework.blockfilter import (
     bip158_basic_element_hash,
     bip158_relevant_scriptpubkeys,
 )
+from test_framework.blocktools import (
+    COINBASE_MATURITY,
+    TIME_GENESIS_BLOCK,
+    create_block,
+    create_coinbase,
+)
 from test_framework.messages import COIN
+from test_framework.script import OP_TRUE
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -22,12 +29,23 @@ from test_framework.wallet import (
 
 class ScanblocksTest(BitcoinTestFramework):
     def set_test_params(self):
+        self.setup_clean_chain = True
         self.num_nodes = 2
         self.extra_args = [["-blockfilterindex=1"], []]
 
     def run_test(self):
         node = self.nodes[0]
         wallet = MiniWallet(node)
+
+        # The first block is always the same, because of the false positive below.
+        # The genesis block has no output script that a filter could contain.
+        block_time = TIME_GENESIS_BLOCK + 600
+        coinbase = create_coinbase(1, script_pubkey=bytes([OP_TRUE]))
+        coinbase.nTime = block_time
+        block = create_block(int(node.getbestblockhash(), 16), coinbase, ntime=block_time)
+        block.solve()
+        assert_equal(node.submitblock(block.serialize().hex()), None)
+        self.generate(wallet, COINBASE_MATURITY + 2)
 
         # send 1.0, mempool only
         _, spk_1, addr_1 = getnewdestination()
@@ -37,7 +55,7 @@ class ScanblocksTest(BitcoinTestFramework):
         # send 1.0, mempool only
         # childkey 5 of `parent_key`
         wallet.send_to(from_node=node,
-                       scriptPubKey=address_to_scriptpubkey("mkS4HXoTYWRTescLGaUTGbtTTYX5EjJyEE"),
+                       scriptPubKey=address_to_scriptpubkey("TeDuyePVbPa2rNLSAhV7Sxe48qvdFbna1T"),
                        amount=1 * COIN)
 
         # mine a block and assure that the mined blockhash is in the filterresult
@@ -84,28 +102,28 @@ class ScanblocksTest(BitcoinTestFramework):
 
         # check that false-positives are included in the result now; note that
         # finding a false-positive at runtime would take too long, hence we simply
-        # use a pre-calculated one that collides with the regtest genesis block's
-        # coinbase output and verify that their BIP158 ranged hashes match
-        genesis_blockhash = node.getblockhash(0)
-        genesis_spks = bip158_relevant_scriptpubkeys(node, genesis_blockhash)
-        assert_equal(len(genesis_spks), 1)
-        genesis_coinbase_spk = list(genesis_spks)[0]
-        false_positive_spk = bytes.fromhex("001400000000000000000000000000000000000cadcb")
+        # use a pre-calculated one that collides with the coinbase output of the
+        # first block and verify that their BIP158 ranged hashes match
+        first_blockhash = node.getblockhash(1)
+        first_spks = bip158_relevant_scriptpubkeys(node, first_blockhash)
+        assert_equal(first_spks, {bytes([OP_TRUE])})
+        coinbase_spk = list(first_spks)[0]
+        false_positive_spk = bytes.fromhex("0014000000000000000000000000000000000003a6e2")
 
-        genesis_coinbase_hash = bip158_basic_element_hash(genesis_coinbase_spk, 1, genesis_blockhash)
-        false_positive_hash = bip158_basic_element_hash(false_positive_spk, 1, genesis_blockhash)
-        assert_equal(genesis_coinbase_hash, false_positive_hash)
+        coinbase_hash = bip158_basic_element_hash(coinbase_spk, 1, first_blockhash)
+        false_positive_hash = bip158_basic_element_hash(false_positive_spk, 1, first_blockhash)
+        assert_equal(coinbase_hash, false_positive_hash)
 
-        assert genesis_blockhash in node.scanblocks(
-            "start", [{"desc": f"raw({genesis_coinbase_spk.hex()})"}], 0, 0)['relevant_blocks']
-        assert genesis_blockhash in node.scanblocks(
-            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 0, 0)['relevant_blocks']
+        assert first_blockhash in node.scanblocks(
+            "start", [{"desc": f"raw({coinbase_spk.hex()})"}], 1, 1)['relevant_blocks']
+        assert first_blockhash in node.scanblocks(
+            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 1, 1)['relevant_blocks']
 
         # check that the filter_false_positives option works
-        assert genesis_blockhash in node.scanblocks(
-            "start", [{"desc": f"raw({genesis_coinbase_spk.hex()})"}], 0, 0, "basic", {"filter_false_positives": True})['relevant_blocks']
-        assert genesis_blockhash not in node.scanblocks(
-            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 0, 0, "basic", {"filter_false_positives": True})['relevant_blocks']
+        assert first_blockhash in node.scanblocks(
+            "start", [{"desc": f"raw({coinbase_spk.hex()})"}], 1, 1, "basic", {"filter_false_positives": True})['relevant_blocks']
+        assert first_blockhash not in node.scanblocks(
+            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 1, 1, "basic", {"filter_false_positives": True})['relevant_blocks']
 
         # test node with disabled blockfilterindex
         assert_raises_rpc_error(-1, "Index is not enabled for filtertype basic",

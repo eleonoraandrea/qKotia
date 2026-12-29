@@ -7,8 +7,9 @@ points:
   not protect coins.** An absolute one (BIP 65, `after(n)`) does. A lock time is compared with the time of the block, and not
   with the median time of the blocks before it.
 * BIP 34, BIP 65, BIP 66 and the new rule for `OP_CHECKMULTISIG` of BIP 147 are in force since the first block.
-* SegWit (BIP 141, BIP 143, BIP 144) and Taproot (BIP 341, BIP 342, BIP 86) are not in force on any network. That is why there
-  are no compact blocks (BIP 152) either.
+* SegWit (BIP 141, BIP 143, BIP 144) is in force on testnet and regtest, but not on the main network. The hash that is signed
+  covers the time of the transaction as well, see [p2mr.md](p2mr.md). Without SegWit there are no compact blocks (BIP 152).
+* Taproot (BIP 341, BIP 342, BIP 86) is not in force on any network.
 * Nothing is voted on (BIP 9), a transaction is never replaced by another one with a higher fee (BIP 125), and there is no
   testnet4 (BIP 94) and no signet (BIP 325).
 

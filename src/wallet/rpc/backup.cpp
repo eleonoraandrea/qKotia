@@ -560,7 +560,9 @@ RPCHelpMan dumpprivkey()
     }
     if (pwallet->m_wallet_unlock_staking_only)
         throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Wallet is unlocked for staking only");
-    if (std::holds_alternative<PQKeyHash>(dest)) {
+    CPQKeyID pq_keyid;
+    const auto* p2mr{std::get_if<WitnessV2P2MR>(&dest)};
+    if (std::holds_alternative<PQKeyHash>(dest) || (p2mr && spk_man.GetP2MRKeyID(*p2mr, pq_keyid))) {
         throw JSONRPCError(RPC_TYPE_ERROR, "Q private keys cannot be exported with dumpprivkey; use backupwallet");
     }
     auto keyid = GetKeyForDestination(spk_man, dest);
@@ -855,6 +857,7 @@ static std::string RecurseImportData(const CScript& script, ImportData& import_d
     case TxoutType::PQKEYHASH:
     case TxoutType::WITNESS_UNKNOWN:
     case TxoutType::WITNESS_V1_TAPROOT:
+    case TxoutType::WITNESS_V2_P2MR:
     case TxoutType::ANCHOR:
         return "unrecognized script";
     } // no default case, so the compiler can warn about missing cases
@@ -1014,9 +1017,7 @@ static UniValue ProcessImportDescriptor(ImportData& import_data, std::map<CKeyID
     if (parsed_desc->GetOutputType() == OutputType::BECH32M) {
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Bech32m descriptors cannot be imported into legacy wallets");
     }
-    if (const auto type{parsed_desc->GetOutputType()}; type && !IsOutputTypeAvailable(*type)) {
-        throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
-    }
+    EnsureDescriptorAvailable(*parsed_desc);
 
     have_solving_data = parsed_desc->IsSolvable();
     const bool watch_only = data.exists("watchonly") ? data["watchonly"].get_bool() : false;
@@ -1431,9 +1432,7 @@ static UniValue ProcessDescriptorImport(CWallet& wallet, const UniValue& data, c
             }
         }
 
-        if (const auto type{parsed_desc->GetOutputType()}; type && !IsOutputTypeAvailable(*type)) {
-            throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
-        }
+        EnsureDescriptorAvailable(*parsed_desc);
 
         // Active descriptors must be ranged
         if (active && !parsed_desc->IsRange()) {

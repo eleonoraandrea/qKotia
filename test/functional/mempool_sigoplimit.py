@@ -54,7 +54,7 @@ class BytesPerSigOpTest(BitcoinTestFramework):
         fund = self.wallet.send_to(
             from_node=self.nodes[0],
             scriptPubKey=script_to_p2wsh_script(witness_script),
-            amount=1000000,
+            amount=3000000,
         )
 
         # create spending transaction
@@ -117,7 +117,7 @@ class BytesPerSigOpTest(BitcoinTestFramework):
         # tx by getting rid of the large padding output)
         tx.vout[0].scriptPubKey = CScript([OP_RETURN, b'test123'])
         assert_greater_than(sigop_equivalent_vsize, tx.get_vsize())
-        self.nodes[0].sendrawtransaction(hexstring=tx.serialize().hex(), maxburnamount='1.0')
+        self.nodes[0].sendrawtransaction(hexstring=tx.serialize().hex(), maxfeerate=0, maxburnamount='1.0')
 
         # fetch parent tx, which doesn't contain any sigops
         parent_txid = tx.vin[0].prevout.hash.to_bytes(32, 'big').hex()

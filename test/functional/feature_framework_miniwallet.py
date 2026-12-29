@@ -42,7 +42,8 @@ class FeatureFrameworkMiniWalletTest(BitcoinTestFramework):
         for i in range(10):
             tag = ''.join(random.choice(string.ascii_letters) for _ in range(20))
             self.log.debug(f"-> ({i}) tag name: {tag}")
-            tagged_wallet = MiniWallet(node, tag_name=tag)
+            mode = [MiniWalletMode.ADDRESS_OP_TRUE, MiniWalletMode.WITNESS_OP_TRUE][i % 2]
+            tagged_wallet = MiniWallet(node, tag_name=tag, mode=mode)
             untagged_wallet.send_to(from_node=node, scriptPubKey=tagged_wallet.get_scriptPubKey(), amount=100000)
             tagged_wallet.rescan_utxos()
             tagged_wallet.send_self_transfer(from_node=node)
@@ -52,6 +53,7 @@ class FeatureFrameworkMiniWalletTest(BitcoinTestFramework):
         node = self.nodes[0]
         self.wallets = [
             ("ADDRESS_OP_TRUE", MiniWallet(node, mode=MiniWalletMode.ADDRESS_OP_TRUE)),
+            ("WITNESS_OP_TRUE", MiniWallet(node, mode=MiniWalletMode.WITNESS_OP_TRUE)),
             ("RAW_OP_TRUE",     MiniWallet(node, mode=MiniWalletMode.RAW_OP_TRUE)),
             ("RAW_P2PK",        MiniWallet(node, mode=MiniWalletMode.RAW_P2PK)),
         ]

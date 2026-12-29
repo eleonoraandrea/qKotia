@@ -50,6 +50,9 @@ static constexpr unsigned int MAX_STANDARD_SCRIPTSIG_SIZE{1650};
 static constexpr unsigned int MAX_STANDARD_PQ_SCRIPTSIG_SIZE{4000};
 /** What it takes to spend from a Q address: outpoint, length of the scriptSig, scriptSig, sequence */
 static constexpr unsigned int PQ_INPUT_SIZE{36 + 3 + PQ_SCRIPTSIG_SIZE + 4};
+/** The witness of an input that spends from a P2MR address with one ML-DSA-44 key: number of elements, public key with
+ * signature and hash type, script with that key and OP_CHECKSIG, control block of a tree with a single script */
+static constexpr unsigned int P2MR_MLDSA44_WITNESS_SIZE{1 + 3 + MLDSA44_PUBLIC_KEY_SIZE + MLDSA44_SIGNATURE_SIZE + 1 + 1 + 35 + 1 + 1};
 /** The maximum size in bytes of witness input stack items - REMOVED TO MATCH BITCOIN CORE */
 // static const unsigned int MAX_STANDARD_WITNESS_SIZE{100000};
 /** Min feerate for defining dust.
@@ -101,7 +104,8 @@ static constexpr unsigned int MANDATORY_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY_P2SH |
                                                              SCRIPT_VERIFY_CHECKSEQUENCEVERIFY |
                                                              SCRIPT_VERIFY_DERKEY |
                                                              SCRIPT_VERIFY_CHECKPQ |
-                                                             SCRIPT_VERIFY_WITNESS};
+                                                             SCRIPT_VERIFY_WITNESS |
+                                                             SCRIPT_VERIFY_P2MR};
 
 /**
  * Standard script verification flags that standard transactions will comply
@@ -134,7 +138,7 @@ CAmount GetDustThreshold(const CTxOut& txout, const CFeeRate& dustRelayFee);
 
 bool IsDust(const CTxOut& txout, const CFeeRate& dustRelayFee);
 
-bool IsStandard(const CScript& scriptPubKey, const std::optional<unsigned>& max_datacarrier_bytes, TxoutType& whichType, const bool witnessEnabled = false);
+bool IsStandard(const CScript& scriptPubKey, const std::optional<unsigned>& max_datacarrier_bytes, TxoutType& whichType, const bool witnessEnabled = false, const bool taprootEnabled = false);
 
 
 // Changing the default transaction version requires a two step process: first
@@ -146,7 +150,7 @@ static constexpr decltype(CTransaction::version) TX_MAX_STANDARD_VERSION{2};
 * Check for standard transaction types
 * @return True if all outputs (scriptPubKeys) use only standard transaction forms
 */
-bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_datacarrier_bytes, bool permit_bare_multisig, const CFeeRate& dust_relay_fee, std::string& reason, const bool witnessEnabled = false);
+bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_datacarrier_bytes, bool permit_bare_multisig, const CFeeRate& dust_relay_fee, std::string& reason, const bool witnessEnabled = false, const bool taprootEnabled = false);
 /**
 * Check for standard transaction types
 * @param[in] mapInputs       Map of previous transactions that have outputs we're spending

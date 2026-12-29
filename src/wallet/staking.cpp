@@ -71,7 +71,8 @@ bool IsStakingSupportedKernelType(TxoutType whichType)
            whichType == TxoutType::PUBKEYHASH ||
            whichType == TxoutType::PQKEYHASH ||
            whichType == TxoutType::WITNESS_V0_KEYHASH ||
-           whichType == TxoutType::WITNESS_V1_TAPROOT;
+           whichType == TxoutType::WITNESS_V1_TAPROOT ||
+           whichType == TxoutType::WITNESS_V2_P2MR;
 }
 
 bool IsStakingSupportedScript(const CScript& scriptPubKey)
@@ -334,7 +335,6 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
         return false;
 
     std::set<std::pair<const CWalletTx*, unsigned int> > setCoins;
-    std::vector<CTransactionRef> vwtxPrev;
     CAmount nAllowedBalance = nBalance - wallet.m_reserve_balance;
 
     // Select coins with suitable depth
@@ -411,7 +411,6 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                 txNew.nTime -= n;
                 txNew.vin.push_back(CTxIn(pcoin.first->GetHash(), pcoin.second));
                 nCredit += pcoin.first->tx->vout[pcoin.second].nValue;
-                vwtxPrev.push_back(pcoin.first->tx);
                 if (!block_key_script.empty()) txNew.vout.push_back(CTxOut(0, block_key_script));
                 txNew.vout.push_back(CTxOut(0, scriptPubKeyOut));
                 LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: added kernel type=%d\n", wallet.GetName(), (int)whichType);
@@ -459,7 +458,6 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
 
             txNew.vin.push_back(CTxIn(pcoin.first->GetHash(), pcoin.second));
             nCredit += pcoin.first->tx->vout[pcoin.second].nValue;
-            vwtxPrev.push_back(pcoin.first->tx);
         }
     }
 
@@ -482,34 +480,19 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
         txNew.vout[out].nValue = nCredit;
     }
 
-    // Sign
-    int nIn = 0;
-
-    if (wallet.IsLegacy()) {
-        for (const auto &pcoin : vwtxPrev) {
-            SignatureData empty;
-            if (!SignSignature(*wallet.GetLegacyScriptPubKeyMan(), *pcoin, txNew, nIn++, SIGHASH_ALL, empty)) {
-                LogError("%s: failed to sign coinstake\n", __func__);
-                return false;
-            }
-        }
+    // Sign. The signature for a SegWit address covers all the coins that are spent.
+    std::map<COutPoint, Coin> coins;
+    for (const CTxIn& txin : txNew.vin) {
+        coins[txin.prevout]; // Create empty map entry keyed by prevout.
     }
-    else
-    {
-        // Fetch previous transactions (inputs):
-        std::map<COutPoint, Coin> coins;
-        for (const CTxIn& txin : txNew.vin) {
-            coins[txin.prevout]; // Create empty map entry keyed by prevout.
+    wallet.chain().findCoins(coins);
+    // Script verification errors
+    std::map<int, bilingual_str> input_errors;
+    if (!wallet.SignTransaction(txNew, coins, SIGHASH_DEFAULT, input_errors)) {
+        for (const auto& [idx, err] : input_errors) {
+            LogError("%s: failed to sign coinstake input %d: %s\n", __func__, idx, err.original);
         }
-        wallet.chain().findCoins(coins);
-        // Script verification errors
-        std::map<int, bilingual_str> input_errors;
-        if (!wallet.SignTransaction(txNew, coins, SIGHASH_ALL, input_errors)) {
-            for (const auto& [idx, err] : input_errors) {
-                LogError("%s: failed to sign coinstake input %d: %s\n", __func__, idx, err.original);
-            }
-            return false;
-        }
+        return false;
     }
 
     // Limit size

@@ -105,8 +105,13 @@ void RegenerateCommitments(CBlock& block, ChainstateManager& chainman)
 {
     CMutableTransaction tx{*block.vtx.at(0)};
     // Without SegWit there is no commitment
-    if (const int index{GetWitnessCommitmentIndex(block)}; index != NO_WITNESS_COMMITMENT) {
-        tx.vout.erase(tx.vout.begin() + index);
+    if (GetWitnessCommitment(block)) {
+        if (block.IsProofOfStake()) {
+            CScript& script_sig{tx.vin[0].scriptSig};
+            script_sig.resize(script_sig.size() - STAKED_WITNESS_COMMITMENT);
+        } else {
+            tx.vout.erase(tx.vout.begin() + GetWitnessCommitmentIndex(block));
+        }
     }
     block.vtx.at(0) = MakeTransactionRef(tx);
 
@@ -201,6 +206,9 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
         nBlockSigOpsCost += COINSTAKE_RESERVED_SIGOPS_COST;
     }
     m_lock_time_cutoff = pindexPrev->GetMedianTimePast();
+    // The program that asks for a template with a kernel of its own adds the coinstake, and that changes the commitment
+    // to the witnesses. It does not have to know about SegWit as long as no transaction in the block has a witness.
+    m_include_witness = pwallet || !m_options.pos_block_time;
 
     int nPackagesSelected = 0;
     int nDescendantsUpdated = 0;
@@ -309,7 +317,9 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
 
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
     pblock->vtx[0] = MakeTransactionRef(std::move(coinbaseTx));
-    pblocktemplate->vchCoinbaseCommitment = m_chainstate.m_chainman.GenerateCoinbaseCommitment(*pblock, pindexPrev);
+    if (m_include_witness) {
+        pblocktemplate->vchCoinbaseCommitment = m_chainstate.m_chainman.GenerateCoinbaseCommitment(*pblock, pindexPrev);
+    }
     pblocktemplate->vTxFees[0] = -nFees;
 
     LogPrintf("CreateNewBlock(): block weight: %u txs: %u fees: %ld sigops %d\n", GetBlockWeight(*pblock), nBlockTx, nFees, nBlockSigOpsCost);
@@ -377,6 +387,9 @@ bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& packa
 {
     for (CTxMemPool::txiter it : package) {
         if (!IsFinalTx(it->GetTx(), nHeight, m_lock_time_cutoff)) {
+            return false;
+        }
+        if (!m_include_witness && it->GetTx().HasWitness()) {
             return false;
         }
         // peercoin: timestamp limit
@@ -606,7 +619,13 @@ void IncrementExtraNonce(CBlock* pblock, const CBlockIndex* pindexPrev, unsigned
     ++nExtraNonce;
     unsigned int nHeight = pindexPrev->nHeight + 1; // Height first in coinbase required for block.version=2
     CMutableTransaction txCoinbase(*pblock->vtx[0]);
-    txCoinbase.vin[0].scriptSig = (CScript() << nHeight << CScriptNum(nExtraNonce));
+    CScript script_sig{CScript() << nHeight << CScriptNum(nExtraNonce)};
+    if (pblock->IsProofOfStake() && GetWitnessCommitment(*pblock)) {
+        // The commitment to the witnesses stays at the end, see GetWitnessCommitment(). It does not depend on the coinbase.
+        const CScript& old{txCoinbase.vin[0].scriptSig};
+        script_sig.insert(script_sig.end(), old.end() - STAKED_WITNESS_COMMITMENT, old.end());
+    }
+    txCoinbase.vin[0].scriptSig = script_sig;
     assert(txCoinbase.vin[0].scriptSig.size() <= 100);
 
     pblock->vtx[0] = MakeTransactionRef(std::move(txCoinbase));

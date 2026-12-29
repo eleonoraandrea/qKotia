@@ -52,6 +52,8 @@ class DustRelayFeeTest(BitcoinTestFramework):
             tx_size = len(CTxOut(nValue=0, scriptPubKey=output_script).serialize())
             if type_desc == "Q address":
                 tx_size += 3799  # public key and signature of ML-DSA-44 in the scriptSig
+            elif type_desc == "P2MR":
+                tx_size += 984  # and here in the witness
             else:
                 tx_size += 67 if output_script.IsWitnessProgram() else 148
             dust_threshold = int(get_fee(tx_size, dust_relay_fee) * COIN)
@@ -90,14 +92,20 @@ class DustRelayFeeTest(BitcoinTestFramework):
             (CScript([b'\x44' * 20, OP_NOP4]),                 "Q address"),
             (key_to_p2wpkh_script(pubkey),                     "P2WPKH"),
             (script_to_p2wsh_script(CScript([OP_TRUE])),       "P2WSH"),
-            (output_key_to_p2tr_script(pubkey[1:]),            "P2TR"),
-            # witness programs for segwitv2+ can be between 2 and 40 bytes
-            (program_to_witness_script(2,  b'\x66' * 2),       "P2?? (future witness version 2)"),
-            (program_to_witness_script(16, b'\x77' * 40),      "P2?? (future witness version 16)"),
+            (program_to_witness_script(2, b'\x55' * 32),       "P2MR"),
             # largest possible output script considered standard
             (keys_to_multisig_script([uncompressed_pubkey]*3), "bare multisig (m-of-3)"),
             (CScript([OP_RETURN, b'superimportanthash']),      "null data (OP_RETURN)"),
         )
+
+        # No rule protects the coins of these outputs, so they are not relayed: Taproot is not active on this chain, and
+        # witness programs of other versions and sizes are kept for later rules
+        for script in (output_key_to_p2tr_script(pubkey[1:]), program_to_witness_script(2, b'\x66' * 2), program_to_witness_script(16, b'\x77' * 40)):
+            tx = self.wallet.create_self_transfer()["tx"]
+            tx.vout.append(CTxOut(nValue=COIN, scriptPubKey=script))
+            tx.vout[0].nValue -= COIN
+            res = self.nodes[0].testmempoolaccept([tx.serialize().hex()])[0]
+            assert_equal((res["allowed"], res["reject-reason"]), (False, "scriptpubkey"))
 
         # outputs with a witness program are standard only with segwit
         if "segwit" not in self.nodes[0].getdeploymentinfo()["deployments"]:

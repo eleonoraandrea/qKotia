@@ -4,6 +4,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test wallet createwalletdescriptor RPC."""
 
+from test_framework.blocktools import TAPROOT_ACTIVE
 from test_framework.descriptors import descsum_create
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -20,6 +21,7 @@ class WalletCreateDescriptorTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 1
+        self.extra_args = [[TAPROOT_ACTIVE]]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()

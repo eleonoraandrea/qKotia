@@ -2,11 +2,19 @@
 # Copyright (c) 2026 The Kotia developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Stake with the coins of classic addresses and of Q addresses."""
+"""Stake with the coins of classic addresses, of Q addresses and of their SegWit form."""
 
 from decimal import Decimal
 import time
 
+from test_framework.messages import (
+    CBlock,
+    from_hex,
+    hash256,
+    msg_block,
+    ser_uint256,
+)
+from test_framework.p2p import P2PInterface
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -19,6 +27,8 @@ WINDOW = 16
 # Coins need as many confirmations to stake
 MATURITY = 10
 REWARD = 20
+# How the last 37 bytes of the coinbase scriptSig of a staked block start on a chain with SegWit
+COMMITMENT = "24aa21a9ed"
 
 
 class WalletStakingTest(BitcoinTestFramework):
@@ -81,7 +91,8 @@ class WalletStakingTest(BitcoinTestFramework):
         # The other node agrees
         self.sync_blocks()
         coinstake = block["tx"][1]
-        assert_equal(block["tx"][0]["vout"][0]["value"], 0)
+        coinbase = block["tx"][0]
+        assert_equal([txout["value"] for txout in coinbase["vout"]], [0])
         coins = [self.staker.gettransaction(txid=txin["txid"], verbose=True)["decoded"]["vout"][txin["vout"]] for txin in coinstake["vin"]]
         scripts = {coin["scriptPubKey"]["hex"] for coin in coins}
         assert_equal(len(scripts), 1)
@@ -91,7 +102,11 @@ class WalletStakingTest(BitcoinTestFramework):
         outputs = coinstake["vout"]
         assert_equal(outputs[0]["scriptPubKey"]["hex"], "")
         block_key = outputs[1]["scriptPubKey"]["hex"]
-        if script == self.q_script:
+        kind = {self.q_script: "q", self.segwit_script: "segwit"}.get(script, "classic")
+        # The commitment to the witnesses is at the end of the scriptSig, also in a block without any
+        assert_equal(coinbase["vin"][0]["coinbase"][-74:-64], COMMITMENT)
+        assert_equal(coinbase["vin"][0]["txinwitness"], ["00" * 32])
+        if kind != "classic":
             # The key of the block signature: a compressed public key behind OP_RETURN, a new one for every block
             assert_equal(outputs[1]["value"], 0)
             assert_equal((block_key[:4], len(block_key)), ("6a21", 70))
@@ -100,14 +115,17 @@ class WalletStakingTest(BitcoinTestFramework):
             assert len(outputs) >= 3
             for txout in outputs[2:]:
                 assert_equal(txout["scriptPubKey"]["hex"], script)
-            assert all(len(txin["scriptSig"]["hex"]) > 7000 for txin in coinstake["vin"])
+            if kind == "q":
+                assert all(len(txin["scriptSig"]["hex"]) > 7000 for txin in coinstake["vin"])
+            else:
+                assert_equal({(txin["scriptSig"]["hex"], len(txin["txinwitness"])) for txin in coinstake["vin"]}, {("", 3)})
         else:
             # A classic address gets its coins back with the public key in the output
             assert_equal((block_key[:2], block_key[-2:], len(block_key)), ("21", "ac", 70))
             assert outputs[1]["value"] > 0
             for txout in outputs[1:]:
                 assert_equal(txout["scriptPubKey"]["hex"], block_key)
-        return ("q" if script == self.q_script else "classic", len(coins))
+        return (kind, len(coins))
 
     def run_test(self):
         self.staker = self.nodes[0]
@@ -119,6 +137,7 @@ class WalletStakingTest(BitcoinTestFramework):
         assert_equal(self.other.staking(True), {"staking": False, "error": "Staking is disabled for this node"})
 
         self.test_addresses()
+        self.test_segwit()
         self.test_reserve()
         self.test_encrypted_wallet()
         self.test_spend_stake()
@@ -127,6 +146,8 @@ class WalletStakingTest(BitcoinTestFramework):
     def test_addresses(self):
         self.q_address = self.staker.getnewpqaddress("stake")
         self.q_script = self.staker.getaddressinfo(self.q_address)["scriptPubKey"]
+        self.segwit_address = self.staker.getnewpqaddress("stake", "bech32m")
+        self.segwit_script = self.staker.getaddressinfo(self.segwit_address)["scriptPubKey"]
         self.mine(MATURITY + 1)
         for _ in range(12):
             self.other.sendtoaddress(self.q_address, 100)
@@ -151,6 +172,83 @@ class WalletStakingTest(BitcoinTestFramework):
         assert_equal(self.staker.getbalances()["mine"]["stake"], 1300 + 3 * REWARD)
         self.mine(MATURITY)
         assert_equal(self.staker.getbalance(), 1300 + 3 * REWARD)
+
+    def test_segwit(self):
+        self.log.info("Coins of a SegWit address stake with a witness, and the block commits to it")
+        coins = self.staker.listunspent()
+        self.staker.lockunspent(False, [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins])
+        for _ in range(2):
+            self.other.sendtoaddress(self.segwit_address, 100)
+        self.sync_mempools()
+        self.mine(MATURITY)
+        self.disconnect_nodes(0, 1)
+        block = self.stake()
+        assert_equal(len(block["tx"][1]["vin"]), 2)
+
+        self.log.info("A falsified copy of the block is refused, and the other node still takes the real one")
+        raw = self.staker.getblock(block["hash"], 0)
+        before = self.other.getbestblockhash()
+        peer = self.other.add_p2p_connection(P2PInterface())
+
+        def check_copy(name, change, reason, answer):
+            self.log.debug(name)
+            copy = from_hex(CBlock(), raw)
+            change(copy)
+            copy.rehash()
+            assert_equal(copy.hash, block["hash"])
+            assert copy.serialize().hex() != raw
+            with self.other.assert_debug_log([reason]):
+                peer.send_message(msg_block(copy))
+                peer.sync_with_ping()
+            if answer is not None:
+                assert_equal(self.other.submitblock(copy.serialize().hex()), answer)
+            assert_equal(self.other.getbestblockhash(), before)
+
+        def flip(data, position):
+            return data[:position] + bytes([data[position] ^ 1]) + data[position + 1:]
+
+        def change_signature(copy):
+            stack = copy.vtx[1].wit.vtxinwit[0].scriptWitness.stack
+            stack[0] = flip(stack[0], 2000)
+
+        def remove_witness(copy):
+            for tx in copy.vtx:
+                tx.wit.vtxinwit = []
+
+        def remove_nonce(copy):
+            copy.vtx[0].wit.vtxinwit = []
+
+        check_copy("Another signature in the witness", change_signature, "bad-witness-merkle-match", "bad-witness-merkle-match")
+        # submitblock adds the reserved value itself if there is none
+        check_copy("No witness at all", remove_witness, "bad-witness-nonce-size", "bad-witness-merkle-match")
+        check_copy("No reserved value in the coinbase", remove_nonce, "bad-witness-nonce-size", None)
+        check_copy("Another signature of the block", lambda copy: setattr(copy, "vchBlockSig", flip(copy.vchBlockSig, 20)), "bad-blk-signature", "bad-blk-signature")
+        check_copy("No signature of the block", lambda copy: setattr(copy, "vchBlockSig", b""), "bad block signature encoding", "bad-signature-encoding")
+        # The commitment is that of BIP 141, only its place is another
+        copy = from_hex(CBlock(), raw)
+        commitment = hash256(ser_uint256(copy.calc_witness_merkle_root()) + bytes(32))
+        assert_equal(copy.vtx[0].vin[0].scriptSig[-37:], bytes.fromhex(COMMITMENT) + commitment)
+        peer.send_message(msg_block(copy))
+        peer.sync_with_ping()
+        assert_equal(self.other.getbestblockhash(), block["hash"])
+        self.other.disconnect_p2ps()
+        self.connect_nodes(0, 1)
+        assert_equal(self.check_coinstake(block), ("segwit", 2))
+
+        self.log.info("The stake can be spent like every other coin")
+        self.mine(MATURITY)
+        coin, = self.staker.listunspent()
+        assert_equal((coin["address"], coin["amount"]), (self.segwit_address, 200 + REWARD))
+        self.staker.sendall([self.other.getnewaddress()])
+        self.sync_mempools()
+        self.staker.lockunspent(True)
+        self.log.info("A payment with a witness in the block of another stake")
+        block = self.stake()
+        assert_equal((len(block["tx"]), "txinwitness" in block["tx"][2]["vin"][0]), (3, True))
+        fee = -self.staker.gettransaction(block["tx"][2]["txid"])["fee"]
+        assert self.check_coinstake(block, fee)[0] in ("classic", "q")
+        self.mine(MATURITY)
+        assert_equal(self.staker.getbalance(), 1300 + 4 * REWARD + fee)
 
     def test_reserve(self):
         self.log.info("Reserved coins do not stake")

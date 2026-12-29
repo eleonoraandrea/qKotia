@@ -27,12 +27,12 @@ but still know when to expect mixing due to the wallet being close to empty.
 
 """
 
+from decimal import Decimal
 import random
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.blocktools import COINBASE_MATURITY
 
 ADDRESS_TYPES = [
-    "bech32m",
     "bech32",
     "p2sh-segwit",
     "legacy",
@@ -43,12 +43,6 @@ def is_bech32_address(node, addr):
     """Check if an address contains a bech32 output."""
     addr_info = node.getaddressinfo(addr)
     return addr_info['desc'].startswith('wpkh(')
-
-
-def is_bech32m_address(node, addr):
-    """Check if an address contains a bech32m output."""
-    addr_info = node.getaddressinfo(addr)
-    return addr_info['desc'].startswith('tr(')
 
 
 def is_p2sh_segwit_address(node, addr):
@@ -82,7 +76,6 @@ def is_same_type(node, tx):
     has_legacy = False
     has_p2sh = False
     has_bech32 = False
-    has_bech32m = False
 
     for addr in inputs:
         if is_legacy_address(node, addr):
@@ -91,10 +84,8 @@ def is_same_type(node, tx):
             has_p2sh = True
         if is_bech32_address(node, addr):
             has_bech32 = True
-        if is_bech32m_address(node, addr):
-            has_bech32m = True
 
-    return (sum([has_legacy, has_p2sh, has_bech32, has_bech32m]) == 1)
+    return (sum([has_legacy, has_p2sh, has_bech32]) == 1)
 
 
 def generate_payment_values(n, m):
@@ -130,12 +121,12 @@ class AddressInputTypeGrouping(BitcoinTestFramework):
         self.skip_if_no_sqlite()
 
     def make_payment(self, A, B, v, addr_type):
-        fee_rate = random.randint(1, 20)
-        self.log.debug(f"Making payment of {v} BTC at fee_rate {fee_rate}")
+        fee_rate = Decimal(random.randint(1, 20)) / 10000
+        self.log.debug(f"Making payment of {v} KOT at fee_rate {fee_rate}")
+        B.settxfee(fee_rate)
         tx = B.sendtoaddress(
             address=A.getnewaddress(address_type=addr_type),
             amount=v,
-            fee_rate=fee_rate,
         )
         return tx
 
@@ -158,10 +149,6 @@ class AddressInputTypeGrouping(BitcoinTestFramework):
             self.log.debug(f"Making payment of {v} BTC to bech32")
             A.sendtoaddress(B.getnewaddress(address_type="bech32"), v)
 
-        for v in generate_payment_values(3, 10):
-            self.log.debug(f"Making payment of {v} BTC to bech32m")
-            A.sendtoaddress(B.getnewaddress(address_type="bech32m"), v)
-
         self.generate(A, 1)
 
         self.log.info("Sending payments from B to A")
@@ -172,7 +159,7 @@ class AddressInputTypeGrouping(BitcoinTestFramework):
             self.generate(A, 1)
             assert is_same_type(B, tx)
 
-        tx = self.make_payment(A, B, 30.99, random.choice(ADDRESS_TYPES))
+        tx = self.make_payment(A, B, 20.95, random.choice(ADDRESS_TYPES))
         assert not is_same_type(B, tx)
 
 

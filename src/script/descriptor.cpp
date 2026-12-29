@@ -746,6 +746,12 @@ public:
 
     std::optional<OutputType> GetOutputType() const override { return std::nullopt; }
 
+    bool IsAvailable() const override
+    {
+        const auto type{GetOutputType()};
+        return !type || IsOutputTypeAvailable(*type);
+    }
+
     std::optional<int64_t> ScriptSize() const override { return {}; }
 
     /** A helper for MaxSatisfactionWeight.
@@ -774,6 +780,15 @@ public:
     }
 };
 
+/** Whether the rules of the chain protect the coins of this address */
+bool IsDestinationAvailable(const CTxDestination& dest)
+{
+    // It comes with SegWit, the other Bech32m addresses are those of Taproot
+    if (std::holds_alternative<WitnessV2P2MR>(dest)) return IsOutputTypeAvailable(OutputType::BECH32);
+    const auto type{OutputTypeFromDestination(dest)};
+    return !type || IsOutputTypeAvailable(*type);
+}
+
 /** A parsed addr(A) descriptor. */
 class AddressDescriptor final : public DescriptorImpl
 {
@@ -789,6 +804,7 @@ public:
     {
         return OutputTypeFromDestination(m_destination);
     }
+    bool IsAvailable() const override { return IsDestinationAvailable(m_destination); }
     bool IsSingleType() const final { return true; }
     bool ToPrivateString(const SigningProvider& arg, std::string& out) const final { return false; }
 
@@ -811,6 +827,12 @@ public:
         CTxDestination dest;
         ExtractDestination(m_script, dest);
         return OutputTypeFromDestination(dest);
+    }
+    bool IsAvailable() const override
+    {
+        CTxDestination dest;
+        ExtractDestination(m_script, dest);
+        return IsDestinationAvailable(dest);
     }
     bool IsSingleType() const final { return true; }
     bool ToPrivateString(const SigningProvider& arg, std::string& out) const final { return false; }
@@ -908,6 +930,37 @@ public:
     }
 
     std::optional<int64_t> MaxSatisfactionElems() const override { return 8; }
+};
+
+/** A parsed mr(pqk(K)) descriptor: a P2MR address that a single key can spend from, given by its ML-DSA-44 public key in hex. */
+class MRDescriptor final : public DescriptorImpl
+{
+    const std::vector<unsigned char> m_pubkey;
+protected:
+    std::string ToStringExtra() const override { return "pqk(" + HexStr(m_pubkey) + ")"; }
+    std::vector<CScript> MakeScripts(const std::vector<CPubKey>&, Span<const CScript>, FlatSigningProvider& out) const override
+    {
+        const CPQKeyID id{GetPQKeyID(m_pubkey)};
+        const WitnessV2P2MR output{GetP2MRForKey(m_pubkey)};
+        out.pq_pubkeys.emplace(id, m_pubkey);
+        out.p2mr_keys.emplace(output, id);
+        return Vector(GetScriptForDestination(output));
+    }
+public:
+    explicit MRDescriptor(std::vector<unsigned char> pubkey) : DescriptorImpl({}, "mr"), m_pubkey(std::move(pubkey)) {}
+    std::optional<OutputType> GetOutputType() const override { return OutputType::BECH32M; }
+    // The other Bech32m addresses are those of Taproot
+    bool IsAvailable() const override { return IsOutputTypeAvailable(OutputType::BECH32); }
+    bool IsSingleType() const final { return true; }
+    bool ToPrivateString(const SigningProvider& arg, std::string& out) const final { return false; }
+
+    std::optional<int64_t> ScriptSize() const override { return 1 + 1 + WITNESS_V2_P2MR_SIZE; }
+
+    std::optional<int64_t> MaxSatisfactionWeight(bool) const override {
+        return P2MR_MLDSA44_WITNESS_SIZE - 1; // without the number of elements
+    }
+
+    std::optional<int64_t> MaxSatisfactionElems() const override { return 3; }
 };
 
 /** A parsed wpkh(P) descriptor. */
@@ -1771,6 +1824,18 @@ std::unique_ptr<DescriptorImpl> ParseScript(uint32_t& key_exp_index, Span<const 
         error = "Can only have pqkh() at top level";
         return nullptr;
     }
+    if (ctx == ParseScriptContext::TOP && Func("mr", expr)) {
+        std::optional<std::vector<unsigned char>> pubkey;
+        if (Func("pqk", expr)) pubkey = TryParseHex<unsigned char>(std::string(expr.begin(), expr.end()));
+        if (!pubkey || pubkey->size() != MLDSA44_PUBLIC_KEY_SIZE) {
+            error = "mr(): only pqk() with an ML-DSA-44 public key in hex is supported";
+            return nullptr;
+        }
+        return std::make_unique<MRDescriptor>(*pubkey);
+    } else if (Func("mr", expr)) {
+        error = "Can only have mr() at top level";
+        return nullptr;
+    }
     if (ctx == ParseScriptContext::TOP && Func("tr", expr)) {
         auto arg = Expr(expr);
         auto internal_key = ParsePubkey(key_exp_index, arg, ParseScriptContext::P2TR, out, error);
@@ -1969,6 +2034,13 @@ std::unique_ptr<DescriptorImpl> InferScript(const CScript& script, ParseScriptCo
         std::vector<unsigned char> pubkey;
         if (provider.GetPQPubKey(CPQKeyID(uint160(data[0])), pubkey)) {
             return std::make_unique<PQKHDescriptor>(std::move(pubkey));
+        }
+    }
+    if (txntype == TxoutType::WITNESS_V2_P2MR && ctx == ParseScriptContext::TOP) {
+        CPQKeyID keyid;
+        std::vector<unsigned char> pubkey;
+        if (provider.GetP2MRKeyID(WitnessV2P2MR{uint256{data[0]}}, keyid) && provider.GetPQPubKey(keyid, pubkey)) {
+            return std::make_unique<MRDescriptor>(std::move(pubkey));
         }
     }
     if (txntype == TxoutType::WITNESS_V0_KEYHASH && (ctx == ParseScriptContext::TOP || ctx == ParseScriptContext::P2SH)) {

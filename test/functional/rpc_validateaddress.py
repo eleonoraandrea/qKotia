@@ -1,25 +1,37 @@
 #!/usr/bin/env python3
 # Copyright (c) 2023 The Bitcoin Core developers
+# Copyright (c) 2026 The Kotia developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test validateaddress for main chain"""
 
-from test_framework.address import byte_to_base58
+from test_framework.address import byte_to_base58, b58chars
 from test_framework.segwit_addr import (
     Encoding,
     bech32_encode,
-    convertbits,
     encode_segwit_address,
 )
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
 
+# The first bytes of the addresses
+PUBKEY_ADDRESS = 46
+SCRIPT_ADDRESS = 45
+Q_ADDRESS = 58
+HASH = bytes.fromhex("751e76e8199196d454941c45d1b3a323f1433bd6")
+NO_SEGWIT = "SegWit (Bech32) addresses are not in use on this chain. Anyone could take coins sent to them."
 
-def blk_address(version: int, program: bytes, encoding=None) -> str:
-    if encoding is None:
-        encoding = Encoding.BECH32 if version == 0 else Encoding.BECH32M
-    data = [version] + convertbits(program, 8, 5)
-    return bech32_encode(encoding, "blk", data)
+
+def address_with(start: str) -> str:
+    """A very high Base58 address that starts with these characters"""
+    number = 0
+    for c in start.ljust(34, b58chars[-1]):
+        number = number * 58 + b58chars.index(c)
+    # One less, as the checksum could otherwise lead to the next character
+    data = ((number >> 32) - 1).to_bytes(21, "big")
+    address = byte_to_base58(data[1:], data[0])
+    assert address.startswith(start)
+    return address
 
 
 class ValidateAddressMainTest(BitcoinTestFramework):
@@ -34,145 +46,63 @@ class ValidateAddressMainTest(BitcoinTestFramework):
         assert_equal(info["scriptPubKey"], spk)
         assert "error" not in info
         assert "error_locations" not in info
+        return info
 
-    def check_invalid(self, addr, error_str, error_locations):
+    def check_invalid(self, addr, error_str, error_locations=()):
         res = self.nodes[0].validateaddress(addr)
         assert_equal(res["isvalid"], False)
         assert_equal(res["error"], error_str)
-        assert_equal(res["error_locations"], error_locations)
+        assert_equal(res["error_locations"], list(error_locations))
 
-    def test_validateaddress(self):
-        # Valid Bech32m (Taproot), Bech32 (P2WPKH/P2WSH), and Base58 addresses
-        taproot_program = bytes.fromhex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
-        p2wpkh_program = bytes.fromhex("751e76e8199196d454941c45d1b3a323f1433bd6")
-        p2wsh_program = bytes.fromhex("1863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262")
-        self.check_valid(encode_segwit_address("blk", 1, taproot_program), "5120" + taproot_program.hex())
-        self.check_valid(encode_segwit_address("blk", 0, p2wpkh_program).upper(), "0014" + p2wpkh_program.hex())
-        self.check_valid(encode_segwit_address("blk", 0, p2wsh_program), "0020" + p2wsh_program.hex())
+    def test_base58(self):
+        for version, start, spk in (
+            (PUBKEY_ADDRESS, "K", f"76a914{HASH.hex()}88ac"),
+            (SCRIPT_ADDRESS, "K", f"a914{HASH.hex()}87"),
+            (Q_ADDRESS, "Q", f"14{HASH.hex()}b3"),
+        ):
+            address = byte_to_base58(HASH, version)
+            assert_equal(address[0], start)
+            info = self.check_valid(address, spk)
+            assert_equal((info["address"], info["iswitness"]), (address, False))
+            self.check_invalid(address[:-1] + ("p" if address[-1] != "p" else "q"), "Invalid checksum or length of Base58 address (P2PKH or P2SH)")
 
-        pkh_hash = bytes.fromhex("751e76e8199196d454941c45d1b3a323f1433bd6")
-        sh_hash = bytes.fromhex("1863143c14c5166804bd19203356da136c985678")
-        self.check_valid(byte_to_base58(pkh_hash, 25), "76a914" + pkh_hash.hex() + "88ac")
-        self.check_valid(byte_to_base58(sh_hash, 85), "a914" + sh_hash.hex() + "87")
+        # Bitcoin, and the addresses of the test network
+        for version in (0, 5, 66, 65, 111):
+            self.check_invalid(byte_to_base58(HASH, version), "Invalid or unsupported Base58-encoded address.")
 
-        # Unsupported witness versions (v2-v16)
-        for version, program in [
-            (2, bytes([0x42]) * 32),
-            (14, bytes([0x42]) * 32),
-            (15, bytes([0x42]) * 32),
-            (16, bytes([0x42]) * 40),
-        ]:
-            self.check_invalid(
-                blk_address(version, program),
-                f"Unsupported Bech32 witness version {version} (only v0 and v1 are supported)",
-                [],
-            )
+        # Addresses that look like the start of a SegWit address in another case
+        for start in ("Kot1", "KoT1"):
+            address = address_with(start)
+            info = self.nodes[0].validateaddress(address)
+            assert_equal((info["isvalid"], info["address"], info["scriptPubKey"][:6]), (True, address, "76a914"))
 
-        # Non-32-byte v1 programs (including P2A and 40-byte v1)
-        self.check_invalid(
-            blk_address(1, bytes.fromhex("4e73")),
-            "Invalid Bech32 v1 address program size (2 bytes), expected 32",
-            [],
-        )
-        self.check_invalid(
-            blk_address(1, bytes([0xaa]) * 40),
-            "Invalid Bech32 v1 address program size (40 bytes), expected 32",
-            [],
-        )
+    def test_cashaddr(self):
+        # Another spelling of the normal addresses. It is only read.
+        info = self.check_valid("kotia:qq2zhf736hzf7qdfs0u2ajep87wvwpm3gu5uspt2nh", "76a914142ba7d1d5c49f01a983f8aecb213f9cc707714788ac")
+        assert_equal(info["address"], "KYPQ75Bb8Y6AXDe67wUZxuDHFGYWP2Vqmx")
+        info = self.check_valid("kotia:pq2zhf736hzf7qdfs0u2ajep87wvwpm3guredwvfg2", "a914142ba7d1d5c49f01a983f8aecb213f9cc707714787")
+        assert_equal(info["address"], "K93o7xtJRMdHhnW16X9FUmwVcmHZdsJCzJ")
+        self.check_invalid("kotia:qq2zhf736hzf7qdfs0u2ajep87wvwpm3gu5uspt2nq", "Invalid length, character or checksum of the address after \"kotia:\"")
 
-        # Invalid Bech32/Bech32m formats and checksums
-        self.check_invalid(
-            blk_address(0, bytes([0x11]) * 16),
-            "Invalid Bech32 v0 address program size (16 bytes), per BIP141",
-            [],
-        )
-        self.check_invalid(
-            blk_address(0, p2wpkh_program, Encoding.BECH32M),
-            "Version 0 witness address must use Bech32 checksum",
-            [],
-        )
-        self.check_invalid(
-            blk_address(1, taproot_program, Encoding.BECH32),
-            "Version 1+ witness address must use Bech32m checksum",
-            [],
-        )
-        v17_data = [17] + convertbits(taproot_program, 8, 5)
-        self.check_invalid(
-            bech32_encode(Encoding.BECH32M, "blk", v17_data),
-            "Invalid Bech32 address witness version",
-            [],
-        )
-        self.check_invalid(
-            encode_segwit_address("tblk", 0, p2wpkh_program),
-            "Invalid or unsupported Segwit (Bech32) or Base58 encoding.",
-            [],
-        )
-        valid_v0 = encode_segwit_address("blk", 0, p2wpkh_program)
-        bad_checksum_bech32 = valid_v0[:-1] + ("q" if valid_v0[-1] != "q" else "p")
-        self.check_invalid(
-            bad_checksum_bech32,
-            "Invalid Bech32 checksum",
-            [len(valid_v0) - 1],
-        )
-        self.check_invalid(
-            bech32_encode(Encoding.BECH32, "blk", []),
-            "Empty Bech32 data section",
-            [],
-        )
-        padding_data = [1] + convertbits(taproot_program, 8, 5)
-        padding_data[-1] ^= 1
-        self.check_invalid(
-            bech32_encode(Encoding.BECH32M, "blk", padding_data),
-            "Invalid padding in Bech32 data section",
-            [],
-        )
-        invalid_char = valid_v0[:6] + "o" + valid_v0[7:]
-        self.check_invalid(
-            invalid_char,
-            "Invalid Base 32 character",
-            [6],
-        )
-        mixed_case = valid_v0[:5] + valid_v0[5].upper() + valid_v0[6:]
-        self.check_invalid(
-            mixed_case,
-            "Invalid character or mixed case",
-            [5],
-        )
-        no_separator = valid_v0[:3] + "q" + valid_v0[4:]
-        self.check_invalid(
-            no_separator,
-            "Missing separator",
-            [],
-        )
-        self.check_invalid(
-            blk_address(1, bytes([0x42])),
-            "Invalid Bech32 v1 address program size (1 byte), expected 32",
-            [],
-        )
-        self.check_invalid(
-            blk_address(1, bytes([0x42]) * 41),
-            "Invalid Bech32 v1 address program size (41 bytes), expected 32",
-            [],
-        )
-
-        # Blackcoin mainnet Base58 addresses whose [bB]L[kK] prefix collides with blk HRP
-        self.check_valid(
-            "bLkzP6W2Lrv9kMP5JdG7WRrPo52AMvYdWi",
-            "a91458143897566fdb5f2e7c67cff03244970d47d0be87",
-        )
-        self.check_valid(
-            "BLKZnbdxRAZCUtoPcVjZ6Q8RuS1XSKQtu9",
-            "76a914ae163346fb3dc882322cb33174e2a73acf6caee388ac",
-        )
-
-        # Invalid Base58 addresses
-        self.check_invalid(byte_to_base58(pkh_hash, 111), "Invalid or unsupported Base58-encoded address.", [])
-        bad_checksum = byte_to_base58(pkh_hash, 25)[:-1] + "p"
-        self.check_invalid(bad_checksum, "Invalid checksum or length of Base58 address (P2PKH or P2SH)", [])
+    def test_segwit(self):
+        # The main chain has no SegWit
+        for version, program in ((0, HASH), (0, bytes(32)), (1, bytes([0x79]) * 32), (2, bytes([0x42]) * 32), (3, bytes([0x42]) * 32), (16, bytes(2))):
+            address = encode_segwit_address("kot", version, program)
+            self.check_invalid(address, NO_SEGWIT)
+            self.check_invalid(address.upper(), NO_SEGWIT)
+        self.check_invalid(bech32_encode(Encoding.BECH32, "kot", []), "Empty Bech32 data section")
+        address = encode_segwit_address("kot", 0, HASH)
+        self.check_invalid(address[:-1] + ("q" if address[-1] != "q" else "p"), "Invalid Bech32 checksum", [len(address) - 1])
+        self.check_invalid(encode_segwit_address("tkot", 0, HASH), "Invalid or unsupported Segwit (Bech32) or Base58 encoding.")
+        # What spends such an output still has a name
+        info = self.nodes[0].decodescript("0014" + HASH.hex())
+        assert_equal((info["type"], info["address"]), ("witness_v0_keyhash", address))
 
     def run_test(self):
-        self.test_validateaddress()
+        self.test_base58()
+        self.test_cashaddr()
+        self.test_segwit()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     ValidateAddressMainTest(__file__).main()

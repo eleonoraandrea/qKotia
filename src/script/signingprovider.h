@@ -162,6 +162,8 @@ public:
     virtual bool GetTaprootBuilder(const XOnlyPubKey& output_key, TaprootBuilder& builder) const { return false; }
     virtual bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const { return false; }
     virtual bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const { return false; }
+    //! The key that can spend from a P2MR output, if its tree is the one of GetP2MRForKey()
+    virtual bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const { return false; }
 
     bool GetKeyByXOnly(const XOnlyPubKey& pubkey, CKey& key) const
     {
@@ -207,6 +209,7 @@ public:
     bool GetTaprootBuilder(const XOnlyPubKey& output_key, TaprootBuilder& builder) const override;
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
+    bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
 };
 
 struct FlatSigningProvider final : public SigningProvider
@@ -218,6 +221,7 @@ struct FlatSigningProvider final : public SigningProvider
     std::map<XOnlyPubKey, TaprootBuilder> tr_trees; /** Map from output key to Taproot tree (which can then make the TaprootSpendData */
     std::map<CPQKeyID, std::vector<unsigned char>> pq_pubkeys;
     std::map<CPQKeyID, CPQKey> pq_keys;
+    std::map<WitnessV2P2MR, CPQKeyID> p2mr_keys; /** Map from an output to its only key */
 
     bool GetCScript(const CScriptID& scriptid, CScript& script) const override;
     bool GetPubKey(const CKeyID& keyid, CPubKey& pubkey) const override;
@@ -227,6 +231,7 @@ struct FlatSigningProvider final : public SigningProvider
     bool GetTaprootBuilder(const XOnlyPubKey& output_key, TaprootBuilder& builder) const override;
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
+    bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
 
     FlatSigningProvider& Merge(FlatSigningProvider&& b) LIFETIMEBOUND;
 };
@@ -322,6 +327,7 @@ public:
     bool GetTaprootBuilder(const XOnlyPubKey& output_key, TaprootBuilder& builder) const override;
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
+    bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
 };
 
 #endif // BITCOIN_SCRIPT_SIGNINGPROVIDER_H

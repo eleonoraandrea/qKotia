@@ -4,13 +4,19 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test transaction upload"""
 
+from copy import deepcopy
+
+from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.messages import msg_getdata, CInv, MSG_TX, MSG_WTX
 from test_framework.p2p import p2p_lock, P2PDataStore, P2PTxInvStore
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
 )
-from test_framework.wallet import MiniWallet
+from test_framework.wallet import (
+    MiniWallet,
+    MiniWalletMode,
+)
 
 
 class P2PNode(P2PDataStore):
@@ -24,7 +30,8 @@ class P2PLeakTxTest(BitcoinTestFramework):
 
     def run_test(self):
         self.gen_node = self.nodes[0]  # The block and tx generating node
-        self.miniwallet = MiniWallet(self.gen_node)
+        self.miniwallet = MiniWallet(self.gen_node, mode=MiniWalletMode.WITNESS_OP_TRUE)
+        self.generate(self.miniwallet, COINBASE_MATURITY + 5)
 
         self.test_tx_in_block()
         self.test_notfound_on_replaced_tx()
@@ -54,10 +61,11 @@ class P2PLeakTxTest(BitcoinTestFramework):
         tx_a = self.miniwallet.send_self_transfer(from_node=self.gen_node)
         inbound_peer.wait_for_broadcast(txns=[tx_a["wtxid"]])
 
-        tx_b = tx_a["tx"]
+        # There is no replacement of transactions in the mempool, but a block can contain the other one
+        tx_b = deepcopy(tx_a["tx"])
         tx_b.vout[0].nValue -= 9000
-        self.gen_node.sendrawtransaction(tx_b.serialize().hex())
-        inbound_peer.wait_until(lambda: "tx" in inbound_peer.last_message and inbound_peer.last_message.get("tx").tx.getwtxid() == tx_b.getwtxid())
+        self.generateblock(self.gen_node, output="raw(51)", transactions=[tx_b.serialize().hex()])
+        assert_equal(self.gen_node.getrawmempool(), [])
 
         self.log.info("Re-request of tx_a after replacement is answered with notfound")
         req_vec = [

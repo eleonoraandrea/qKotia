@@ -123,12 +123,6 @@ class AddressTypeTest(BitcoinTestFramework):
             assert_equal(info['witness_version'], 0)
             assert_equal(len(info['witness_program']), 40)
             assert 'pubkey' in info
-        elif not multisig and typ == "bech32m":
-            # P2TR single sig
-            assert info["isscript"]
-            assert info["iswitness"]
-            assert_equal(info["witness_version"], 1)
-            assert_equal(len(info["witness_program"]), 64)
         elif typ == 'legacy':
             # P2SH-multisig
             assert info['isscript']
@@ -265,7 +259,8 @@ class AddressTypeTest(BitcoinTestFramework):
             self.log.info("Sending from node {} ({}) with{} multisig using {}".format(from_node, self.extra_args[from_node], "" if multisig else "out", "default" if address_type is None else address_type))
             old_balances = self.get_balances()
             self.log.debug("Old balances are {}".format(old_balances))
-            to_send = (old_balances[from_node] / (COINBASE_MATURITY + 1)).quantize(Decimal("0.00000001"))
+            # Kotia: rewards are spendable much earlier than after 100 blocks, but the shares stay the same
+            to_send = (old_balances[from_node] / 101).quantize(Decimal("0.00000001"))
             sends = {}
             addresses = {}
 
@@ -378,9 +373,9 @@ class AddressTypeTest(BitcoinTestFramework):
         self.test_address(4, self.nodes[4].getrawchangeaddress('bech32'), multisig=False, typ='bech32')
 
         if self.options.descriptors:
-            self.log.info("Descriptor wallets have bech32m addresses")
-            self.test_address(4, self.nodes[4].getnewaddress("", "bech32m"), multisig=False, typ="bech32m")
-            self.test_address(4, self.nodes[4].getrawchangeaddress("bech32m"), multisig=False, typ="bech32m")
+            self.log.info("Descriptor wallets have no bech32m addresses, because Taproot is not in use")
+            assert_raises_rpc_error(-8, "Taproot addresses are not in use on this chain", self.nodes[4].getnewaddress, "", "bech32m")
+            assert_raises_rpc_error(-8, "Taproot addresses are not in use on this chain", self.nodes[4].getrawchangeaddress, "bech32m")
         else:
             self.log.info("Legacy wallets cannot make bech32m addresses")
             assert_raises_rpc_error(-8, "Legacy wallets cannot provide bech32m addresses", self.nodes[0].getnewaddress, "", "bech32m")

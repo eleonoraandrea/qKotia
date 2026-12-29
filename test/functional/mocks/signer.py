@@ -21,20 +21,20 @@ def enumerate(args):
     sys.stdout.write(json.dumps([{"fingerprint": "00000001", "type": "trezor", "model": "trezor_t"}]))
 
 def getdescriptors(args):
-    xpub = "tpubD6NzVbkrYhZ4WaWSyoBvQwbpLkojyoTZPRsgXELWz3Popb3qkjcJyJUGLnL4qHHoQvao8ESaAstxYSnhyswJ76uZPStJRJCTKvosUCJZL5B"
+    xpub = "xpub661MyMwAqRbcEnKbXcCqD2GT1di5zQxVqoHPAgHNe8dv5JP8gWmDproS6kFHJnLZd23tWevhdn4urGJ6b264DfTGKr8zjmYDjyDTi9U7iyT"
 
     sys.stdout.write(json.dumps({
         "receive": [
-            "pkh([00000001/44h/1h/" + args.account + "']" + xpub + "/0/*)#aqllu46s",
-            "sh(wpkh([00000001/49h/1h/" + args.account + "']" + xpub + "/0/*))#5dh56mgg",
-            "wpkh([00000001/84h/1h/" + args.account + "']" + xpub + "/0/*)#h62dxaej",
-            "tr([00000001/86h/1h/" + args.account + "']" + xpub + "/0/*)#pcd5w87f"
+            "pkh([00000001/44h/1h/" + args.account + "']" + xpub + "/0/*)#vxvkm363",
+            "sh(wpkh([00000001/49h/1h/" + args.account + "']" + xpub + "/0/*))#mdvgv0a6",
+            "wpkh([00000001/84h/1h/" + args.account + "']" + xpub + "/0/*)#nm7ljurn",
+            "tr([00000001/86h/1h/" + args.account + "']" + xpub + "/0/*)#j8g2hj78"
         ],
         "internal": [
-            "pkh([00000001/44h/1h/" + args.account + "']" + xpub + "/1/*)#v567pq2g",
-            "sh(wpkh([00000001/49h/1h/" + args.account + "']" + xpub + "/1/*))#pvezzyah",
-            "wpkh([00000001/84h/1h/" + args.account + "']" + xpub + "/1/*)#xw0vmgf2",
-            "tr([00000001/86h/1h/" + args.account + "']" + xpub + "/1/*)#svg4njw3"
+            "pkh([00000001/44h/1h/" + args.account + "']" + xpub + "/1/*)#ajfhxy2f",
+            "sh(wpkh([00000001/49h/1h/" + args.account + "']" + xpub + "/1/*))#wvz75sg9",
+            "wpkh([00000001/84h/1h/" + args.account + "']" + xpub + "/1/*)#z0m70fnt",
+            "tr([00000001/86h/1h/" + args.account + "']" + xpub + "/1/*)#rndt28wl"
 
         ]
     }))
@@ -45,10 +45,10 @@ def displayaddress(args):
         return sys.stdout.write(json.dumps({"error": "Unexpected fingerprint", "fingerprint": args.fingerprint}))
 
     expected_desc = {
-        "wpkh([00000001/84h/1h/0h/0/0]02c97dc3f4420402e01a113984311bf4a1b8de376cac0bdcfaf1b3ac81f13433c7)#3te6hhy7": "bcrt1qm90ugl4d48jv8n6e5t9ln6t9zlpm5th68x4f8g",
+        "wpkh([00000001/84h/1h/0h/0/0]02c97dc3f4420402e01a113984311bf4a1b8de376cac0bdcfaf1b3ac81f13433c7)#3te6hhy7": "kotrt1qm90ugl4d48jv8n6e5t9ln6t9zlpm5th6xmr37u",
         "sh(wpkh([00000001/49h/1h/0h/0/0]02c97dc3f4420402e01a113984311bf4a1b8de376cac0bdcfaf1b3ac81f13433c7))#kz9y5w82": "TKQPLmgjdRQuDMYf6cKpeKoZMCdxLxHT3J",
         "pkh([00000001/44h/1h/0h/0/0]02c97dc3f4420402e01a113984311bf4a1b8de376cac0bdcfaf1b3ac81f13433c7)#q3pqd8wh": "Tu8BLqkcgFFGsWyx5ep8BgcYCNJrvp3YBA",
-        "tr([00000001/86h/1h/0h/0/0]c97dc3f4420402e01a113984311bf4a1b8de376cac0bdcfaf1b3ac81f13433c7)#puqqa90m": "tb1phw4cgpt6cd30kz9k4wkpwm872cdvhss29jga2xpmftelhqll62mscq0k4g",
+        "tr([00000001/86h/1h/0h/0/0]c97dc3f4420402e01a113984311bf4a1b8de376cac0bdcfaf1b3ac81f13433c7)#puqqa90m": "tkot1phw4cgpt6cd30kz9k4wkpwm872cdvhss29jga2xpmftelhqll62msm5vlh0",
         "wpkh([00000001/84h/1h/0h/0/1]03a20a46308be0b8ded6dff0a22b10b4245c587ccf23f3b4a303885be3a524f172)#aqpjv5xr": "wrong_address",
     }
     if args.desc not in expected_desc:

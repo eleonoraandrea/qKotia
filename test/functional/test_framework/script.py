@@ -937,5 +937,26 @@ def taproot_construct(pubkey, scripts=None, treat_internal_as_infinity=False):
     leaves = dict((name, TaprootLeafInfo(script, version, merklebranch, leaf)) for name, version, script, merklebranch, leaf in ret)
     return TaprootInfo(CScript([OP_1, tweaked]), pubkey, negated + 0, tweak, leaves, h, tweaked)
 
+def P2MRSignatureHash(txTo, spent_utxos, hash_type, input_index=0, *, leaf_script, **kwargs):
+    """The message is that of a Taproot script with the time of the transaction behind its version (doc/p2mr.md)"""
+    msg = TaprootSignatureMsg(txTo, spent_utxos, hash_type, input_index, scriptpath=True, leaf_script=leaf_script, **kwargs)
+    return TaggedHash("KotiaP2MRSighash", msg[:6] + txTo.nTime.to_bytes(4, "little") + msg[6:])
+
+# A P2MRInfo object has the following fields:
+# - scriptPubKey: the scriptPubKey (witness v2 CScript)
+# - leaves: a dict of name -> P2MRLeafInfo objects for all known leaves
+P2MRInfo = namedtuple("P2MRInfo", "scriptPubKey,leaves")
+
+# A P2MRLeafInfo object has the following fields:
+# - script: the leaf script (CScript or bytes)
+# - control_block: the last element of the witness
+P2MRLeafInfo = namedtuple("P2MRLeafInfo", "script,control_block")
+
+def p2mr_construct(scripts):
+    """Construct a tree of scripts whose Merkle root is the output. See taproot_construct() for the argument."""
+    ret, merkle_root = taproot_tree_helper(scripts)
+    leaves = {name: P2MRLeafInfo(script, bytes([version | 1]) + merklebranch) for name, version, script, merklebranch, _ in ret}
+    return P2MRInfo(CScript([OP_2, merkle_root]), leaves)
+
 def is_op_success(o):
     return o == 0x50 or o == 0x62 or o == 0x89 or o == 0x8a or o == 0x8d or o == 0x8e or (o >= 0x7e and o <= 0x81) or (o >= 0x83 and o <= 0x86) or (o >= 0x95 and o <= 0x99) or (o >= 0xbb and o <= 0xfe)

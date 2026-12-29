@@ -43,7 +43,7 @@ START_HEIGHT = 199
 SNAPSHOT_BASE_HEIGHT = 299
 FINAL_HEIGHT = 399
 # As in the chain parameters of regtest
-TXOUTSET_HASH = "f7ec3d93c29d175901d378f70df86b21352f9d6a4f53ef28a0d6001779fe73bd"
+TXOUTSET_HASH = "5aba7143078099d8796b40adea0d75374e2ce4634bd54caf1c52ce7965d1e1d2"
 COMPLETE_IDX = {'synced': True, 'best_block_height': FINAL_HEIGHT}
 
 
@@ -151,7 +151,7 @@ class AssumeutxoTest(BitcoinTestFramework):
 
     def test_headers_not_synced(self, valid_snapshot_path):
         for node in self.nodes[1:]:
-            msg = "Unable to load UTXO snapshot: The base block header (8d792d22deeeddd7fd1a5f7e891f3d8b6de6786ce6b886d4ac8efa72cb707d34) must appear in the headers chain. Make sure all headers are syncing, and call loadtxoutset again."
+            msg = "Unable to load UTXO snapshot: The base block header (c76e1b28b7dfcbb94c6fea3a85398b8bbf867c2a96d4f6c5f53240648f40b3ee) must appear in the headers chain. Make sure all headers are syncing, and call loadtxoutset again."
             assert_raises_rpc_error(-32603, msg, node.loadtxoutset, valid_snapshot_path)
 
     def test_invalid_chainstate_scenarios(self):
@@ -210,7 +210,7 @@ class AssumeutxoTest(BitcoinTestFramework):
             block_hash = node.getblockhash(height)
             node.invalidateblock(block_hash)
             assert_equal(node.getblockcount(), height - 1)
-            msg = "Unable to load UTXO snapshot: The base block header (8d792d22deeeddd7fd1a5f7e891f3d8b6de6786ce6b886d4ac8efa72cb707d34) is part of an invalid chain."
+            msg = "Unable to load UTXO snapshot: The base block header (c76e1b28b7dfcbb94c6fea3a85398b8bbf867c2a96d4f6c5f53240648f40b3ee) is part of an invalid chain."
             assert_raises_rpc_error(-32603, msg, node.loadtxoutset, dump_output_path)
             node.reconsiderblock(block_hash)
 

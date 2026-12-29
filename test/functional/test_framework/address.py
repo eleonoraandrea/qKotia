@@ -33,7 +33,7 @@ from test_framework.segwit_addr import (
 )
 
 
-# Kotia has no SegWit yet, so these are P2SH addresses
+# P2SH addresses, they work on a chain without SegWit as well
 ADDRESS_BCRT1_UNSPENDABLE = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'  # hash 0
 ADDRESS_BCRT1_UNSPENDABLE_DESCRIPTOR = 'addr(T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb)#hu89288v'
 # Coins sent to this address can be spent by everyone who shows the script OP_TRUE

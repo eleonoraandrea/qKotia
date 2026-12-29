@@ -56,7 +56,8 @@ CAmount GetDustThreshold(const CTxOut& txout, const CFeeRate& dustRelayFeeIn)
     if (txout.scriptPubKey.IsWitnessProgram(witnessversion, witnessprogram)) {
         // sum the sizes of the parts of a transaction input
         // with 75% segwit discount applied to the script size.
-        nSize += (32 + 4 + 1 + (107 / WITNESS_SCALE_FACTOR) + 4);
+        const bool is_p2mr{witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE};
+        nSize += (32 + 4 + 1 + ((is_p2mr ? P2MR_MLDSA44_WITNESS_SIZE : 107) / WITNESS_SCALE_FACTOR) + 4);
     } else if (txout.scriptPubKey.IsPayToPQKeyHash()) {
         nSize += PQ_INPUT_SIZE;
     } else {
@@ -71,7 +72,7 @@ bool IsDust(const CTxOut& txout, const CFeeRate& dustRelayFeeIn)
     return (txout.nValue < GetDustThreshold(txout, dustRelayFeeIn));
 } 
 
-bool IsStandard(const CScript& scriptPubKey, const std::optional<unsigned>& max_datacarrier_bytes, TxoutType& whichType, const bool witnessEnabled)
+bool IsStandard(const CScript& scriptPubKey, const std::optional<unsigned>& max_datacarrier_bytes, TxoutType& whichType, const bool witnessEnabled, const bool taprootEnabled)
 {
     std::vector<std::vector<unsigned char> > vSolutions;
     whichType = Solver(scriptPubKey, vSolutions);
@@ -90,7 +91,10 @@ bool IsStandard(const CScript& scriptPubKey, const std::optional<unsigned>& max_
         if (!max_datacarrier_bytes || scriptPubKey.size() > *max_datacarrier_bytes) {
             return false;
         }
-    } else if (!witnessEnabled && (whichType == TxoutType::WITNESS_V0_SCRIPTHASH || whichType == TxoutType::WITNESS_V0_KEYHASH || whichType == TxoutType::WITNESS_V1_TAPROOT)) {
+    } else if (!witnessEnabled && (whichType == TxoutType::WITNESS_V0_SCRIPTHASH || whichType == TxoutType::WITNESS_V0_KEYHASH || whichType == TxoutType::WITNESS_V2_P2MR)) {
+        return false;
+    } else if (whichType == TxoutType::WITNESS_V1_TAPROOT && !(witnessEnabled && taprootEnabled)) {
+        // Without the rules for it anyone could spend the output
         return false;
     } else if (whichType == TxoutType::WITNESS_UNKNOWN) {
         return false;
@@ -98,7 +102,7 @@ bool IsStandard(const CScript& scriptPubKey, const std::optional<unsigned>& max_
     return true;
 }
 
-bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_datacarrier_bytes, bool permit_bare_multisig, const CFeeRate& dust_relay_fee, std::string& reason, const bool witnessEnabled)
+bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_datacarrier_bytes, bool permit_bare_multisig, const CFeeRate& dust_relay_fee, std::string& reason, const bool witnessEnabled, const bool taprootEnabled)
 {
     if (tx.version > TX_MAX_STANDARD_VERSION || tx.version < 1) {
         reason = "version";
@@ -139,7 +143,7 @@ bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_dat
     unsigned int nDataOut = 0;
     TxoutType whichType;
     for (const CTxOut& txout : tx.vout) {
-        if (!::IsStandard(txout.scriptPubKey, max_datacarrier_bytes, whichType, witnessEnabled)) {
+        if (!::IsStandard(txout.scriptPubKey, max_datacarrier_bytes, whichType, witnessEnabled, taprootEnabled)) {
             reason = "scriptpubkey";
             return false;
         }
@@ -310,6 +314,23 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
             } else {
                 // 0 stack elements; this is already invalid by consensus rules
                 return false;
+            }
+        }
+
+        // Check policy limits for P2MR spends, which are those for Taproot spends. Only an ML-DSA-44 signature may
+        // be bigger, and it has a fixed size.
+        if (witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE && !p2sh) {
+            Span stack{tx.vin[i].scriptWitness.stack};
+            if (stack.size() < 2) return false; // Without script and control block it is invalid
+            if (!stack.back().empty() && stack.back()[0] == ANNEX_TAG) return false;
+            const auto& control_block = SpanPopBack(stack);
+            SpanPopBack(stack); // Ignore script
+            if (control_block.empty()) return false;
+            if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
+                for (const auto& item : stack) {
+                    if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE &&
+                        item.size() != P2MR_MLDSA44_SIG_SIZE && item.size() != P2MR_MLDSA44_SIG_SIZE + 1) return false;
+                }
             }
         }
         // peercoin check for exceeding max witness size removed - matching Bitcoin Core

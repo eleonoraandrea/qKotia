@@ -371,7 +371,8 @@ RPCHelpMan checkkernel()
     // blackcoin: CreateNewBlock() with pwallet == nullptr and pos_block_time set builds a
     // PoS-shaped template (PoS nBits, empty coinbase, masked nTime, BLOCK_PROOF_OF_STAKE,
     // and room for the external coinstake). Skip TestBlockValidity because
-    // the external staker inserts and signs vtx[1] (coinstake) and updates the witness commitment.
+    // the external staker inserts and signs vtx[1] (coinstake). The template has no transaction
+    // with a witness, so it needs no witness commitment unless that coinstake has one.
     options.test_block_validity = false;
     options.pos_block_time = static_cast<uint32_t>(nTime);
     std::unique_ptr<node::CBlockTemplate> pblocktemplate(BlockAssembler{active_chainstate, &mempool, options}.CreateNewBlock(CScript(), nullptr, &fPoSCancel, &nFees));

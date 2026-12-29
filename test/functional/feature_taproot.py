@@ -10,6 +10,7 @@ from test_framework.blocktools import (
     create_block,
     add_witness_commitment,
     MAX_BLOCK_SIGOPS_WEIGHT,
+    TAPROOT_ACTIVE,
 )
 from test_framework.messages import (
     COutPoint,
@@ -641,7 +642,8 @@ SIG_ADD_ZERO = {"failure": {"sign": zero_appender(default_sign)}}
 
 # The dust limit of Kotia is 30000 sat/kvB, its lowest fee 10000 sat/kvB
 DUST_LIMIT = 20000
-MIN_FEE = 10000000
+# Enough for 50 kvB. A test output has about 0.024 KOT
+MIN_FEE = 500000
 
 # === Actual test cases ===
 
@@ -831,9 +833,9 @@ def spenders_taproot_active():
                 if not p2sh and witver == 1 and witlen == 32:
                     add_spender(spenders, "applic/keypath", p2sh=p2sh, spk_mutate_pre_p2sh=mutate, tap=tap, key=secs[1], **SIGHASH_BITFLIP, **ERR_SIG_SCHNORR)
                     add_spender(spenders, "applic/scriptpath", p2sh=p2sh, leaf="s0", spk_mutate_pre_p2sh=mutate, tap=tap, key=secs[0], **SINGLE_SIG, failure={"leaf": "dummy"}, **ERR_OP_RETURN)
-                # blackcoin: Protocol V3.2 blocks creating v > 1 outputs (bad-unknown-witness-version) and
-                # enforces SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM on blocks (blocking spends of
-                # non-32-byte v1 and P2SH-wrapped v1..v16), so these upstream anyone-can-spend cases are intentionally rejected.
+                elif p2sh or witver != 2 or witlen != 32: # The one that is left out is P2MR, see feature_p2mr.py
+                    add_spender(spenders, "applic/keypath", p2sh=p2sh, spk_mutate_pre_p2sh=mutate, tap=tap, key=secs[1], standard=False)
+                    add_spender(spenders, "applic/scriptpath", p2sh=p2sh, leaf="s0", spk_mutate_pre_p2sh=mutate, tap=tap, key=secs[0], **SINGLE_SIG, standard=False)
 
     # == Test various aspects of BIP341 spending paths ==
 
@@ -1287,8 +1289,8 @@ class TaprootTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.setup_clean_chain = True
-        # blackcoin: disable background PoSMiner during Taproot validation tests
-        self.extra_args = [["-par=1", "-staking=0"]]
+        # Kotia: no chain has Taproot, but scripts of P2MR outputs run through the same code
+        self.extra_args = [["-par=1", "-staking=0", TAPROOT_ACTIVE]]
 
     def block_submit(self, node, txs, msg, err_msg, cb_pubkey=None, fees=0, sigops_weight=0, witness=False, accept=False):
 
@@ -1299,13 +1301,11 @@ class TaprootTest(BitcoinTestFramework):
         extra_output_script = CScript(bytes([OP_CHECKSIG]*((MAX_BLOCK_SIGOPS_WEIGHT - sigops_weight) // WITNESS_SCALE_FACTOR)))
 
         coinbase_tx = create_coinbase(self.lastblockheight + 1, pubkey=cb_pubkey, extra_output_script=extra_output_script, fees=fees)
-        # blackcoin: advance mocktime so +1s block timestamps never exceed the 16s future drift limit;
-        # use version=0x20000000 (>= 7 required by Protocol V2 CheckBlockHeader)
+        # Kotia: advance mocktime so +1s block timestamps never exceed the future drift limit
         node.setmocktime(self.lastblocktime + 1)
         block = create_block(self.tip, coinbase_tx, self.lastblocktime + 1, version=0x20000000, txlist=txs)
         witness and add_witness_commitment(block)
         block.solve()
-        # blackcoin: RPC submitblock (DecodeHexBlk) uses SER_NETWORK without SER_POSMARKER (80-byte header)
         block_response = node.submitblock(block.serialize().hex())
         if err_msg is not None:
             assert block_response is not None and err_msg in block_response, "Missing error message '%s' from block response '%s': %s" % (err_msg, "(None)" if block_response is None else block_response, msg)
@@ -1369,6 +1369,7 @@ class TaprootTest(BitcoinTestFramework):
             count_this_tx = min(len(spenders) - done, (len(spenders) + 4) // 5, 10000)
 
             fund_tx = CTransaction()
+            fund_tx.nTime = self.lastblocktime + 1
             # Add the 50 highest-value inputs
             unspents = node.listunspent()
             random.shuffle(unspents)
@@ -1391,7 +1392,7 @@ class TaprootTest(BitcoinTestFramework):
                 amount = int(random.randrange(int(avg*0.85 + 0.5), int(avg*1.15 + 0.5)) + 0.5)
                 balance -= amount
                 fund_tx.vout.append(CTxOut(amount, spenders[done + i].script))
-            # Add change (blackcoin: 0.1 BLK fee covers large multi-output funding txs under GetMinFee())
+            # Add change (Kotia: 0.1 KOT covers the minimum fee of large multi-output funding txs)
             fund_fee = 10000000
             fund_tx.vout.append(CTxOut(balance - fund_fee, random.choice(host_spks)))
             # Ask the wallet to sign
@@ -1419,7 +1420,7 @@ class TaprootTest(BitcoinTestFramework):
             # Construct CTransaction with random version, nLocktime
             tx = CTransaction()
             tx.version = random.choice([1, 2, random.getrandbits(32)])
-            # blackcoin: v1 / signed-negative version txs serialize nTime; align it with the next block time
+            # Kotia: the time of a transaction is that of the next block
             tx.nTime = self.lastblocktime + 1
             node.setmocktime(self.lastblocktime + 1)
             min_sequence = (tx.version != 1 and tx.version != 0) * 0x80000000  # The minimum sequence number to disable relative locktime
@@ -1541,7 +1542,6 @@ class TaprootTest(BitcoinTestFramework):
         # Deterministically mine coins to OP_TRUE in block 1
         assert_equal(self.nodes[0].getblockcount(), 0)
         coinbase = CTransaction()
-        # blackcoin: use v2 (no serialized v1 nTime) and current block time (16s future drift limit)
         coinbase.version = 2
         coinbase.vin = [CTxIn(COutPoint(0, 0xffffffff), CScript([OP_1, OP_1]), SEQUENCE_FINAL)]
         coinbase.vout = [CTxOut(5000000000, CScript([OP_1]))]
@@ -1551,7 +1551,6 @@ class TaprootTest(BitcoinTestFramework):
         block = create_block(hashprev=int(self.nodes[0].getbestblockhash(), 16), coinbase=coinbase, ntime=int(time.time()), version=0x20000000)
         block.rehash()
         block.solve()
-        # blackcoin: RPC submitblock (DecodeHexBlk) uses SER_NETWORK without SER_POSMARKER (80-byte header)
         self.nodes[0].submitblock(block.serialize().hex())
         assert_equal(self.nodes[0].getblockcount(), 1)
         self.generate(self.nodes[0], COINBASE_MATURITY)
@@ -1631,12 +1630,11 @@ class TaprootTest(BitcoinTestFramework):
         txn = []
         lasttxid = coinbase.sha256
         amount = 5000000000
-        # blackcoin: every tx in a block must pay at least GetMinFee() (100000 sat/kvB)
+        # Kotia: the minimum fee is 10000 sat/kvB
         credit_fee = 100000
         for i, spk in enumerate(old_spks + tap_spks):
             val = 42000000 * (i + 7)
             tx = CTransaction()
-            # blackcoin: use v2 (no serialized v1 nTime)
             tx.version = 2
             tx.vin = [CTxIn(COutPoint(lasttxid, i & 1), CScript([]), SEQUENCE_FINAL)]
             tx.vout = [CTxOut(val, spk), CTxOut(amount - val - credit_fee, CScript([OP_1]))]

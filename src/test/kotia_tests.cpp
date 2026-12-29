@@ -11,7 +11,9 @@
 #include <consensus/merkle.h>
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
+#include <hash.h>
 #include <key.h>
+#include <node/miner.h>
 #include <policy/policy.h>
 #include <pos.h>
 #include <pow.h>
@@ -436,18 +438,79 @@ BOOST_AUTO_TEST_CASE(script_rules_since_the_first_block)
     }
 }
 
-// A coin of a SegWit address could be taken by anyone, because no block checks its witness
-BOOST_AUTO_TEST_CASE(segwit_is_off)
+// A coin of a SegWit address could be taken by anyone on the main chain, because no block checks its witness
+BOOST_AUTO_TEST_CASE(segwit_only_on_test_networks)
 {
     for (const ChainType chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::REGTEST}) {
         const auto params{CreateChainParams(*m_node.args, chain)};
-        BOOST_CHECK(!params->GetConsensus().HasSegwit());
+        BOOST_CHECK_EQUAL(params->GetConsensus().HasSegwit(), chain != ChainType::MAIN);
         BOOST_CHECK(!params->GetConsensus().HasTaproot());
     }
     CBlock block{ReadBlock(STAKED_BLOCK)};
     const CBlock before{block};
     m_node.chainman->GenerateCoinbaseCommitment(block, WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Tip()));
     BOOST_CHECK_EQUAL(block.vtx[0]->GetHash().ToString(), before.vtx[0]->GetHash().ToString());
+}
+
+// A staked block has the commitment to its witnesses where versions without SegWit accept it
+BOOST_FIXTURE_TEST_CASE(witness_commitment_of_a_staked_block, RegTestingSetup)
+{
+    ChainstateManager& chainman{*m_node.chainman};
+    const CBlockIndex* tip{WITH_LOCK(::cs_main, return chainman.ActiveChain().Tip())};
+    CBlock block{ReadBlock(STAKED_BLOCK)};
+    const CBlock before{block};
+    BOOST_REQUIRE(block.IsProofOfStake());
+    BOOST_CHECK(!GetWitnessCommitment(block));
+
+    const auto commitment{chainman.GenerateCoinbaseCommitment(block, tip)};
+    BOOST_CHECK_EQUAL(commitment.size(), STAKED_WITNESS_COMMITMENT);
+    BOOST_CHECK(block.vtx[0]->vout == before.vtx[0]->vout);
+    BOOST_CHECK_EQUAL(HexStr(block.vtx[0]->vin[0].scriptSig), HexStr(before.vtx[0]->vin[0].scriptSig) + HexStr(commitment));
+    BOOST_CHECK_LE(block.vtx[0]->vin[0].scriptSig.size(), 100U);
+    const uint256 nonce{};
+    uint256 expected{BlockWitnessMerkleRoot(block)};
+    CHash256().Write(expected).Write(nonce).Finalize(expected);
+    BOOST_CHECK_EQUAL(GetWitnessCommitment(block)->ToString(), expected.ToString());
+    BOOST_CHECK(block.vtx[0]->vin[0].scriptWitness.stack == std::vector<std::vector<unsigned char>>{ToByteVector(nonce)});
+    BOOST_CHECK(chainman.GenerateCoinbaseCommitment(block, tip).empty()); // It has one already
+    block.hashMerkleRoot = BlockMerkleRoot(block);
+    BOOST_CHECK(!IsBlockMutated(block, /*check_witness_root=*/true));
+
+    // Every witness counts, also the one of the coinstake
+    CBlock other{block};
+    other.m_checked_witness_commitment = false; // It remembers the check from above
+    CMutableTransaction coinstake{*other.vtx[1]};
+    coinstake.vin[0].scriptWitness.stack.push_back({1});
+    other.vtx[1] = MakeTransactionRef(coinstake);
+    BOOST_CHECK(IsBlockMutated(other, /*check_witness_root=*/true));
+    // The old commitment is replaced, not followed by another one
+    node::RegenerateCommitments(other, chainman);
+    BOOST_CHECK(!IsBlockMutated(other, /*check_witness_root=*/true));
+    BOOST_CHECK_EQUAL(other.vtx[0]->vin[0].scriptSig.size(), block.vtx[0]->vin[0].scriptSig.size());
+    BOOST_CHECK(GetWitnessCommitment(other) != GetWitnessCommitment(block));
+
+    // Only the last 37 bytes are looked at
+    CMutableTransaction coinbase{*block.vtx[0]};
+    coinbase.vin[0].scriptSig << OP_0;
+    other = block;
+    other.vtx[0] = MakeTransactionRef(coinbase);
+    BOOST_CHECK(!GetWitnessCommitment(other));
+    coinbase.vin[0].scriptSig = CScript(commitment.begin(), commitment.end());
+    other.vtx[0] = MakeTransactionRef(coinbase);
+    BOOST_CHECK(GetWitnessCommitment(other) == GetWitnessCommitment(block));
+    coinbase.vin[0].scriptSig = CScript(commitment.begin() + 1, commitment.end());
+    other.vtx[0] = MakeTransactionRef(coinbase);
+    BOOST_CHECK(!GetWitnessCommitment(other));
+
+    // An output does not count in a staked block, and the scriptSig does not in a mined one
+    coinbase.vout.emplace_back(0, CScript() << OP_RETURN << std::vector<unsigned char>(commitment.begin() + 1, commitment.end()));
+    other.vtx[0] = MakeTransactionRef(coinbase);
+    BOOST_CHECK_EQUAL(GetWitnessCommitmentIndex(other), 1);
+    BOOST_CHECK(!GetWitnessCommitment(other));
+    other.vtx.resize(1);
+    BOOST_CHECK(GetWitnessCommitment(other) == GetWitnessCommitment(block));
+    other.vtx[0] = block.vtx[0];
+    BOOST_CHECK(!GetWitnessCommitment(other));
 }
 
 // After a day without blocks the stakers and miners must be able to go on, or the chain would stand still for good

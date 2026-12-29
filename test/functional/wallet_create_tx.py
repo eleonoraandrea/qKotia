@@ -37,7 +37,7 @@ class CreateTxWalletTest(BitcoinTestFramework):
         self.test_time_of_inputs()
         self.test_tx_size_too_large()
         self.test_create_too_long_mempool_chain()
-        self.test_version3()
+        self.test_version()
 
     def test_anti_fee_sniping(self):
         self.log.info('Check that we have some (old) blocks and that anti-fee-sniping is disabled')
@@ -86,7 +86,7 @@ class CreateTxWalletTest(BitcoinTestFramework):
 
     def test_tx_size_too_large(self):
         # More than 10kB of outputs, so that we hit -maxtxfee with a high feerate
-        outputs = {self.nodes[0].getnewaddress(address_type='bech32'): 0.000025 for _ in range(400)}
+        outputs = {self.nodes[0].getnewaddress(address_type='bech32'): 0.00003 for _ in range(400)}
         raw_tx = self.nodes[0].createrawtransaction(inputs=[], outputs=outputs)
 
         for fee_setting in ['-minrelaytxfee=0.1', '-paytxfee=0.1']:
@@ -143,8 +143,8 @@ class CreateTxWalletTest(BitcoinTestFramework):
 
         test_wallet.unloadwallet()
 
-    def test_version3(self):
-        self.log.info('Check wallet does not create transactions with version=3 yet')
+    def test_version(self):
+        self.log.info('Check the version of the transactions of the wallet')
         wallet_rpc = self.nodes[0].get_wallet_rpc(self.default_wallet_name)
 
         self.nodes[0].createwallet("version3")
@@ -154,10 +154,8 @@ class CreateTxWalletTest(BitcoinTestFramework):
         wallet_tx_data = wallet_rpc.gettransaction(tx_data["txid"])
         tx_current_version = tx_from_hex(wallet_tx_data["hex"])
 
-        # While version=3 transactions are standard, the CURRENT_VERSION is 2.
-        # This test can be removed if CURRENT_VERSION is changed, and replaced with tests that the
-        # wallet handles TRUC rules properly.
-        assert_equal(tx_current_version.version, 2)
+        # Kotia: version=2 transactions are standard, but the CURRENT_VERSION is 1. Older nodes do not relay others.
+        assert_equal(tx_current_version.version, 1)
         wallet_v3.unloadwallet()
 
 

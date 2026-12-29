@@ -355,9 +355,18 @@ static bool EvalChecksigPreTapscript(const valtype& vchSig, const valtype& vchPu
     return true;
 }
 
+/** P2MR scripts follow the rules of BIP 342 as well. What is different there is said at each place. */
+static constexpr bool HasTapscriptRules(SigVersion sigversion)
+{
+    return sigversion == SigVersion::TAPSCRIPT || sigversion == SigVersion::P2MR;
+}
+
 static bool EvalChecksigTapscript(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, unsigned int flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
 {
-    assert(sigversion == SigVersion::TAPSCRIPT);
+    assert(HasTapscriptRules(sigversion));
+
+    // P2MR scripts know a second kind of keys
+    const bool is_mldsa44{sigversion == SigVersion::P2MR && pubkey.size() == P2MR_MLDSA44_KEY_SIZE && pubkey[0] == P2MR_MLDSA44_KEY_PREFIX};
 
     /*
      *  The following validation sequence is consensus critical. Please note how --
@@ -370,7 +379,7 @@ static bool EvalChecksigTapscript(const valtype& sig, const valtype& pubkey, Scr
         // Implement the sigops/witnesssize ratio test.
         // Passing with an upgradable public key version is also counted.
         assert(execdata.m_validation_weight_left_init);
-        execdata.m_validation_weight_left -= VALIDATION_WEIGHT_PER_SIGOP_PASSED;
+        execdata.m_validation_weight_left -= is_mldsa44 ? VALIDATION_WEIGHT_PER_MLDSA44_PASSED : VALIDATION_WEIGHT_PER_SIGOP_PASSED;
         if (execdata.m_validation_weight_left < 0) {
             return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
         }
@@ -379,6 +388,10 @@ static bool EvalChecksigTapscript(const valtype& sig, const valtype& pubkey, Scr
         return set_error(serror, SCRIPT_ERR_PUBKEYTYPE);
     } else if (pubkey.size() == 32) {
         if (success && !checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror)) {
+            return false; // serror is set
+        }
+    } else if (is_mldsa44) {
+        if (success && !checker.CheckMLDSA44Signature(sig, pubkey, execdata, serror)) {
             return false; // serror is set
         }
     } else {
@@ -407,6 +420,7 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
     case SigVersion::WITNESS_V0:
         return EvalChecksigPreTapscript(sig, pubkey, pbegincodehash, pend, flags, checker, sigversion, serror, success);
     case SigVersion::TAPSCRIPT:
+    case SigVersion::P2MR:
         return EvalChecksigTapscript(sig, pubkey, execdata, flags, checker, sigversion, serror, success);
     case SigVersion::TAPROOT:
         // Key path spending in Taproot has no script, so this is unreachable.
@@ -426,7 +440,12 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
     static const valtype vchTrue(1, 1);
 
     // sigversion cannot be TAPROOT here, as it admits no script execution.
-    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || sigversion == SigVersion::TAPSCRIPT);
+    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || HasTapscriptRules(sigversion));
+
+    // The stack of a P2MR script can hold elements of more than MAX_SCRIPT_ELEMENT_SIZE bytes, an ML-DSA-44 key with
+    // its signature. A script can move and compare them, but not copy or hash them or ask whether they are true: a few
+    // bytes of script would keep every node busy with thousands of bytes, over and over again.
+    const auto is_too_big = [](const valtype& vch) { return vch.size() > MAX_SCRIPT_ELEMENT_SIZE; };
 
     CScript::const_iterator pc = script.begin();
     CScript::const_iterator pend = script.end();
@@ -672,7 +691,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                             return set_error(serror, SCRIPT_ERR_UNBALANCED_CONDITIONAL);
                         valtype& vch = stacktop(-1);
                         // Tapscript requires minimal IF/NOTIF inputs as a consensus rule.
-                        if (sigversion == SigVersion::TAPSCRIPT) {
+                        if (HasTapscriptRules(sigversion)) {
                             // The input argument to the OP_IF and OP_NOTIF opcodes must be either
                             // exactly 0 (the empty vector) or exactly 1 (the one-byte vector with value 1).
                             if (vch.size() > 1 || (vch.size() == 1 && vch[0] != 1)) {
@@ -717,6 +736,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     // (false -- false) and return
                     if (stack.size() < 1)
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                    if (is_too_big(stacktop(-1)))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     bool fValue = CastToBool(stacktop(-1));
                     if (fValue)
                         popstack(stack);
@@ -739,7 +760,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                 {
                     if (stack.size() < 1)
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
-                    altstack.push_back(stacktop(-1));
+                    // Kotia: an element that only changes its place is moved, not copied. P2MR scripts have big ones.
+                    altstack.push_back(std::move(stacktop(-1)));
                     popstack(stack);
                 }
                 break;
@@ -748,7 +770,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                 {
                     if (altstack.size() < 1)
                         return set_error(serror, SCRIPT_ERR_INVALID_ALTSTACK_OPERATION);
-                    stack.push_back(altstacktop(-1));
+                    stack.push_back(std::move(altstacktop(-1)));
                     popstack(altstack);
                 }
                 break;
@@ -770,6 +792,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
                     valtype vch1 = stacktop(-2);
                     valtype vch2 = stacktop(-1);
+                    if (is_too_big(vch1) || is_too_big(vch2))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     stack.push_back(vch1);
                     stack.push_back(vch2);
                 }
@@ -783,6 +807,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     valtype vch1 = stacktop(-3);
                     valtype vch2 = stacktop(-2);
                     valtype vch3 = stacktop(-1);
+                    if (is_too_big(vch1) || is_too_big(vch2) || is_too_big(vch3))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     stack.push_back(vch1);
                     stack.push_back(vch2);
                     stack.push_back(vch3);
@@ -796,6 +822,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
                     valtype vch1 = stacktop(-4);
                     valtype vch2 = stacktop(-3);
+                    if (is_too_big(vch1) || is_too_big(vch2))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     stack.push_back(vch1);
                     stack.push_back(vch2);
                 }
@@ -806,11 +834,11 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     // (x1 x2 x3 x4 x5 x6 -- x3 x4 x5 x6 x1 x2)
                     if (stack.size() < 6)
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
-                    valtype vch1 = stacktop(-6);
-                    valtype vch2 = stacktop(-5);
+                    valtype vch1 = std::move(stacktop(-6));
+                    valtype vch2 = std::move(stacktop(-5));
                     stack.erase(stack.end()-6, stack.end()-4);
-                    stack.push_back(vch1);
-                    stack.push_back(vch2);
+                    stack.push_back(std::move(vch1));
+                    stack.push_back(std::move(vch2));
                 }
                 break;
 
@@ -830,6 +858,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     if (stack.size() < 1)
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
                     valtype vch = stacktop(-1);
+                    if (is_too_big(vch))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     if (CastToBool(vch))
                         stack.push_back(vch);
                 }
@@ -858,6 +888,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     if (stack.size() < 1)
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
                     valtype vch = stacktop(-1);
+                    if (is_too_big(vch))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     stack.push_back(vch);
                 }
                 break;
@@ -877,6 +909,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     if (stack.size() < 2)
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
                     valtype vch = stacktop(-2);
+                    if (is_too_big(vch))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     stack.push_back(vch);
                 }
                 break;
@@ -892,10 +926,12 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     popstack(stack);
                     if (n < 0 || n >= (int)stack.size())
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
-                    valtype vch = stacktop(-n-1);
+                    if (opcode == OP_PICK && is_too_big(stacktop(-n-1)))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
+                    valtype vch = opcode == OP_ROLL ? std::move(stacktop(-n-1)) : stacktop(-n-1);
                     if (opcode == OP_ROLL)
                         stack.erase(stack.end()-n-1);
-                    stack.push_back(vch);
+                    stack.push_back(std::move(vch));
                 }
                 break;
 
@@ -926,6 +962,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     if (stack.size() < 2)
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
                     valtype vch = stacktop(-1);
+                    if (is_too_big(vch))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     stack.insert(stack.end()-2, vch);
                 }
                 break;
@@ -1090,6 +1128,8 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     if (stack.size() < 1)
                         return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
                     valtype& vch = stacktop(-1);
+                    if (is_too_big(vch))
+                        return set_error(serror, SCRIPT_ERR_P2MR_ELEMENT_SIZE);
                     valtype vchHash((opcode == OP_RIPEMD160 || opcode == OP_SHA1 || opcode == OP_HASH160) ? 20 : 32);
                     if (opcode == OP_RIPEMD160)
                         CRIPEMD160().Write(vch.data(), vch.size()).Finalize(vchHash.data());
@@ -1166,7 +1206,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                 case OP_CHECKMULTISIG:
                 case OP_CHECKMULTISIGVERIFY:
                 {
-                    if (sigversion == SigVersion::TAPSCRIPT) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
+                    if (HasTapscriptRules(sigversion)) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
 
                     // ([sig ...] num_of_signatures [pubkey ...] num_of_pubkeys -- bool)
 
@@ -1474,12 +1514,14 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
     bool uses_bip341_taproot = force;
     for (size_t inpos = 0; inpos < txTo.vin.size() && !(uses_bip143_segwit && uses_bip341_taproot); ++inpos) {
         if (!txTo.vin[inpos].scriptWitness.IsNull()) {
+            static_assert(WITNESS_V1_TAPROOT_SIZE == WITNESS_V2_P2MR_SIZE);
             if (m_spent_outputs_ready && m_spent_outputs[inpos].scriptPubKey.size() == 2 + WITNESS_V1_TAPROOT_SIZE &&
-                m_spent_outputs[inpos].scriptPubKey[0] == OP_1) {
+                (m_spent_outputs[inpos].scriptPubKey[0] == OP_1 || m_spent_outputs[inpos].scriptPubKey[0] == OP_2)) {
                 // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
-                // spend. This only works if spent_outputs was provided as well, but if it wasn't, actual validation
-                // will fail anyway. Note that this branch may trigger for scriptPubKeys that aren't actually segwit
-                // but in that case validation will fail as SCRIPT_ERR_WITNESS_UNEXPECTED anyway.
+                // spend, and with OP_2 as a P2MR spend, which needs the same data. This only works if spent_outputs
+                // was provided as well, but if it wasn't, actual validation will fail anyway. Note that this branch
+                // may trigger for scriptPubKeys that aren't actually segwit but in that case validation will fail as
+                // SCRIPT_ERR_WITNESS_UNEXPECTED anyway.
                 uses_bip341_taproot = true;
             } else {
                 // Treat every spend that's not known to native witness v1 as a Witness v0 spend. This branch may
@@ -1525,6 +1567,7 @@ template PrecomputedTransactionData::PrecomputedTransactionData(const CMutableTr
 const HashWriter HASHER_TAPSIGHASH{TaggedHash("TapSighash")};
 const HashWriter HASHER_TAPLEAF{TaggedHash("TapLeaf")};
 const HashWriter HASHER_TAPBRANCH{TaggedHash("TapBranch")};
+const HashWriter HASHER_P2MRSIGHASH{TaggedHash("KotiaP2MRSighash")};
 
 static bool HandleMissingData(MissingDataBehavior mdb)
 {
@@ -1548,6 +1591,7 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
         // key_version is not used and left uninitialized.
         break;
     case SigVersion::TAPSCRIPT:
+    case SigVersion::P2MR:
         ext_flag = 1;
         // key_version must be 0 for now, representing the current version of
         // 32-byte public keys in the tapscript signature opcode execution.
@@ -1563,7 +1607,10 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
         return HandleMissingData(mdb);
     }
 
-    HashWriter ss{HASHER_TAPSIGHASH};
+    // The transactions of Kotia have a time, and their id covers it. So must a signature, or anybody could change the
+    // time and with it the id of a payment on its way. BIP 341 knows no such field, so P2MR has a tag of its own.
+    // Taproot does not sign the time here: it is not in use on Kotia and must not be switched on like this.
+    HashWriter ss{sigversion == SigVersion::P2MR ? HASHER_P2MRSIGHASH : HASHER_TAPSIGHASH};
 
     // Epoch
     static constexpr uint8_t EPOCH = 0;
@@ -1577,6 +1624,7 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
 
     // Transaction level data
     ss << tx_to.version;
+    if (sigversion == SigVersion::P2MR) ss << tx_to.nTime;
     ss << tx_to.nLockTime;
     if (input_type != SIGHASH_ANYONECANPAY) {
         ss << cache.m_prevouts_single_hash;
@@ -1616,7 +1664,7 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
     }
 
     // Additional data for BIP 342 signatures
-    if (sigversion == SigVersion::TAPSCRIPT) {
+    if (HasTapscriptRules(sigversion)) {
         assert(execdata.m_tapleaf_hash_init);
         ss << execdata.m_tapleaf_hash;
         ss << key_version;
@@ -1711,6 +1759,12 @@ bool GenericTransactionSignatureChecker<T>::VerifySchnorrSignature(Span<const un
 }
 
 template <class T>
+bool GenericTransactionSignatureChecker<T>::VerifyPQSignature(const std::vector<unsigned char>& sig, const std::vector<unsigned char>& pubkey, const uint256& sighash) const
+{
+    return VerifyMLDSA44(pubkey, sighash, sig);
+}
+
+template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckECDSASignature(const std::vector<unsigned char>& vchSigIn, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const
 {
     CPubKey pubkey(vchPubKey);
@@ -1738,7 +1792,7 @@ bool GenericTransactionSignatureChecker<T>::CheckECDSASignature(const std::vecto
 template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(Span<const unsigned char> sig, Span<const unsigned char> pubkey_in, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
 {
-    assert(sigversion == SigVersion::TAPROOT || sigversion == SigVersion::TAPSCRIPT);
+    assert(sigversion == SigVersion::TAPROOT || HasTapscriptRules(sigversion));
     // Schnorr signatures have 32-byte public keys. The caller is responsible for enforcing this.
     assert(pubkey_in.size() == 32);
     // Note that in Tapscript evaluation, empty signatures are treated specially (invalid signature that does not
@@ -1767,7 +1821,35 @@ template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckPQSignature(const std::vector<unsigned char>& sig, const std::vector<unsigned char>& pubkey, const CScript& scriptCode, SigVersion sigversion) const
 {
     const uint256 sighash = SignatureHash(scriptCode, *txTo, nIn, SIGHASH_ALL, amount, sigversion, this->txdata);
-    return VerifyMLDSA44(pubkey, sighash, sig);
+    return VerifyPQSignature(sig, pubkey, sighash);
+}
+
+template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckMLDSA44Signature(Span<const unsigned char> sig, Span<const unsigned char> key, ScriptExecutionData& execdata, ScriptError* serror) const
+{
+    // The caller is responsible for these two. An empty signature does not get here either, see EvalChecksigTapscript.
+    assert(key.size() == P2MR_MLDSA44_KEY_SIZE);
+    assert(key[0] == P2MR_MLDSA44_KEY_PREFIX);
+    if (sig.size() != P2MR_MLDSA44_SIG_SIZE && sig.size() != P2MR_MLDSA44_SIG_SIZE + 1) return set_error(serror, SCRIPT_ERR_MLDSA44_SIG_SIZE);
+
+    const auto pubkey{sig.first(MLDSA44_PUBLIC_KEY_SIZE)};
+    uint256 pubkey_hash;
+    CSHA256().Write(pubkey.data(), pubkey.size()).Finalize(pubkey_hash.begin());
+    if (!std::equal(pubkey_hash.begin(), pubkey_hash.end(), key.begin() + 1)) return set_error(serror, SCRIPT_ERR_MLDSA44_PUBKEY);
+
+    uint8_t hashtype = SIGHASH_DEFAULT;
+    if (sig.size() == P2MR_MLDSA44_SIG_SIZE + 1) {
+        hashtype = SpanPopBack(sig);
+        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_MLDSA44_SIG_HASHTYPE);
+    }
+    uint256 sighash;
+    if (!this->txdata) return HandleMissingData(m_mdb);
+    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, SigVersion::P2MR, *this->txdata, m_mdb)) {
+        return set_error(serror, SCRIPT_ERR_MLDSA44_SIG_HASHTYPE);
+    }
+    const auto signature{sig.subspan(MLDSA44_PUBLIC_KEY_SIZE)};
+    if (!VerifyPQSignature({signature.begin(), signature.end()}, {pubkey.begin(), pubkey.end()}, sighash)) return set_error(serror, SCRIPT_ERR_MLDSA44_SIG);
+    return true;
 }
 
 template <class T>
@@ -1862,7 +1944,7 @@ static bool ExecuteWitnessScript(const Span<const valtype>& stack_span, const CS
 {
     std::vector<valtype> stack{stack_span.begin(), stack_span.end()};
 
-    if (sigversion == SigVersion::TAPSCRIPT) {
+    if (HasTapscriptRules(sigversion)) {
         // OP_SUCCESSx processing overrides everything, including stack element size limits
         CScript::const_iterator pc = exec_script.begin();
         while (pc < exec_script.end()) {
@@ -1884,9 +1966,10 @@ static bool ExecuteWitnessScript(const Span<const valtype>& stack_span, const CS
         if (stack.size() > MAX_STACK_SIZE) return set_error(serror, SCRIPT_ERR_STACK_SIZE);
     }
 
-    // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack
+    // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack, unless it can be an ML-DSA-44 signature
+    const size_t max_element_size{sigversion == SigVersion::P2MR ? MAX_P2MR_STACK_ELEMENT_SIZE : MAX_SCRIPT_ELEMENT_SIZE};
     for (const valtype& elem : stack) {
-        if (elem.size() > MAX_SCRIPT_ELEMENT_SIZE) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+        if (elem.size() > max_element_size) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
     }
 
     // Run the script interpreter.
@@ -1914,19 +1997,30 @@ uint256 ComputeTapbranchHash(Span<const unsigned char> a, Span<const unsigned ch
     return ss_branch.GetSHA256();
 }
 
-uint256 ComputeTaprootMerkleRoot(Span<const unsigned char> control, const uint256& tapleaf_hash)
+//! The Merkle root that a leaf and the path in a control block (behind the first base_size bytes) lead to
+static uint256 ComputeMerkleRoot(Span<const unsigned char> control, size_t base_size, const uint256& tapleaf_hash)
 {
-    assert(control.size() >= TAPROOT_CONTROL_BASE_SIZE);
-    assert(control.size() <= TAPROOT_CONTROL_MAX_SIZE);
-    assert((control.size() - TAPROOT_CONTROL_BASE_SIZE) % TAPROOT_CONTROL_NODE_SIZE == 0);
+    assert(control.size() >= base_size);
+    assert(control.size() <= base_size + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT);
+    assert((control.size() - base_size) % TAPROOT_CONTROL_NODE_SIZE == 0);
 
-    const int path_len = (control.size() - TAPROOT_CONTROL_BASE_SIZE) / TAPROOT_CONTROL_NODE_SIZE;
+    const int path_len = (control.size() - base_size) / TAPROOT_CONTROL_NODE_SIZE;
     uint256 k = tapleaf_hash;
     for (int i = 0; i < path_len; ++i) {
-        Span node{Span{control}.subspan(TAPROOT_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * i, TAPROOT_CONTROL_NODE_SIZE)};
+        Span node{Span{control}.subspan(base_size + TAPROOT_CONTROL_NODE_SIZE * i, TAPROOT_CONTROL_NODE_SIZE)};
         k = ComputeTapbranchHash(k, node);
     }
     return k;
+}
+
+uint256 ComputeTaprootMerkleRoot(Span<const unsigned char> control, const uint256& tapleaf_hash)
+{
+    return ComputeMerkleRoot(control, TAPROOT_CONTROL_BASE_SIZE, tapleaf_hash);
+}
+
+uint256 ComputeP2MRMerkleRoot(Span<const unsigned char> control, const uint256& tapleaf_hash)
+{
+    return ComputeMerkleRoot(control, P2MR_CONTROL_BASE_SIZE, tapleaf_hash);
 }
 
 static bool VerifyTaprootCommitment(const std::vector<unsigned char>& control, const std::vector<unsigned char>& program, const uint256& tapleaf_hash)
@@ -2016,6 +2110,44 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
             }
             return set_success(serror);
         }
+    } else if (witversion == 2 && program.size() == WITNESS_V2_P2MR_SIZE && !is_p2sh) {
+        // P2MR: 32-byte non-P2SH witness v2 program (which is the Merkle root of a tree of scripts, as in BIP 360)
+        if (!(flags & SCRIPT_VERIFY_P2MR)) return set_success(serror);
+        if (stack.size() == 0) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
+        if (stack.size() >= 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+            // Drop annex (this is non-standard; see IsWitnessStandard)
+            const valtype& annex = SpanPopBack(stack);
+            execdata.m_annex_hash = (HashWriter{} << annex).GetSHA256();
+            execdata.m_annex_present = true;
+        } else {
+            execdata.m_annex_present = false;
+        }
+        execdata.m_annex_init = true;
+        // There is no key path: a script and its control block have to be there
+        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
+        const valtype& control = SpanPopBack(stack);
+        const valtype& script = SpanPopBack(stack);
+        // The lowest bit is always set. In BIP 341 it is the parity of the output key, and there is none.
+        if (control.size() < P2MR_CONTROL_BASE_SIZE || control.size() > P2MR_CONTROL_MAX_SIZE ||
+            (control.size() - P2MR_CONTROL_BASE_SIZE) % TAPROOT_CONTROL_NODE_SIZE != 0 || !(control[0] & 1)) {
+            return set_error(serror, SCRIPT_ERR_P2MR_CONTROL_BLOCK);
+        }
+        execdata.m_tapleaf_hash = ComputeTapleafHash(control[0] & TAPROOT_LEAF_MASK, script);
+        execdata.m_tapleaf_hash_init = true;
+        const uint256 merkle_root{ComputeP2MRMerkleRoot(control, execdata.m_tapleaf_hash)};
+        if (!std::equal(merkle_root.begin(), merkle_root.end(), program.begin(), program.end())) {
+            return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
+        }
+        if ((control[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
+            exec_script = CScript(script.begin(), script.end());
+            execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
+            execdata.m_validation_weight_left_init = true;
+            return ExecuteWitnessScript(stack, exec_script, flags, SigVersion::P2MR, checker, execdata, serror);
+        }
+        if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
+            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
+        }
+        return set_success(serror);
     } else {
         if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM) {
             return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM);

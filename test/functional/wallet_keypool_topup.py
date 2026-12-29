@@ -46,8 +46,6 @@ class KeypoolRestoreTest(BitcoinTestFramework):
             self.connect_nodes(0, i)
 
         output_types = ["legacy", "p2sh-segwit", "bech32"]
-        if self.options.descriptors:
-            output_types.append("bech32m")
         for i, output_type in enumerate(output_types):
             self.log.info("Generate keys for wallet with address type: {}".format(output_type))
             idx = i+1
@@ -64,8 +62,6 @@ class KeypoolRestoreTest(BitcoinTestFramework):
                 assert address_details["isscript"] and not address_details["iswitness"]
             elif i == 2:
                 assert not address_details["isscript"] and address_details["iswitness"]
-            elif i == 3:
-                assert address_details["isscript"] and address_details["iswitness"]
 
             self.log.info("Send funds to wallet")
             self.nodes[0].sendtoaddress(addr_oldpool, 10)

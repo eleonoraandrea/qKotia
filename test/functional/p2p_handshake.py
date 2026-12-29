@@ -30,6 +30,8 @@ DESIRABLE_SERVICE_FLAGS_PRUNED = NODE_NETWORK_LIMITED | NODE_WITNESS
 
 class P2PHandshakeTest(BitcoinTestFramework):
     def set_test_params(self):
+        # The blocks of the cached chain are younger than the ones that this test wants to generate
+        self.setup_clean_chain = True
         self.num_nodes = 1
 
     def add_outbound_connection(self, node, connection_type, services, wait_for_disconnect):

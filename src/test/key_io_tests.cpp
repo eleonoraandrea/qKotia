@@ -73,8 +73,8 @@ BOOST_AUTO_TEST_CASE(key_io_valid_parse)
             // Private key must be invalid public key
             destination = DecodeDestination(exp_base58string);
             BOOST_CHECK_MESSAGE(!IsValidDestination(destination), "IsValid privkey as pubkey:" + strTest);
-        } else if (try_case_flip && !Params().GetConsensus().HasSegwit()) {
-            BOOST_CHECK_MESSAGE(!IsValidDestination(DecodeDestination(exp_base58string)), "IsValid without SegWit:" + strTest);
+        } else if (try_case_flip && !(exp_payload[0] == std::byte{OP_1} ? Params().GetConsensus().HasTaproot() : Params().GetConsensus().HasSegwit())) {
+            BOOST_CHECK_MESSAGE(!IsValidDestination(DecodeDestination(exp_base58string)), "IsValid without the rules for it:" + strTest);
         } else {
             // Must be valid public key
             destination = DecodeDestination(exp_base58string);
@@ -217,36 +217,38 @@ BOOST_AUTO_TEST_CASE(key_io_no_segwit)
     };
     const std::vector<CTxDestination> v0{WitnessV0KeyHash{uint160{ParseHex("ae163346fb3dc882322cb33174e2a73acf6caee3")}}, WitnessV0ScriptHash{uint256::ONE}};
     const CTxDestination v1{WitnessV1Taproot{XOnlyPubKey{uint256::ONE}}};
+    const CTxDestination v2{WitnessV2P2MR{uint256::ONE}};
     const std::string no_segwit{"SegWit (Bech32) addresses are not in use on this chain. Anyone could take coins sent to them."};
     const std::string no_taproot{"Taproot (Bech32m) addresses are not in use on this chain. Anyone could take coins sent to them."};
 
-    for (const ChainType chain : {ChainType::MAIN, ChainType::TESTNET}) {
-        SelectParams(chain);
-        for (const auto& dest : v0) BOOST_CHECK_EQUAL(error_of(dest), no_segwit);
-        BOOST_CHECK_EQUAL(error_of(v1), no_segwit);
-    }
-
-    gArgs.ForceSetArg("-vbparams", strprintf("taproot:%d:%d", Consensus::BIP9Deployment::NEVER_ACTIVE, Consensus::BIP9Deployment::NO_TIMEOUT));
-    SelectParams(ChainType::REGTEST);
-    for (const auto& dest : v0) BOOST_CHECK(DecodeDestination(EncodeDestination(dest)) == dest);
-    BOOST_CHECK_EQUAL(error_of(v1), no_taproot);
-
-    gArgs.LockSettings([](common::Settings& settings) { settings.forced_settings.erase("testactivationheight"); });
-    SelectParams(ChainType::REGTEST);
+    SelectParams(ChainType::MAIN);
     for (const auto& dest : v0) BOOST_CHECK_EQUAL(error_of(dest), no_segwit);
     BOOST_CHECK_EQUAL(error_of(v1), no_segwit);
+    BOOST_CHECK_EQUAL(error_of(v2), no_segwit);
+
+    // The test networks have SegWit, but not Taproot
+    gArgs.LockSettings([](common::Settings& settings) {
+        settings.forced_settings.erase("testactivationheight");
+        settings.forced_settings.erase("vbparams");
+    });
+    for (const ChainType chain : {ChainType::TESTNET, ChainType::REGTEST}) {
+        SelectParams(chain);
+        for (const auto& dest : v0) BOOST_CHECK(DecodeDestination(EncodeDestination(dest)) == dest);
+        BOOST_CHECK_EQUAL(error_of(v1), no_taproot);
+        BOOST_CHECK(DecodeDestination(EncodeDestination(v2)) == v2);
+    }
 }
 
-// blackcoin: verify DecodeDestination() rejects unknown witness versions (v2..v16) and
-// non-32-byte v1 programs with clear errors, while EncodeDestination()/ExtractDestination()
+// blackcoin: verify DecodeDestination() rejects unknown witness versions (v3..v16) and
+// non-32-byte v1 and v2 programs with clear errors, while EncodeDestination()/ExtractDestination()
 // still display historical/on-chain unknown-witness scripts and InferDescriptor() falls back
 // to a parseable raw(...) descriptor.
 BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
 {
     SelectParams(ChainType::REGTEST);
 
-    // 1. Witness versions v2..v16 (e.g. v14 kotrt1w..., v15 kotrt10..., v16 kotrt1s...)
-    for (unsigned int ver : {2U, 3U, 14U, 15U, 16U}) {
+    // 1. Witness versions v3..v16 (e.g. v14 kotrt1w..., v15 kotrt10..., v16 kotrt1s...)
+    for (unsigned int ver : {3U, 4U, 14U, 15U, 16U}) {
         const std::vector<unsigned char> prog(32, static_cast<unsigned char>(ver));
         const WitnessUnknown wu{ver, prog};
         const CScript spk = GetScriptForDestination(wu);
@@ -266,7 +268,7 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
         std::vector<int> err_locs;
         const CTxDestination decoded = DecodeDestination(encoded, err, &err_locs);
         BOOST_CHECK(!IsValidDestination(decoded));
-        BOOST_CHECK_EQUAL(err, strprintf("Unsupported Bech32 witness version %d (only v0 and v1 are supported)", ver));
+        BOOST_CHECK_EQUAL(err, strprintf("Unsupported Bech32 witness version %d (only v0, v1 and v2 are known)", ver));
         BOOST_CHECK(err_locs.empty());
 
         // InferDescriptor() must emit a parseable raw(...) descriptor rather than unparseable addr(...)
@@ -280,9 +282,15 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
         BOOST_CHECK(Parse(desc_str, parsed_provider, parse_err, /*require_checksum=*/true) != nullptr);
     }
 
-    // 2. Non-32-byte v1 programs (2-byte P2A 51024e73, 40-byte v1)
-    for (const std::vector<unsigned char>& prog : {std::vector<unsigned char>{0x4e, 0x73}, std::vector<unsigned char>(40, 0xaa)}) {
-        const WitnessUnknown wu{1U, prog};
+    // 2. Non-32-byte v1 and v2 programs (2-byte P2A 51024e73, 40-byte v1)
+    for (const auto& [ver, prog] : std::vector<std::pair<unsigned int, std::vector<unsigned char>>>{
+             {1, {0x4e, 0x73}},
+             {1, std::vector<unsigned char>(40, 0xaa)},
+             {2, {0x4e, 0x73}},
+             {2, std::vector<unsigned char>(31, 0xaa)},
+             {2, std::vector<unsigned char>(33, 0xaa)},
+         }) {
+        const WitnessUnknown wu{ver, prog};
         const CScript spk = GetScriptForDestination(wu);
 
         CTxDestination extracted;
@@ -293,7 +301,7 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
         std::string err;
         std::vector<int> err_locs;
         BOOST_CHECK(!IsValidDestination(DecodeDestination(encoded, err, &err_locs)));
-        BOOST_CHECK_EQUAL(err, strprintf("Invalid Bech32 v1 address program size (%d bytes), expected 32", prog.size()));
+        BOOST_CHECK_EQUAL(err, strprintf("Invalid Bech32 v%d address program size (%d bytes), expected 32", ver, prog.size()));
         BOOST_CHECK(err_locs.empty());
 
         FlatSigningProvider dummy_provider;
@@ -319,13 +327,17 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
         BOOST_CHECK(err_locs.empty());
     }
 
-    // 4. Valid v0 P2WPKH / P2WSH and v1 32-byte Taproot still decode cleanly
+    // 4. Valid v0 P2WPKH / P2WSH, v1 32-byte Taproot and v2 32-byte P2MR still decode cleanly
     const WitnessV0KeyHash wv0_pkh{uint160{ParseHex("ae163346fb3dc882322cb33174e2a73acf6caee3")}};
     const WitnessV0ScriptHash wv0_sh{uint256::ONE};
     const WitnessV1Taproot wv1_tr{XOnlyPubKey{uint256::ONE}};
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv0_pkh)) == CTxDestination{wv0_pkh});
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv0_sh)) == CTxDestination{wv0_sh});
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv1_tr)) == CTxDestination{wv1_tr});
+    const WitnessV2P2MR wv2{uint256::ONE};
+    BOOST_CHECK(EncodeDestination(wv2).starts_with("kotrt1z"));
+    BOOST_CHECK(DecodeDestination(EncodeDestination(wv2)) == CTxDestination{wv2});
+    BOOST_CHECK(DecodeDestination(ToUpper(EncodeDestination(wv2))) == CTxDestination{wv2});
 }
 
 // A second spelling of addresses that all versions of the Kotia wallet read. The examples are from version 2.0.27.
