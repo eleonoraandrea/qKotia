@@ -6,13 +6,17 @@ which it is based, follow below.
 ## qKotia 28.4.0
 How to update, and what is different for services: `doc/release-notes.md`.
 - Based on Blackcoin More 28.4.2 (Bitcoin Core 28.4) instead of Bitcoin Core 0.13.2/0.14. The rules of the chain are
-  those of qKotia 2.0.27. The number of a version starts with that of Bitcoin Core from now on.
+  those of qKotia 2.0.27, and `doc/kotia-rules.md` has all of them. The number of a version starts with that of Bitcoin
+  Core from now on.
+- Two gaps in the checks of amounts are closed. In qKotia 2.0.27 somebody could create coins out of nothing with them.
 - The index of the blocks has another format. Start once with `-reindex` after the update; the blocks on disk are kept.
 - New wallets can be made from 12 words (BIP39), which also restore the keys of Q addresses.
 - Coins on Q addresses can be used for staking.
 - New kinds of addresses: Q addresses with SegWit (P2MR, `doc/p2mr.md`), SegWit and Taproot. On the main network they
-  start together with the `Q...` addresses, 10,000 blocks after 750 of the last 1000 staked blocks came from nodes that
-  protect them. On testnet and regtest they can be used at once.
+  start together, 10,000 blocks after 750 of the last 1000 staked blocks came from nodes that protect them. On testnet and
+  regtest they can be used at once. The `Q...` addresses do not wait.
+- `getnetworkhashps` and `getmininginfo` count only mined blocks.
+- GitHub Actions builds the packages from the code in the repository, with a signed proof (`contrib/release/README.md`).
 - A `wallet.dat` that an older version has encrypted is written once again when it is opened for the first time, because
   single private keys could still be readable in it. Copies of the file stay as they are: make a new backup.
 - A payment is never older than the coins it spends, even if the clock of the computer is slow.

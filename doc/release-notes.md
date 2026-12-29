@@ -2,21 +2,45 @@
 
 The packages and their checksums (`SHA256SUMS`) are here:
 
-  <https://github.com/eleonoraandrea/qKotia/releases>
+  <https://github.com/tbuuol/qKotia/releases>
+
+GitHub builds them from the code in this repository, and every file has a signed
+proof of that. [How to check it](/contrib/release/README.md#check-a-package).
 
 Please report bugs here:
 
-  <https://github.com/eleonoraandrea/qKotia/issues>
+  <https://github.com/tbuuol/qKotia/issues>
+
+If it is about security, please do it [in private](/SECURITY.md).
 
 This version has a new base: [Blackcoin More](https://github.com/CoinBlack/blackcoin-more)
 28.4.2, which is [Bitcoin Core](https://github.com/bitcoin/bitcoin) 28.4 with
 proof of stake. qKotia 2.0.27 was based on Bitcoin Core 0.13.2/0.14. From now on
 the number of a version starts with that of Bitcoin Core. The rules of the Kotia
-chain are those of qKotia 2.0.27.
+chain are those of qKotia 2.0.27, and for the first time all of them are written
+down in one place: [kotia-rules.md](kotia-rules.md).
 
-New are wallets from 12 words, staking with the coins of Q addresses, and more
-kinds of addresses. The new addresses start together, and only when most of the
-stakers have updated. **If you stake, please update soon.**
+- [Two gaps](#two-closed-gaps) in the checks of amounts are closed.
+- Q addresses (`Q...`) can be used at once, and their coins can stake.
+- A new wallet can be made from 12 words.
+- SegWit, Taproot and Q addresses with SegWit come later: they start together
+  when most of the stakers have updated.
+
+**If you stake, please update soon.** [The final report](kotia-28-report.md) says
+how this version was tested.
+
+## Two closed gaps
+
+qKotia 2.0.27 has two gaps in the checks of amounts, and the versions before it are
+built on the same code. Somebody who knows the gaps could create coins out of
+nothing, and these versions would accept them. This version refuses such a payment
+and such a block.
+
+It has checked the whole chain up to block 1,567,685 (2026-12-29). Nobody has used
+the gaps until then: every coin comes from a reward.
+
+We do not describe the gaps here, because many nodes still have an older version.
+To update is the only protection.
 
 ## How to update
 
@@ -37,6 +61,27 @@ stakers have updated. **If you stake, please update soon.**
 
 Older versions can not open the wallets that this version makes.
 
+### If your wallet of 2.0.27 has words
+
+qKotia 2.0.27 can show 12 or 24 words for a wallet. **This version can not restore
+that wallet from them**, because its words belong to other addresses. Your
+`wallet.dat` works as before, with all its coins. So keep a backup of the file,
+and keep the words together with a copy of 2.0.27.
+
+If you want a wallet that 12 words restore in this version, make a new one and
+send your coins to it.
+
+### If you have received stealth payments
+
+This version has no stealth addresses, and it does not see payments that arrive on
+one from now on. It does see the coins that 2.0.27 has already received this way,
+because it stores a normal key for each of them in `wallet.dat`. With a passphrase
+it can do that only while the wallet is unlocked. So **unlock the wallet once in
+2.0.27 before you change**, and wait until all your coins are shown.
+
+We have read this in the code of 2.0.27 and not tried it with real payments. If in
+doubt, send these coins to one of your normal addresses before you update.
+
 ## Systems
 
 | System | What it needs |
@@ -46,7 +91,8 @@ Older versions can not open the wallets that this version makes.
 | macOS | There is no package yet. [build-osx.md](build-osx.md) describes how to build it. |
 
 - The programs are not signed, so Windows can show a warning at the first start.
-  Compare the checksum of the package before you run it.
+  [Check the package](/contrib/release/README.md#check-a-package) before you run
+  it.
 - If `kotia-qt` does not start on Linux, a library of the desktop may be missing.
   On Debian and Ubuntu, this command installs all that it needs:
 
@@ -61,8 +107,8 @@ Older versions can not open the wallets that this version makes.
 - The window offers it when you make a wallet. The commands are `createwallet`
   with `mnemonic=true`, `dumpmnemonic` and `restoremnemonic`.
   [mnemonic.md](mnemonic.md) describes the paths.
-- A `wallet.dat` of an older version works as before. It has no words, so you
-  still need backups of the file.
+- A `wallet.dat` of an older version works as before, and you still need backups of
+  the file.
 - Several wallets can be open at the same time.
 
 ### Wallets with a passphrase
@@ -77,22 +123,25 @@ wallet.
 
 ### Q addresses
 
+- Addresses that start with `Q` are safe from quantum computers. You can use them
+  at once: *Receive* > *Quantum Q*, or `getnewpqaddress`.
+- Every block needs a valid signature for their coins.
 - Their coins can stake. The stake and the change stay on Q addresses.
-- Coins on `Q...` addresses of qKotia 2.0.27 can be spent as before.
-- The wallet gives out new Q addresses only after the start that is described
-  next. Please do not send more coins to the old ones before it.
+- Coins on `Q...` addresses of qKotia 2.0.27 can be spent and can stake as before.
 
 ### New kinds of addresses, with a common start
 
 | Kind | Starts with | Safe from quantum computers |
 |---|---|---|
-| Q address | `Q` | **yes** |
 | Q address with SegWit | `qkot1z` | **yes** |
 | SegWit | `kot1q` | no |
 | Taproot | `kot1p` | no |
 
-Nodes of older versions let anyone take the coins on these addresses. So on the
-main network they start together, when enough stakers protect them:
+Spending from `qkot1z...` takes about a quarter of the space of a `Q...` address,
+and so about a quarter of the fee.
+
+A node that does not know SegWit lets anyone take the coins on these addresses. So
+on the main network they start together, when enough stakers protect them:
 
 1. The blocks of stakers with this version have a mark. It is decided as soon as
    **750 of the last 1000 staked blocks** have it. This is looked at every 1000
@@ -100,9 +149,9 @@ main network they start together, when enough stakers protect them:
 2. The start is 10,000 blocks later, after about a week.
    **Whoever stakes with an older version after that loses the blocks.**
 
-Until then the wallet gives out only classic addresses, which start with `K`, and
-does not pay to others. `getdeploymentinfo` and the *Receive* page show how far it
-is. [p2mr.md](p2mr.md) has the rules.
+Until then the wallet gives out classic addresses (`K...`) and Q addresses
+(`Q...`), and it pays to no others. `getdeploymentinfo` and the *Receive* page show
+how far it is. [p2mr.md](p2mr.md) has the rules.
 
 ## For services, pools and scripts
 
@@ -135,6 +184,8 @@ before the start as well.
 - `label` takes the place of `account`.
 - `addmultisigaddress` returns an object with `address` and `redeemScript`.
 - `encryptwallet` does not end the program any more.
+- `getnetworkhashps` and `networkhashps` in `getmininginfo` count only mined
+  blocks. When mined blocks come back, the value is 0 until there are two of them.
 - The first value of `getbalance` can only be `"*"`, that of `sendmany` only `""`.
 
 ### Options
@@ -153,10 +204,19 @@ before the start as well.
 
 ## What is not included
 
-This version does not have the CoinJoin page, stealth addresses, accounts,
-pruning, and the field *From address* of the *Send* page. To send from a certain
-address, choose its coins with *Coin Control*. It can be switched on in
-*Settings* > *Options* > *Wallet*.
+This version does not have these parts of 2.0.27:
+
+- The CoinJoin page, stealth addresses, accounts and pruning.
+- The field *From address* of the *Send* page. To send from a certain address,
+  choose its coins with *Coin Control*. It can be switched on in *Settings* >
+  *Options* > *Wallet*.
+- The windows for multisig addresses and multisig wallets. The commands
+  `createmultisig` and `addmultisigaddress` are still there, the second one only
+  for wallets without words: a `wallet.dat` of 2.0.27, or a new wallet that
+  `createwallet` makes without other options.
+- Wallets from 24 words. This version makes and reads 12.
+- A menu that shows the words again. The command `dumpmnemonic` does it, also in
+  *Window* > *Console*.
 
 ## Credits
 

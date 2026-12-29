@@ -7,8 +7,15 @@ wallet files (`kotia-wallet`) and the wallet with a window (`kotia-qt`).
 The source code is based on [Blackcoin More](https://github.com/CoinBlack/blackcoin-more)
 28.4.2, which is [Bitcoin Core](https://github.com/bitcoin/bitcoin) 28.4 with
 proof of stake. The rules of the Kotia chain are those of qKotia 2.0.27, which
-was based on Bitcoin Core 0.13.2/0.14. What is new are more
-[kinds of addresses](#new-kinds-of-addresses), and they need a common start.
+was based on Bitcoin Core 0.13.2/0.14.
+
+| Read this | for |
+|---|---|
+| [Release notes](doc/release-notes.md) | what is new, how to update, what is different for services |
+| [Rules of the chain](doc/kotia-rules.md) | everybody who builds a node, a pool, a wallet or an explorer |
+| [Final report](doc/kotia-28-report.md) | what was built, how it was tested and what was not |
+| [Packages](contrib/release/README.md) | how they are built, and how to check one before you run it |
+| [Security](SECURITY.md) | how to report a problem in private |
 
 ## The chain
 
@@ -19,36 +26,15 @@ was based on Bitcoin Core 0.13.2/0.14. What is new are more
 | **Block time** | target of 2 minutes for each kind of block |
 | **Staking** | coins need 20 confirmations |
 | **Ports** | P2P `46174` · RPC `46173` (testnet `56174`/`56173`, regtest `35714`/`18332`) |
-| **Addresses** | Base58, starting with `K`, and the [new kinds](#new-kinds-of-addresses). The format `kotia:q…` is understood as well. |
+| **Addresses** | classic `K...`, [safe from quantum computers](#q-addresses) `Q...`, and [three more kinds](#more-kinds-of-addresses) that start later. The format `kotia:q…` is understood as well. |
 | **Keys** | WIF with prefix 173 · BIP32 with xprv/xpub |
 | **Genesis** | `000008e4586479cd9dc5832b262414a60f152381e371cf7940ffe9f5aa4b80a0` |
 
-### New kinds of addresses
+### Q addresses
 
-| Kind | Starts with | Safe from quantum computers |
-|---|---|---|
-| Q address | `Q` | **yes** |
-| Q address with SegWit, costs about a quarter to spend from | `qkot1z` | **yes** |
-| SegWit | `kot1q` (older form: `K`) | no |
-| Taproot | `kot1p` | no |
-
-Nodes of older versions let anyone take the coins on these addresses. So on the
-main network they all start together, and only when most of the stakers have a
-version that protects them:
-
-1. The stakers update. Their blocks have a mark then. It is decided as soon as
-   **750 of the last 1000 staked blocks** have it.
-2. Everybody else has another 10,000 blocks (about a week) to update.
-   **Whoever stakes with an older version after that loses the blocks.**
-3. From the start block on, all wallets can use the new addresses.
-
-Until then the wallet gives out only classic addresses. The *Receive* page and
-`getdeploymentinfo` show how far it is. The rules are in
-[doc/p2mr.md](doc/p2mr.md). On testnet and regtest all kinds can be used at once.
-
-Q addresses belong to ML-DSA-44 keys, a signature scheme that is meant to
-withstand quantum computers. Use `getnewpqaddress` or the *Receive* page to
-create one.
+Addresses that start with `Q` belong to ML-DSA-44 keys, a signature scheme that is
+meant to withstand quantum computers. Every block needs a valid signature for
+their coins. Use the *Receive* page or `getnewpqaddress` to create one.
 
 - OpenSSL **3.5 or later** with ML-DSA-44 is needed. The program tests it at
   every start and stops if it does not work.
@@ -56,8 +42,29 @@ create one.
   most 26 coins of `Q...` addresses.
 - Wallets with 12 words and wallets of the old format can have Q addresses.
   Their coins can stake, and they stay in their address.
-- Who has coins on `Q...` addresses of qKotia 2.0.27 can spend and stake them as
-  before, but should not send more to them before the start.
+- Coins on `Q...` addresses of qKotia 2.0.27 can be spent and can stake as before.
+
+### More kinds of addresses
+
+| Kind | Starts with | Safe from quantum computers |
+|---|---|---|
+| Q address with SegWit, costs about a quarter to spend from | `qkot1z` | **yes** |
+| SegWit | `kot1q` (older form: `K`) | no |
+| Taproot | `kot1p` | no |
+
+A node that does not know SegWit lets anyone take the coins on these addresses. So
+on the main network they all start together, and only when most of the stakers have
+a version that protects them:
+
+1. The stakers update. Their blocks have a mark then. It is decided as soon as
+   **750 of the last 1000 staked blocks** have it.
+2. Everybody else has another 10,000 blocks (about a week) to update.
+   **Whoever stakes with an older version after that loses the blocks.**
+3. From the start block on, all wallets can use these addresses.
+
+Until then the wallet gives out only classic and `Q...` addresses. The *Receive*
+page and `getdeploymentinfo` show how far it is. The rules are in
+[doc/p2mr.md](doc/p2mr.md). On testnet and regtest all kinds can be used at once.
 
 ### Wallets
 
@@ -75,9 +82,15 @@ create one.
 
 The index of the blocks has another format. Start the new version **once** with
 `-reindex`; the window offers it by itself. The blocks on disk are kept. Only
-those after the start of the new addresses are downloaded again.
+those after the start of the addresses with SegWit are downloaded again.
 
-Not included at the moment: the CoinJoin page, stealth addresses and accounts.
+Two things to know before you change, both explained in the
+[release notes](doc/release-notes.md#how-to-update): words of qKotia 2.0.27 do not
+bring back its coins in this version (its `wallet.dat` does), and coins from
+stealth payments need a wallet that was unlocked once in 2.0.27.
+
+Not included at the moment: the CoinJoin page, stealth addresses, accounts and the
+windows for multisig.
 
 ## Building
 
@@ -100,8 +113,10 @@ not a package of your system, see
 [doc/build-unix.md](doc/build-unix.md#berkeley-db).
 
 The recipes in [depends/](depends/README.md) build all these libraries in fixed
-versions and link them into the programs. Release builds are made this way. The
-programs for Windows are built on Linux.
+versions and link them into the programs. The packages are made this way: GitHub
+Actions builds them from this repository, the ones for Windows on Linux.
+[contrib/release/README.md](contrib/release/README.md) describes how to check a
+package, and how to build the same one on your own computer.
 
 See [doc/build-unix.md](doc/build-unix.md),
 [doc/build-osx.md](doc/build-osx.md) and
@@ -110,7 +125,7 @@ See [doc/build-unix.md](doc/build-unix.md),
 ## Tests
 
 ```bash
-make check                                  # unit tests
+src/test/test_kotia                        # unit tests
 test/functional/test_runner.py              # tests with running nodes
 test/functional/wallet_staking.py --legacy-wallet
 ```

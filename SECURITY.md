@@ -1,20 +1,36 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-See our website for versions of Bitcoin Core that are currently supported with
-security updates: https://bitcoincore.org/en/lifecycle/#schedule
+Only the newest version gets fixes. Please look at first whether the problem is still there in it.
 
-## Reporting a Vulnerability
+| Version | Fixes |
+|---|---|
+| 28.4.0 | yes |
+| 2.0.27 and older | no, please update |
 
-To report security issues send an email to security@bitcoincore.org (not for support).
+## Reporting a vulnerability
 
-The following keys may be used to communicate sensitive information to developers:
+Please do not write about it in public (issues, chats, forums) before there is a fix. A problem that could cost people coins,
+that could create coins or that could stop the network belongs into a private report:
 
-| Name | Fingerprint |
-|------|-------------|
-| Pieter Wuille | 133E AC17 9436 F14A 5CF1  B794 860F EB80 4E66 9320 |
-| Michael Ford | E777 299F C265 DD04 7930  70EB 944D 35F9 AC3D B76A |
-| Ava Chow | 1528 1230 0785 C964 44D3  334D 1756 5732 E08E 5E41 |
+1. Open the page [Security](https://github.com/tbuuol/qKotia/security) of this repository.
+2. Press **Report a vulnerability**. Only the people who take care of this repository can read what you write there.
 
-You can import a key by running the following command with that individual’s fingerprint: `gpg --keyserver hkps://keys.openpgp.org --recv-keys "<fingerprint>"` Ensure that you put quotes around fingerprints containing spaces.
+Helpful are the version, the system, what can happen, and how to see it. If you have a fix, all the better.
+
+A problem that comes from [Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/master/SECURITY.md) or
+[Blackcoin More](https://github.com/CoinBlack/blackcoin-more) concerns many people. Please report it there as well.
+
+Everything else belongs into the [issues](https://github.com/tbuuol/qKotia/issues).
+
+## What we do then
+
+- We check it and answer in the report.
+- A fix comes with a new version. Its release notes name the gap and say who should update.
+- The details stay unpublished while many nodes still have the gap.
+
+## Is this package the right one?
+
+Every package has a signed proof that GitHub built it from the code in this repository.
+[contrib/release/README.md](contrib/release/README.md#check-a-package) says how to check it.

@@ -28,8 +28,9 @@ that this program made with 12 words, and this program finds all coins of the ot
 - 44, 49, 84 and 86 are the numbers of the BIPs for these addresses. 204 and 360 were chosen for Kotia: ML-DSA is the
   standard FIPS 204, and the outputs behind `qkot1z` are those of BIP 360 (see [p2mr.md](p2mr.md)).
 
-Classic addresses can be used at once. The other five types start with the same block. On the main chain the stakers decide
-when that is, see [p2mr.md](p2mr.md#start). **Anyone could take coins that are sent to them before it.**
+Classic addresses and those that start with `Q` can be used at once. The other four types start with the same block. On the
+main chain the stakers decide when that is, see [p2mr.md](p2mr.md#start). **Anyone could take coins that are sent to them
+before it.**
 
 ## Keys of Q addresses
 
@@ -59,8 +60,8 @@ private keys needs a list of addresses.
 
 ## What else a wallet should do
 
-- Change of coins on a Q address belongs on a Q address (`c'` = `1'` of the same path), before the start as well. On any
-  other address it would lose its protection.
+- Change of coins on a Q address belongs on a Q address (`c'` = `1'` of the same path). On any other address it would lose
+  its protection.
 - An address that starts with `K` or `kot1` is not protected, and the user should see that. The small `q` in `kot1q` is
   only the sign for version 0 of SegWit.
 - Q coins can stake and stay in their address, see [p2mr.md](p2mr.md#staking).
@@ -74,8 +75,11 @@ private keys needs a list of addresses.
     kotia-cli -stdin restoremnemonic restored
 
 The last command reads the words from its input, so they do not end up in the history of the shell. A wallet with words is
-a descriptor wallet (SQLite). A `wallet.dat` of an older version has random keys. No words can restore it, it needs a
-backup of the file.
+a descriptor wallet (SQLite).
+
+A `wallet.dat` of an older version has no words of this kind, it still needs a backup of the file. qKotia 2.0.27 can make 12
+or 24 words for such a file, but its keys are on other paths (`m/0'/0'/k'`). Entered here, these words give other addresses
+and do not bring back its coins. Open the file itself instead: it works as before.
 
 ## Values to check a program with
 

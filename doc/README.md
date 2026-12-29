@@ -5,7 +5,7 @@ Setup
 ---------------------
 kotia is the client of the Kotia network. It downloads, checks and stores the entire history of Kotia transactions, which needs about 2 GB of disk space (end of 2026). Depending on the speed of your computer and network connection, the first synchronization can take a few hours.
 
-To download kotia, visit the [releases page](https://github.com/eleonoraandrea/qKotia/releases).
+To download kotia, visit the [releases page](https://github.com/tbuuol/qKotia/releases).
 
 Running
 ---------------------
@@ -58,6 +58,11 @@ The Bitcoin repo's [root README](/README.md) contains relevant information on th
 - [Translation Strings Policy](translation_strings_policy.md)
 - [JSON-RPC Interface](JSON-RPC-interface.md)
 - [Unauthenticated REST Interface](REST-interface.md)
+- [Rules of the Kotia chain](kotia-rules.md)
+- [Q addresses with SegWit (P2MR)](p2mr.md)
+- [Wallets from 12 words](mnemonic.md)
+- [Final report of version 28.4.0](kotia-28-report.md)
+- [How the packages are built and checked](/contrib/release/README.md)
 - [BIPS](bips.md)
 - [Dnsseed Policy](dnsseed-policy.md)
 - [Benchmarking](benchmarking.md)

@@ -11,31 +11,30 @@ these BIPs apply.
 
 ## Start
 
-All new kinds of addresses start with the same block: those of the witness versions 0, 1 (Taproot) and 2 (this one), and
-the addresses that start with `Q`. In this block and all later ones their rules are in force.
+All addresses with SegWit start with the same block: those of the witness versions 0, 1 (Taproot) and 2 (this one). In this
+block and all later ones their rules are in force. The addresses that start with `Q` do not wait for it, their rule is in
+force in every block, see [kotia-rules.md](kotia-rules.md#q-addresses).
 
 | Chain | First block |
 |---|---|
 | Main | the stakers decide |
 | Testnet | 1 |
-| Regtest | 0 (`-testactivationheight=segwit@N` and `pq@N` change it, `-vbparams=newaddresses:0:9223372036854775807` lets the blocks decide) |
+| Regtest | 0 (`-testactivationheight=segwit@N` changes it, `-vbparams=newaddresses:0:9223372036854775807` lets the blocks decide) |
 
 As long as most blocks come from nodes that do not know the rules, **anyone can take coins that somebody sends to such an
-address**. (qKotia 2.0.27 has the rule for `Q...` addresses, but the versions before it do not.) That is why the main chain
-waits until most of the stakers have a version with all the rules:
+address**. That is why the main chain waits until most of the stakers have a version with all the rules:
 
 - A node that has them sets bit 3 in the version of its blocks (name of the deployment: `newaddresses`).
 - Whenever the height of the next block is a multiple of 1000, the last 1000 **staked** blocks are looked at. If 750 of
-  them or more have the bit, it is decided. Counting starts at the first of these heights where the median time of the last
-  blocks has reached 2027-01-01 00:00 UTC.
+  them or more have the bit, it is decided. Counting starts at the first of these heights where the time of the block before
+  has reached 2027-01-01 00:00 UTC, so the first decision is possible 1000 blocks later.
 - Mined blocks (bit 27) do not count. A staked block weighs thousands of times as much as a mined one when two chains
   compete, so only the stakers can enforce the rules.
 - The start is 10,000 blocks later, after about a week. This is the time for everybody else to update, and nothing can stop
   it any more.
 
 `getdeploymentinfo` shows how far it is, and so do the wallet and the *Receive* page. Before the start, the wallet gives out
-no such address and pays to none, and nodes do not relay payments to addresses of SegWit. Coins that an older version has put
-on `Q...` addresses can be spent and can stake all the same, and their change stays on `Q...` addresses.
+no such address and pays to none, and nodes do not relay payments to them.
 
 **Everybody who stakes needs a new version before the start.** Blocks that an older version stakes after it are lost: the
 nodes with the new rules can not get them from it, because it does not have the witnesses that belong to a block. To send
