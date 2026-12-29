@@ -46,6 +46,9 @@ The proof tells where a package comes from. It does not tell that the program ha
 5. **Tests on Windows** (Windows Server 2025). The setup program, the same trial and all unit tests.
 6. **Proof.** Only if all of this went well, the files get their checksums and the signed proof.
 
+This also works in a fork of this repository. There Actions is off until the owner switches it on, on the page *Actions* of the
+fork. It builds what is pushed to the branch `kotia-28` after that.
+
 The recipes of Bitcoin Core for Guix ([contrib/guix](/contrib/guix)) are still in the source code, but we do not use them.
 
 ## Build one on your own computer
