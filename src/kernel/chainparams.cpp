@@ -78,9 +78,10 @@ static void SetKotiaRules(Consensus::Params& consensus)
     // BIP68 (relative lock times) and BIP113 (median time) are not part of
     // Kotia. OP_CHECKSEQUENCEVERIFY is, see GetBlockScriptFlags().
     consensus.CSVHeight = std::numeric_limits<int>::max();
-    // SegWit with the Q script trees (see doc/p2mr.md) is only in use on the test networks.
-    // Whether and when the main network gets it is up to the project.
+    // SegWit, Taproot, the Q script trees (see doc/p2mr.md) and the check of the Q... addresses start
+    // together. The test networks have them from the beginning, on the main network the stakers decide.
     consensus.SegwitHeight = std::numeric_limits<int>::max();
+    consensus.PQHeight = std::numeric_limits<int>::max();
     consensus.MinBIP9WarningHeight = 0;
     for (auto& deployment : consensus.vDeployments) {
         deployment.nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
@@ -88,9 +89,8 @@ static void SetKotiaRules(Consensus::Params& consensus)
         deployment.min_activation_height = 0;
     }
     consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 28;
-    // Taproot stays off everywhere. Its coins could always be spent with a key that a quantum computer
-    // can break, and its signatures as they are here do not cover the time of a transaction.
-    consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].bit = 2;
+    // Older versions had names for the bits 0 to 2, and 27 marks mined blocks
+    consensus.vDeployments[Consensus::DEPLOYMENT_NEWADDRESSES].bit = 3;
 
     consensus.enforce_BIP94 = false;
     consensus.nTargetTimespan = 10 * 60;
@@ -117,11 +117,12 @@ public:
         consensus.fPowAllowMinDifficultyBlocks = false;
         consensus.fPowNoRetargeting = false;
         consensus.fPoSNoRetargeting = false;
-        // Nothing is voted on yet. The window is used for the warning about unknown new
-        // rules. It must not be small: the state of every window is kept in memory, and a
-        // few blocks of one staker must not be enough for a warning.
-        consensus.nRuleChangeActivationThreshold = 4788; // 95% of 5040
-        consensus.nMinerConfirmationWindow = 5040; // one week
+        // At every full thousand blocks the last 1000 staked ones decide. A staked block comes every two minutes,
+        // so they are the work of about a day and a half. Then everybody has about a week to update.
+        consensus.nRuleChangeActivationThreshold = 750; // 75%
+        consensus.nMinerConfirmationWindow = 1000;
+        consensus.nLockedInPeriods = 10;
+        consensus.vDeployments[Consensus::DEPLOYMENT_NEWADDRESSES].nStartTime = 1798761600; // 2027-01-01 00:00:00 UTC
 
         consensus.nMinimumChainWork = uint256{"0000000000000000000000000000000000000000000000000000000000100001"};
         consensus.defaultAssumeValid = uint256{};
@@ -155,6 +156,7 @@ public:
         m_bip44_coin_type = 10; // as in Electrum-Kotia
 
         bech32_hrp = "kot";
+        m_p2mr_hrp = "qkot";
         m_cashaddr_prefix = "kotia";
 
         vFixedSeeds = std::vector<uint8_t>(std::begin(chainparams_seed_main), std::end(chainparams_seed_main));
@@ -200,6 +202,7 @@ public:
         consensus.fPowNoRetargeting = false;
         consensus.fPoSNoRetargeting = false;
         consensus.SegwitHeight = 1;
+        consensus.PQHeight = 1;
         consensus.nRuleChangeActivationThreshold = 108; // 75% for test chains
         consensus.nMinerConfirmationWindow = 144;
 
@@ -232,6 +235,7 @@ public:
         base58Prefixes[PQ_ADDRESS] =     std::vector<unsigned char>(1,58);
 
         bech32_hrp = "tkot";
+        m_p2mr_hrp = "tqkot";
         m_cashaddr_prefix = "kottest";
 
         fDefaultConsistencyChecks = false;
@@ -274,6 +278,7 @@ public:
         consensus.fPowNoRetargeting = true;
         consensus.fPoSNoRetargeting = true;
         consensus.SegwitHeight = 0; // Always active unless overridden
+        consensus.PQHeight = 0;
         consensus.nRuleChangeActivationThreshold = 108; // 75% for regtest
         consensus.nMinerConfirmationWindow = 144; // Faster than normal for regtest (144 instead of 2016)
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 0;
@@ -298,21 +303,30 @@ public:
         }
         if (opts.last_pow_block) consensus.nLastPOWBlock = *opts.last_pow_block;
 
+        for (const auto& [deployment_pos, version_bits_params] : opts.version_bits_parameters) {
+            consensus.vDeployments[deployment_pos].nStartTime = version_bits_params.start_time;
+            consensus.vDeployments[deployment_pos].nTimeout = version_bits_params.timeout;
+            consensus.vDeployments[deployment_pos].min_activation_height = version_bits_params.min_activation_height;
+            if (deployment_pos == Consensus::DEPLOYMENT_NEWADDRESSES) {
+                // The blocks decide as on the main network, unless there is a height too
+                consensus.SegwitHeight = std::numeric_limits<int>::max();
+                consensus.PQHeight = std::numeric_limits<int>::max();
+            }
+        }
+
         for (const auto& [dep, height] : opts.activation_heights) {
             switch (dep) {
             case Consensus::BuriedDeployment::DEPLOYMENT_SEGWIT:
+            case Consensus::BuriedDeployment::DEPLOYMENT_TAPROOT:
                 consensus.SegwitHeight = int{height};
+                break;
+            case Consensus::BuriedDeployment::DEPLOYMENT_PQ:
+                consensus.PQHeight = int{height};
                 break;
             case Consensus::BuriedDeployment::DEPLOYMENT_CSV:
                 consensus.CSVHeight = int{height};
                 break;
             }
-        }
-
-        for (const auto& [deployment_pos, version_bits_params] : opts.version_bits_parameters) {
-            consensus.vDeployments[deployment_pos].nStartTime = version_bits_params.start_time;
-            consensus.vDeployments[deployment_pos].nTimeout = version_bits_params.timeout;
-            consensus.vDeployments[deployment_pos].min_activation_height = version_bits_params.min_activation_height;
         }
 
         genesis = CreateGenesisBlock(1635954624, 75365, 0x1f00ffff, 1, 0);
@@ -363,6 +377,7 @@ public:
         base58Prefixes[PQ_ADDRESS] =     std::vector<unsigned char>(1,58);
 
         bech32_hrp = "kotrt";
+        m_p2mr_hrp = "qkotrt";
         m_cashaddr_prefix = "kotreg";
     }
 };

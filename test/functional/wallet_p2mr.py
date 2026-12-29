@@ -71,7 +71,7 @@ class WalletP2MRTest(BitcoinTestFramework):
 
     def new_address(self, label="", wallet=None):
         address = (wallet or self.wallet).getnewpqaddress(label, "q-segwit")
-        assert_equal(address[:7], "kotrt1z")
+        assert_equal(address[:8], "qkotrt1z")
         return address
 
     def receive(self, address, amount):
@@ -97,7 +97,7 @@ class WalletP2MRTest(BitcoinTestFramework):
             assert_equal(address, coin_address)
             return
         info = self.wallet.getaddressinfo(address)
-        purpose = 360 if coin_address.startswith("kotrt1z") else 204
+        purpose = 360 if coin_address.startswith("qkotrt1z") else 204
         assert_equal((info["ismine"], info["ischange"], info["hdkeypath"]), (True, True, f"m/{purpose}h/1h/0h/1h/{self.change_index[purpose]}h"))
         self.change_index[purpose] += 1
 
@@ -134,7 +134,7 @@ class WalletP2MRTest(BitcoinTestFramework):
         tree = p2mr_construct([("key", bytes([33, 0x44]) + sha256(self.pubkey) + b"\xac")])
         script = bytes(tree.scriptPubKey)
         assert_equal((info["scriptPubKey"], info["witness_program"]), (script.hex(), script[2:].hex()))
-        assert_equal(encode_segwit_address("kotrt", 2, script[2:]), self.address)
+        assert_equal(encode_segwit_address("qkotrt", 2, script[2:]), self.address)
         self.descriptor = info["desc"]
         assert_equal(self.descriptor.split("#")[0], f"mr(pqk({self.pubkey.hex()}))")
         assert_equal(self.node.deriveaddresses(self.descriptor), [self.address])

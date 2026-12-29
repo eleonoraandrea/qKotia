@@ -27,6 +27,7 @@
 #include <script/solver.h>
 #include <test/util/setup_common.h>
 #include <validation.h>
+#include <wallet/mnemonic.h>
 #include <wallet/test/util.h>
 #include <wallet/wallet.h>
 
@@ -38,8 +39,11 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
+#include <QLabel>
 #include <QObject>
 #include <QPushButton>
+#include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QTextEdit>
@@ -464,6 +468,79 @@ void TestGUI(interfaces::Node& node)
     TestGUIWatchOnly(node, test);
 }
 
+/** The list of the types of addresses in the receive window, before and after the start of the new ones */
+void TestAddressTypes(interfaces::Node& node, bool words)
+{
+    TestChain100Setup test{ChainType::REGTEST, {.extra_args = {"-testactivationheight=segwit@102", "-testactivationheight=pq@102"}}};
+    auto wallet_loader = interfaces::MakeWalletLoader(*test.m_node.chain, *Assert(test.m_node.args));
+    test.m_node.wallet_loader = wallet_loader.get();
+    node.setContext(&test.m_node);
+    const auto tip{WITH_LOCK(node.context()->chainman->GetMutex(), return node.context()->chainman->ActiveChain().Tip()->GetBlockHash())};
+
+    const auto wallet{std::make_shared<CWallet>(node.context()->chain.get(), "", CreateMockableWalletDatabase())};
+    if (words) {
+        wallet->SetMinVersion(wallet::FEATURE_LATEST);
+        wallet->InitWalletFlags(WALLET_FLAG_DESCRIPTORS | wallet::WALLET_FLAG_BLANK_WALLET);
+        QVERIFY(wallet->SetupMnemonic(wallet::mnemonic::SecureBytes(wallet::mnemonic::ENTROPY_SIZE, 1), /*restored=*/false));
+    } else {
+        LOCK(wallet->cs_wallet);
+        QVERIFY(Assert(wallet->GetOrCreateLegacyScriptPubKeyMan())->SetupGeneration(true));
+    }
+    WITH_LOCK(wallet->cs_wallet, wallet->SetLastBlockProcessed(100, tip));
+
+    std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
+    MiniGUI mini_gui(node, platformStyle.get());
+    mini_gui.initModelForWallet(node, wallet, platformStyle.get());
+    ReceiveCoinsDialog dialog(platformStyle.get());
+    dialog.setModel(mini_gui.walletModel.get());
+    QComboBox* types{dialog.findChild<QComboBox*>("addressType")};
+    const auto texts = [&] {
+        QStringList texts;
+        for (int i = 0; i < types->count(); ++i) texts.append(types->itemText(i));
+        return texts;
+    };
+    QLabel* hint{dialog.findChild<QLabel*>("addressTypesHint")};
+    QCOMPARE(texts(), QStringList({"Classic (T...)"}));
+    QCOMPARE(types->currentIndex(), 0);
+    QCOMPARE(hint->text(), QString{"Quantum Q, SegWit and Taproot addresses can be used from block 102 on. Before it, anyone could take the coins."});
+    QVERIFY(!hint->isHidden());
+    // All of its lines can be read, however small the window is
+    dialog.show();
+    for (const int width : {0, 733, 1200, 733}) {
+        dialog.resize(width, 0);
+        qApp->processEvents();
+        QVERIFY2(hint->height() >= hint->heightForWidth(hint->width()), qPrintable(QString("%1 of %2 pixels").arg(hint->height()).arg(hint->heightForWidth(hint->width()))));
+    }
+    dialog.hide();
+
+    WITH_LOCK(wallet->cs_wallet, wallet->SetLastBlockProcessed(101, tip));
+    qApp->processEvents();
+    QCOMPARE(types->currentIndex(), 0);
+    QVERIFY(hint->isHidden());
+    QCOMPARE(hint->text(), QString{});
+    // The choice stays when the list is made again
+    types->setCurrentIndex(1);
+    Q_EMIT mini_gui.walletModel->canGetAddressesChanged();
+    QStringList expected{"Classic (T...)", "Quantum Q (Q...)", "Quantum Q (qkotrt1z...)", "SegWit (kotrt1q...)", "SegWit (T...)"};
+    if (words) expected.append("Taproot (kotrt1p...)");
+    QCOMPARE(texts(), expected);
+    QCOMPARE(types->currentIndex(), 1);
+
+    // The addresses begin as the list says
+    const RecentRequestsTableModel* requests{mini_gui.walletModel->getRecentRequestsTableModel()};
+    for (int i = 0; i < expected.size(); ++i) {
+        types->setCurrentIndex(i);
+        dialog.findChild<QPushButton*>("receiveButton")->click();
+        QCOMPARE(requests->rowCount({}), i + 1);
+        QString address;
+        for (int row = 0; row <= i; ++row) {
+            if (requests->entry(row).id == i + 1) address = requests->entry(row).recipient.address;
+        }
+        const QString beginning{expected[i].section('(', 1).section("...", 0, 0)};
+        QVERIFY2(address.startsWith(beginning), qPrintable(address));
+    }
+}
+
 } // namespace
 
 void WalletTests::walletTests()
@@ -480,4 +557,6 @@ void WalletTests::walletTests()
     }
 #endif
     TestGUI(m_node);
+    TestAddressTypes(m_node, /*words=*/false);
+    TestAddressTypes(m_node, /*words=*/true);
 }

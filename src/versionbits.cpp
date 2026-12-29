@@ -3,14 +3,24 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <consensus/params.h>
+#include <pow.h>
 #include <util/check.h>
 #include <versionbits.h>
+
+#include <algorithm>
+
+bool CountsForDeployments(const CBlockIndex& block)
+{
+    // Mined blocks have this mark since they are allowed again. Those of the time before do not signal anything.
+    return !(block.nVersion & SCRYPT_POW_VERSION_BIT);
+}
 
 ThresholdState AbstractThresholdConditionChecker::GetStateFor(const CBlockIndex* pindexPrev, const Consensus::Params& params, ThresholdConditionCache& cache) const
 {
     int nPeriod = Period(params);
     int nThreshold = Threshold(params);
     int min_activation_height = MinActivationHeight(params);
+    const int locked_in_periods{LockedInPeriods(params)};
     int64_t nTimeStart = BeginTime(params);
     int64_t nTimeTimeout = EndTime(params);
 
@@ -67,11 +77,12 @@ ThresholdState AbstractThresholdConditionChecker::GetStateFor(const CBlockIndex*
                 // We need to count
                 const CBlockIndex* pindexCount = pindexPrev;
                 int count = 0;
-                for (int i = 0; i < nPeriod; i++) {
+                for (int i = 0; i < nPeriod && pindexCount != nullptr; pindexCount = pindexCount->pprev) {
+                    if (!CountsForDeployments(*pindexCount)) continue;
                     if (Condition(pindexCount, params)) {
                         count++;
                     }
-                    pindexCount = pindexCount->pprev;
+                    i++;
                 }
                 if (count >= nThreshold) {
                     stateNext = ThresholdState::LOCKED_IN;
@@ -81,8 +92,9 @@ ThresholdState AbstractThresholdConditionChecker::GetStateFor(const CBlockIndex*
                 break;
             }
             case ThresholdState::LOCKED_IN: {
-                // Progresses into ACTIVE provided activation height will have been reached.
-                if (pindexPrev->nHeight + 1 >= min_activation_height) {
+                // Progresses into ACTIVE provided activation height will have been reached, and it was LOCKED_IN for long enough.
+                const auto earlier{cache.find(pindexPrev->GetAncestor(pindexPrev->nHeight - locked_in_periods * nPeriod))};
+                if (pindexPrev->nHeight + 1 >= min_activation_height && earlier != cache.end() && earlier->second == ThresholdState::LOCKED_IN) {
                     stateNext = ThresholdState::ACTIVE;
                 }
                 break;
@@ -106,33 +118,26 @@ BIP9Stats AbstractThresholdConditionChecker::GetStateStatisticsFor(const CBlockI
     stats.period = Period(params);
     stats.threshold = Threshold(params);
 
+    if (signalling_blocks) signalling_blocks->clear();
     if (pindex == nullptr) return stats;
 
-    // Find how many blocks are in the current period
-    int blocks_in_period = 1 + (pindex->nHeight % stats.period);
+    stats.elapsed = 1 + (pindex->nHeight % stats.period);
 
-    // Reset signalling_blocks
-    if (signalling_blocks) {
-        signalling_blocks->assign(blocks_in_period, false);
-    }
-
-    // Count from current block to beginning of period
-    int elapsed = 0;
-    int count = 0;
-    const CBlockIndex* currentIndex = pindex;
-    do {
-        ++elapsed;
-        --blocks_in_period;
-        if (Condition(currentIndex, params)) {
-            ++count;
-            if (signalling_blocks) signalling_blocks->at(blocks_in_period) = true;
+    // Look at the last blocks that count, as at the end of the period
+    int counted = 0;
+    int remaining = 0; // signals that still matter at the end of the period if all blocks until then count
+    for (const CBlockIndex* block = pindex; block != nullptr && counted < stats.period; block = block->pprev) {
+        if (!CountsForDeployments(*block)) continue;
+        const bool signals{Condition(block, params)};
+        ++counted;
+        if (signals) {
+            ++stats.count;
+            if (counted <= stats.elapsed) ++remaining;
         }
-        currentIndex = currentIndex->pprev;
-    } while(blocks_in_period > 0);
-
-    stats.elapsed = elapsed;
-    stats.count = count;
-    stats.possible = (stats.period - stats.threshold ) >= (stats.elapsed - count);
+        if (signalling_blocks) signalling_blocks->push_back(signals);
+    }
+    if (signalling_blocks) std::reverse(signalling_blocks->begin(), signalling_blocks->end());
+    stats.possible = remaining + stats.period - stats.elapsed >= stats.threshold;
 
     return stats;
 }
@@ -185,6 +190,7 @@ protected:
     int64_t BeginTime(const Consensus::Params& params) const override { return params.vDeployments[id].nStartTime; }
     int64_t EndTime(const Consensus::Params& params) const override { return params.vDeployments[id].nTimeout; }
     int MinActivationHeight(const Consensus::Params& params) const override { return params.vDeployments[id].min_activation_height; }
+    int LockedInPeriods(const Consensus::Params& params) const override { return params.nLockedInPeriods; }
     int Period(const Consensus::Params& params) const override { return params.nMinerConfirmationWindow; }
     int Threshold(const Consensus::Params& params) const override { return params.nRuleChangeActivationThreshold; }
 
@@ -215,6 +221,17 @@ int VersionBitsCache::StateSinceHeight(const CBlockIndex* pindexPrev, const Cons
 {
     LOCK(m_mutex);
     return VersionBitsConditionChecker(pos).GetStateSinceHeightFor(pindexPrev, params, m_caches[pos]);
+}
+
+std::optional<int> VersionBitsCache::ActivationHeight(const CBlockIndex* pindexPrev, const Consensus::Params& params, Consensus::DeploymentPos pos)
+{
+    const ThresholdState state{State(pindexPrev, params, pos)};
+    if (state != ThresholdState::LOCKED_IN && state != ThresholdState::ACTIVE) return std::nullopt;
+    const int since{StateSinceHeight(pindexPrev, params, pos)};
+    if (state == ThresholdState::ACTIVE) return since;
+    const int period = params.nMinerConfirmationWindow;
+    const int min_periods{(params.vDeployments[pos].min_activation_height + period - 1) / period};
+    return std::max(since + params.nLockedInPeriods * period, min_periods * period);
 }
 
 uint32_t VersionBitsCache::Mask(const Consensus::Params& params, Consensus::DeploymentPos pos)

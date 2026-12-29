@@ -49,6 +49,10 @@ public Q_SLOTS:
     void reject() override;
     void accept() override;
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+
 private:
     Ui::ReceiveCoinsDialog *ui;
     WalletModel* model{nullptr};
@@ -60,6 +64,12 @@ private:
 
     QModelIndex selectedRow();
     void copyColumnToClipboard(int column);
+    //! Fills the list of the types of addresses that the wallet can give out now
+    void updateAddressTypes();
+    //! Says why some types are not in the list yet
+    void updateAddressTypesHint();
+    //! Makes room for all lines of it
+    void fitAddressTypesHint();
 
 private Q_SLOTS:
     void on_receiveButton_clicked();

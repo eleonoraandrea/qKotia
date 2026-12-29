@@ -20,9 +20,9 @@ void StartStake(CWallet& wallet);
 void StopStake(CWallet& wallet);
 
 uint64_t GetStakeWeight(const CWallet& wallet);
-// blackcoin: returns true if whichType / scriptPubKey is a kernel script type supported by CreateCoinStake()
-bool IsStakingSupportedKernelType(TxoutType whichType);
-bool IsStakingSupportedScript(const CScript& scriptPubKey);
+// blackcoin: returns true if scriptPubKey is supported by CreateCoinStake(). A script address is if it stands for a SegWit key,
+// which only a wallet that has its script can know.
+bool IsStakingSupportedScript(const CScript& scriptPubKey, const CWallet* wallet = nullptr);
 // The wallet's persistent legacy PKHash SignKey for users of the block template of checkkernel
 util::Result<CTxDestination> GetOrCreateSignKey(CWallet& wallet) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
 void AvailableCoinsForStaking(const CWallet& wallet,

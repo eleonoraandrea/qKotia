@@ -3,12 +3,16 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chain.h>
+#include <consensus/params.h>
+#include <deploymentstatus.h>
 #include <key_io.h>
 #include <outputtype.h>
 #include <pubkey.h>
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 #include <rpc/server.h>
+#include <rpc/server_util.h>
 #include <rpc/util.h>
 #include <script/descriptor.h>
 #include <script/script.h>
@@ -17,6 +21,7 @@
 #include <univalue.h>
 #include <util/check.h>
 #include <util/strencodings.h>
+#include <validation.h>
 
 #include <cstdint>
 #include <memory>
@@ -141,6 +146,15 @@ static RPCHelpMan createmultisig()
                 }
                 output_type = parsed.value();
                 EnsureOutputTypeAvailable(output_type);
+                if (output_type != OutputType::LEGACY) {
+                    // Nobody can see that such an address is hidden in a script address, so the wallet of the sender can not refuse it
+                    const ChainstateManager& chainman{EnsureAnyChainman(request.context)};
+                    const CBlockIndex* tip{WITH_LOCK(chainman.GetMutex(), return chainman.ActiveChain().Tip())};
+                    if (!DeploymentActiveAfter(tip, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
+                        const auto height{chainman.ActivationHeight(Consensus::DEPLOYMENT_SEGWIT)};
+                        throw JSONRPCError(RPC_INVALID_PARAMETER, height ? strprintf("SegWit addresses can be used from block %d on", *height) : "SegWit addresses can not be used yet, see getdeploymentinfo");
+                    }
+                }
             }
 
             FlatSigningProvider keystore;

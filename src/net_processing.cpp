@@ -2119,8 +2119,8 @@ bool PeerManagerImpl::HasAllDesirableServiceFlags(ServiceFlags services) const
 
 ServiceFlags PeerManagerImpl::GetDesirableServiceFlags(ServiceFlags services) const
 {
-    // Without SegWit the blocks of Kotia 1.x and 2.0.x nodes are complete too
-    const ServiceFlags witness{m_chainparams.GetConsensus().HasSegwit() ? NODE_WITNESS : NODE_NONE};
+    // Without SegWit the blocks of Kotia 1.x and 2.0.x nodes are complete too. Look for others as soon as its start is certain.
+    const ServiceFlags witness{m_chainman.ActivationHeight(Consensus::DEPLOYMENT_SEGWIT) ? NODE_WITNESS : NODE_NONE};
     if (services & NODE_NETWORK_LIMITED) {
         // Limited peers are desirable when we are close to the tip.
         if (ApproximateBestBlockDepth() < NODE_NETWORK_LIMITED_ALLOW_CONN_BLOCKS) {
@@ -2350,10 +2350,10 @@ std::optional<std::string> PeerManagerImpl::FetchBlock(NodeId peer_id, const CBl
     PeerRef peer = GetPeerRef(peer_id);
     if (peer == nullptr) return "Peer does not exist";
 
-    // Ignore pre-segwit peers
-    if (m_chainparams.GetConsensus().HasSegwit() && !CanServeWitnesses(*peer)) return "Pre-SegWit peer";
-
     LOCK(cs_main);
+
+    // Ignore pre-segwit peers
+    if (!CanServeWitnesses(*peer) && DeploymentActiveAt(block_index, m_chainman, Consensus::DEPLOYMENT_SEGWIT)) return "Pre-SegWit peer";
 
     // Forget about all prior requests
     RemoveBlockRequest(block_index.GetBlockHash(), std::nullopt);
@@ -2841,9 +2841,9 @@ void PeerManagerImpl::ProcessGetBlockData(CNode& pfrom, Peer& peer, const CInv& 
     std::shared_ptr<const CBlock> pblock;
     if (a_recent_block && a_recent_block->GetHash() == pindex->GetBlockHash()) {
         pblock = a_recent_block;
-    } else if (inv.IsMsgWitnessBlk() || (inv.IsMsgBlk() && !m_chainparams.GetConsensus().HasSegwit())) {
+    } else if (inv.IsMsgWitnessBlk() || (inv.IsMsgBlk() && !DeploymentActiveAt(*pindex, m_chainman, Consensus::DEPLOYMENT_SEGWIT))) {
         // Fast-path: in this case it is possible to serve the block directly from disk,
-        // as the network format matches the format on disk
+        // as the network format matches the format on disk. Blocks from before SegWit have no witnesses.
         std::vector<uint8_t> block_data;
         if (!m_chainman.m_blockman.ReadRawBlockFromDisk(block_data, block_pos)) {
             LogError("Cannot load block from disk, disconnect peer=%d\n", pfrom.GetId());

@@ -54,8 +54,10 @@
 #include <stdint.h>
 
 #include <condition_variable>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 using kernel::CCoinsStats;
 using kernel::CoinStatsHashType;
@@ -1149,12 +1151,18 @@ static void SoftForkDescPushBack(const CBlockIndex* blockindex, UniValue& softfo
 
     if (!DeploymentEnabled(chainman, dep)) return;
 
+    // Kotia: without a height of its own it starts together with the new kinds of addresses
+    const Consensus::Params& params{chainman.GetConsensus()};
+    std::optional<int> height{params.DeploymentHeight(dep)};
+    const bool buried{*height != std::numeric_limits<int>::max()};
+    if (!buried) height = chainman.m_versionbitscache.ActivationHeight(blockindex, params, Consensus::DEPLOYMENT_NEWADDRESSES);
+
     UniValue rv(UniValue::VOBJ);
-    rv.pushKV("type", "buried");
+    rv.pushKV("type", buried ? "buried" : DeploymentName(Consensus::DEPLOYMENT_NEWADDRESSES));
     // getdeploymentinfo reports the softfork as active from when the chain height is
     // one below the activation height
     rv.pushKV("active", DeploymentActiveAfter(blockindex, chainman, dep));
-    rv.pushKV("height", chainman.GetConsensus().DeploymentHeight(dep));
+    if (height) rv.pushKV("height", *height);
     softforks.pushKV(DeploymentName(dep), std::move(rv));
 }
 
@@ -1220,8 +1228,8 @@ static void SoftForkDescPushBack(const CBlockIndex* blockindex, UniValue& softfo
 
     UniValue rv(UniValue::VOBJ);
     rv.pushKV("type", "bip9");
-    if (ThresholdState::ACTIVE == next_state) {
-        rv.pushKV("height", chainman.m_versionbitscache.StateSinceHeight(blockindex, chainman.GetConsensus(), id));
+    if (const auto height{chainman.m_versionbitscache.ActivationHeight(blockindex, chainman.GetConsensus(), id)}) {
+        rv.pushKV("height", *height);
     }
     rv.pushKV("active", ThresholdState::ACTIVE == next_state);
     rv.pushKV("bip9", std::move(bip9));
@@ -1292,8 +1300,8 @@ RPCHelpMan getblockchaininfo()
 
 namespace {
 const std::vector<RPCResult> RPCHelpForDeployment{
-    {RPCResult::Type::STR, "type", "one of \"buried\", \"bip9\""},
-    {RPCResult::Type::NUM, "height", /*optional=*/true, "height of the first block which the rules are or will be enforced (only for \"buried\" type, or \"bip9\" type with \"active\" status)"},
+    {RPCResult::Type::STR, "type", "one of \"buried\", \"bip9\", or \"newaddresses\" if the rules start together with the deployment of this name"},
+    {RPCResult::Type::NUM, "height", /*optional=*/true, "height of the first block which the rules are or will be enforced (only if it is certain)"},
     {RPCResult::Type::BOOL, "active", "true if the rules are enforced for the mempool and the next block"},
     {RPCResult::Type::OBJ, "bip9", /*optional=*/true, "status of bip9 softforks (only for \"bip9\" type)",
     {
@@ -1309,10 +1317,10 @@ const std::vector<RPCResult> RPCHelpForDeployment{
             {RPCResult::Type::NUM, "period", "the length in blocks of the signalling period"},
             {RPCResult::Type::NUM, "threshold", /*optional=*/true, "the number of blocks with the version bit set required to activate the feature (only for \"started\" status)"},
             {RPCResult::Type::NUM, "elapsed", "the number of blocks elapsed since the beginning of the current period"},
-            {RPCResult::Type::NUM, "count", "the number of blocks with the version bit set in the current period"},
+            {RPCResult::Type::NUM, "count", "the number of blocks with the version bit set among the last blocks, as many as a period has. Mined blocks do not count"},
             {RPCResult::Type::BOOL, "possible", /*optional=*/true, "returns false if there are not enough blocks left in this period to pass activation threshold (only for \"started\" status)"},
         }},
-        {RPCResult::Type::STR, "signalling", /*optional=*/true, "indicates blocks that signalled with a # and blocks that did not with a -"},
+        {RPCResult::Type::STR, "signalling", /*optional=*/true, "indicates which of these blocks signalled with a # and which did not with a -"},
     }},
 };
 
@@ -1323,6 +1331,8 @@ UniValue DeploymentInfo(const CBlockIndex* blockindex, const ChainstateManager& 
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_SEGWIT);
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_TESTDUMMY);
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_TAPROOT);
+    SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_PQ);
+    SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_NEWADDRESSES);
     return softforks;
 }
 } // anon namespace

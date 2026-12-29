@@ -171,11 +171,13 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
         txdata.Init(tx, std::move(spent_outputs));
         TransactionSignatureChecker checker(&tx, 0, coinPrev.out.nValue, txdata, MissingDataBehavior::ASSERT_FAIL);
 
-        // Only enforce SegWit and Taproot script flags once their respective
-        // deployments are active after pindexPrev, to avoid mixed-version
+        // Only enforce the script flags of the Q rule, SegWit and Taproot once their
+        // respective deployments are active after pindexPrev, to avoid mixed-version
         // consensus splits during BIP-9 signaling and pre-activation IBD.
-        // Without the Q rule anyone could use the Q coins of others as kernels here.
-        uint32_t script_flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_CHECKPQ};
+        uint32_t script_flags{SCRIPT_VERIFY_P2SH};
+        if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_PQ)) {
+            script_flags |= SCRIPT_VERIFY_CHECKPQ;
+        }
         if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
             script_flags |= SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_P2MR;
         }

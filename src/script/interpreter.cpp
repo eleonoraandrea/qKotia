@@ -1564,7 +1564,7 @@ template void PrecomputedTransactionData::Init(const CMutableTransaction& txTo, 
 template PrecomputedTransactionData::PrecomputedTransactionData(const CTransaction& txTo);
 template PrecomputedTransactionData::PrecomputedTransactionData(const CMutableTransaction& txTo);
 
-const HashWriter HASHER_TAPSIGHASH{TaggedHash("TapSighash")};
+const HashWriter HASHER_TAPSIGHASH{TaggedHash("KotiaTapSighash")};
 const HashWriter HASHER_TAPLEAF{TaggedHash("TapLeaf")};
 const HashWriter HASHER_TAPBRANCH{TaggedHash("TapBranch")};
 const HashWriter HASHER_P2MRSIGHASH{TaggedHash("KotiaP2MRSighash")};
@@ -1608,8 +1608,8 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
     }
 
     // The transactions of Kotia have a time, and their id covers it. So must a signature, or anybody could change the
-    // time and with it the id of a payment on its way. BIP 341 knows no such field, so P2MR has a tag of its own.
-    // Taproot does not sign the time here: it is not in use on Kotia and must not be switched on like this.
+    // time and with it the id of a payment on its way. BIP 341 knows no such field, so the tags are not the ones of
+    // Bitcoin (doc/p2mr.md).
     HashWriter ss{sigversion == SigVersion::P2MR ? HASHER_P2MRSIGHASH : HASHER_TAPSIGHASH};
 
     // Epoch
@@ -1624,7 +1624,7 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
 
     // Transaction level data
     ss << tx_to.version;
-    if (sigversion == SigVersion::P2MR) ss << tx_to.nTime;
+    ss << tx_to.nTime;
     ss << tx_to.nLockTime;
     if (input_type != SIGHASH_ANYONECANPAY) {
         ss << cache.m_prevouts_single_hash;

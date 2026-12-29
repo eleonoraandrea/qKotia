@@ -4,7 +4,6 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test Miniscript descriptors integration in the wallet."""
 
-from test_framework.blocktools import TAPROOT_ACTIVE
 from test_framework.descriptors import descsum_create
 from test_framework.psbt import PSBT, PSBT_IN_SHA256
 from test_framework.test_framework import BitcoinTestFramework
@@ -211,7 +210,7 @@ class WalletMiniscriptTest(BitcoinTestFramework):
         self.num_nodes = 1
         self.rpc_timeout = 180
         # Relative lock times need version 2, the default is version 1
-        self.extra_args = [[TAPROOT_ACTIVE, "-txversion=2"]]
+        self.extra_args = [["-txversion=2"]]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()

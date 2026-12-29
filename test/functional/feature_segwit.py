@@ -146,10 +146,11 @@ class SegWitTest(BitcoinTestFramework):
             self.pubkey.append(key.pubkey)
 
             multiscript = keys_to_multisig_script([self.pubkey[-1]])
-            p2sh_ms_addr = self.nodes[i].createmultisig(1, [self.pubkey[-1]], 'p2sh-segwit')['address']
-            bip173_ms_addr = self.nodes[i].createmultisig(1, [self.pubkey[-1]], 'bech32')['address']
-            assert_equal(p2sh_ms_addr, script_to_p2sh_p2wsh(multiscript))
-            assert_equal(bip173_ms_addr, script_to_p2wsh(multiscript))
+            p2sh_ms_addr = script_to_p2sh_p2wsh(multiscript)
+            bip173_ms_addr = script_to_p2wsh(multiscript)
+            # Kotia: no node gives such an address out before it can be used
+            for address_type in ('p2sh-segwit', 'bech32'):
+                assert_raises_rpc_error(-8, "SegWit addresses can be used from block 165 on", self.nodes[i].createmultisig, 1, [self.pubkey[-1]], address_type)
 
             p2sh_ms_desc = descsum_create(f"sh(wsh(multi(1,{key.privkey})))")
             bip173_ms_desc = descsum_create(f"wsh(multi(1,{key.privkey}))")
@@ -238,6 +239,12 @@ class SegWitTest(BitcoinTestFramework):
         self.fail_accept(self.nodes[2], 'mandatory-script-verify-flag-failed (Witness program hash mismatch)', p2sh_ids[NODE_2][P2WPKH][2], sign=False, redeem_script=witness_script(False, self.pubkey[2]))
         self.fail_accept(self.nodes[2], 'mandatory-script-verify-flag-failed (Witness program was passed an empty witness)', p2sh_ids[NODE_2][P2WSH][2], sign=False, redeem_script=witness_script(True, self.pubkey[2]))
 
+        self.log.info("Verify multisig addresses with witness scripts can now be created")
+        for node, pubkey in zip(self.nodes, self.pubkey):
+            multiscript = keys_to_multisig_script([pubkey])
+            assert_equal(node.createmultisig(1, [pubkey], 'p2sh-segwit')['address'], script_to_p2sh_p2wsh(multiscript))
+            assert_equal(node.createmultisig(1, [pubkey], 'bech32')['address'], script_to_p2wsh(multiscript))
+
         self.log.info("Verify default node can now use witness txs")
         self.success_mine(self.nodes[0], wit_ids[NODE_0][P2WPKH][0], True)
         self.success_mine(self.nodes[0], wit_ids[NODE_0][P2WSH][0], True)
@@ -319,13 +326,13 @@ class SegWitTest(BitcoinTestFramework):
         self.generate(self.nodes[0], 1)
 
         # blackcoin: verify unknown witness version / non-32-byte v1 decode rejection,
-        # raw unknown-witness decoderawtransaction display, and 32-byte v1 Taproot refusal
+        # raw unknown-witness decoderawtransaction display, and 32-byte v1 Taproot acceptance
         # on both descriptor and legacy wallets.
         v1_addr = program_to_witness(1, [3, 5])
         assert_raises_rpc_error(-5, f"Invalid Kotia address: {v1_addr}", self.nodes[0].createrawtransaction, [getutxo(txid1)], {v1_addr: 1})
         v1_val = self.nodes[0].validateaddress(v1_addr)
         assert_equal(v1_val['isvalid'], False)
-        assert_equal(v1_val['error'], "Taproot (Bech32m) addresses are not in use on this chain. Anyone could take coins sent to them.")
+        assert_equal(v1_val['error'], "Invalid Bech32 v1 address program size (2 bytes), expected 32")
 
         v14_addr = program_to_witness(14, [0x42] * 32)
         assert_raises_rpc_error(-5, f"Invalid Kotia address: {v14_addr}", self.nodes[0].createrawtransaction, [getutxo(txid1)], {v14_addr: 1})
@@ -343,9 +350,8 @@ class SegWitTest(BitcoinTestFramework):
         assert v1_decoded['vout'][0]['scriptPubKey']['desc'].startswith("raw(51020305)#")
 
         v1_taproot_addr = program_to_witness(1, [3] * 32)
-        assert_raises_rpc_error(-5, f"Invalid Kotia address: {v1_taproot_addr}", self.nodes[0].createrawtransaction, [getutxo(txid1)], {v1_taproot_addr: 1})
-        raw_v1_tx.vout = [CTxOut(COIN, CScript([OP_1, bytes([3] * 32)]))]
-        v1_taproot_decoded = self.nodes[1].decoderawtransaction(raw_v1_tx.serialize().hex())
+        v1_taproot_tx = self.nodes[0].createrawtransaction([getutxo(txid1)], {v1_taproot_addr: 1})
+        v1_taproot_decoded = self.nodes[1].decoderawtransaction(v1_taproot_tx)
         assert_equal(v1_taproot_decoded['vout'][0]['scriptPubKey']['address'], v1_taproot_addr)
         assert_equal(v1_taproot_decoded['vout'][0]['scriptPubKey']['type'], "witness_v1_taproot")
 
@@ -589,12 +595,13 @@ class SegWitTest(BitcoinTestFramework):
             self.mine_and_test_listunspent(unseen_anytime, 0)
 
             # blackcoin: non-32-byte v1 Bech32m addresses are rejected by DecodeDestination(),
-            # while decoderawtransaction still displays unknown-witness outputs.
+            # while decoderawtransaction still displays unknown-witness outputs and 32-byte v1
+            # Taproot addresses work end-to-end with createrawtransaction/decoderawtransaction.
             v1_addr = program_to_witness(1, [3, 5])
             assert_raises_rpc_error(-5, f"Invalid Kotia address: {v1_addr}", self.nodes[0].createrawtransaction, [getutxo(spendable_txid[0])], {v1_addr: 1})
             v1_val = self.nodes[0].validateaddress(v1_addr)
             assert_equal(v1_val['isvalid'], False)
-            assert_equal(v1_val['error'], "Taproot (Bech32m) addresses are not in use on this chain. Anyone could take coins sent to them.")
+            assert_equal(v1_val['error'], "Invalid Bech32 v1 address program size (2 bytes), expected 32")
 
             raw_v1_tx = CTransaction()
             raw_v1_tx.vin.append(CTxIn(COutPoint(int(spendable_txid[0], 16), 0)))
@@ -603,6 +610,12 @@ class SegWitTest(BitcoinTestFramework):
             assert_equal(v1_decoded['vout'][0]['scriptPubKey']['address'], v1_addr)
             assert_equal(v1_decoded['vout'][0]['scriptPubKey']['hex'], "51020305")
             assert_equal(v1_decoded['vout'][0]['scriptPubKey']['type'], "witness_unknown")
+
+            v1_taproot_addr = program_to_witness(1, [3] * 32)
+            v1_taproot_tx = self.nodes[0].createrawtransaction([getutxo(spendable_txid[0])], {v1_taproot_addr: 1})
+            v1_taproot_decoded = self.nodes[1].decoderawtransaction(v1_taproot_tx)
+            assert_equal(v1_taproot_decoded['vout'][0]['scriptPubKey']['address'], v1_taproot_addr)
+            assert_equal(v1_taproot_decoded['vout'][0]['scriptPubKey']['type'], "witness_v1_taproot")
 
             # Check that spendable outputs are really spendable
             self.create_and_mine_tx_from_txids(spendable_txid)

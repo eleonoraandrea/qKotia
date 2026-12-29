@@ -101,8 +101,11 @@ public:
     // Get a new address.
     virtual util::Result<CTxDestination> getNewDestination(const OutputType type, const std::string& label) = 0;
 
-    //! Return whether the wallet can have Q addresses.
-    virtual bool canHavePQAddresses() = 0;
+    //! Return whether the wallet can give out new addresses of a type now.
+    virtual bool canGetAddressType(OutputType type) = 0;
+
+    //! Return why nobody can use addresses of a type yet, or nothing if they can be used.
+    virtual bilingual_str getWaitingReason(OutputType type) = 0;
 
     //! Return whether words can restore the wallet.
     virtual bool hasMnemonic() = 0;
@@ -248,9 +251,6 @@ public:
 
     // Return whether private keys enabled.
     virtual bool privateKeysDisabled() = 0;
-
-    // Return whether the wallet contains a Taproot scriptPubKeyMan
-    virtual bool taprootEnabled() = 0;
 
     // Return whether wallet uses an external signer.
     virtual bool hasExternalSigner() = 0;

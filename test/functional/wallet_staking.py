@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The Kotia developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Stake with the coins of classic addresses, of Q addresses and of their SegWit form."""
+"""Stake with the coins of all types of addresses, in wallets with and without words."""
 
 from decimal import Decimal
 import time
@@ -27,20 +27,33 @@ WINDOW = 16
 # Coins need as many confirmations to stake
 MATURITY = 10
 REWARD = 20
+# The deployments start with this block, then blocks have their marks: those for the new addresses and for the tests
+PERIOD = 144
+MARK = 1 << 3 | 1 << 28
 # How the last 37 bytes of the coinbase scriptSig of a staked block start on a chain with SegWit
 COMMITMENT = "24aa21a9ed"
+# What an input has when it spends a coin of this type: length of the scriptSig, elements of the witness
+INPUTS = {
+    "p2sh-segwit": (23, 2),
+    "bech32": (0, 2),
+    "bech32m": (0, 1),
+    "q-segwit": (0, 3),
+}
 
 
 class WalletStakingTest(BitcoinTestFramework):
     def add_options(self, parser):
-        # Only the legacy wallet can have Q addresses
-        self.add_wallet_options(parser, descriptors=False)
+        self.add_wallet_options(parser)
 
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 2
         self.noban_tx_relay = True
-        self.extra_args = [["-staking=1"], []]
+        # All kinds of addresses can be used at once, and the blocks have the mark for their start all the same
+        rules = ["-vbparams=newaddresses:0:9223372036854775807", "-testactivationheight=segwit@0", "-testactivationheight=pq@0"]
+        self.extra_args = [["-staking=1"] + rules, rules]
+        # The wallet that stakes is made below
+        self.wallet_names = [False, self.default_wallet_name]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -80,6 +93,12 @@ class WalletStakingTest(BitcoinTestFramework):
         block = self.staker.getblock(self.staker.getbestblockhash(), 2)
         assert_equal(block["flags"], "proof-of-stake")
         assert_equal(block["time"], self.now)
+        # A staked block shows that its node knows the rules of the new addresses, and it counts
+        assert_equal(block["version"], 0x20000000 | (MARK if block["height"] >= PERIOD else 0))
+        if block["height"] > PERIOD:
+            info = self.staker.getdeploymentinfo()["deployments"]["newaddresses"]["bip9"]
+            assert_equal((info["statistics"]["count"], info["signalling"][-1]), (block["height"] - PERIOD + 1, "#"))
+            self.marked += 1
         return block
 
     def check_no_stake(self):
@@ -102,11 +121,11 @@ class WalletStakingTest(BitcoinTestFramework):
         outputs = coinstake["vout"]
         assert_equal(outputs[0]["scriptPubKey"]["hex"], "")
         block_key = outputs[1]["scriptPubKey"]["hex"]
-        kind = {self.q_script: "q", self.segwit_script: "segwit"}.get(script, "classic")
+        kind = self.types.get(script, "legacy")
         # The commitment to the witnesses is at the end of the scriptSig, also in a block without any
         assert_equal(coinbase["vin"][0]["coinbase"][-74:-64], COMMITMENT)
         assert_equal(coinbase["vin"][0]["txinwitness"], ["00" * 32])
-        if kind != "classic":
+        if kind != "legacy" or self.words:
             # The key of the block signature: a compressed public key behind OP_RETURN, a new one for every block
             assert_equal(outputs[1]["value"], 0)
             assert_equal((block_key[:4], len(block_key)), ("6a21", 70))
@@ -115,12 +134,13 @@ class WalletStakingTest(BitcoinTestFramework):
             assert len(outputs) >= 3
             for txout in outputs[2:]:
                 assert_equal(txout["scriptPubKey"]["hex"], script)
-            if kind == "q":
-                assert all(len(txin["scriptSig"]["hex"]) > 7000 for txin in coinstake["vin"])
+            inputs = {(len(txin["scriptSig"]["hex"]) // 2, len(txin.get("txinwitness", []))) for txin in coinstake["vin"]}
+            if kind in INPUTS:
+                assert_equal(inputs, {INPUTS[kind]})
             else:
-                assert_equal({(txin["scriptSig"]["hex"], len(txin["txinwitness"])) for txin in coinstake["vin"]}, {("", 3)})
+                assert all((length > 3500) == (kind == "q-legacy") and elements == 0 for length, elements in inputs)
         else:
-            # A classic address gets its coins back with the public key in the output
+            # In wallets without words, a classic address gets its coins back with the public key in the output
             assert_equal((block_key[:2], block_key[-2:], len(block_key)), ("21", "ac", 70))
             assert outputs[1]["value"] > 0
             for txout in outputs[1:]:
@@ -132,22 +152,32 @@ class WalletStakingTest(BitcoinTestFramework):
         self.other = self.nodes[1]
         self.now = int(time.time()) // WINDOW * WINDOW
         self.block_keys = set()
+        self.marked = 0
+        self.words = self.options.descriptors
+        self.types = {}
+        self.staker.createwallet(wallet_name=self.default_wallet_name, descriptors=self.words, mnemonic=self.words, load_on_startup=True)
         assert_equal(self.staker.staking(), {"staking": True})
         assert_equal(self.staker.staking(False), {"staking": False})
         assert_equal(self.other.staking(True), {"staking": False, "error": "Staking is disabled for this node"})
 
         self.test_addresses()
         self.test_segwit()
+        self.test_other_types()
         self.test_reserve()
         self.test_encrypted_wallet()
         self.test_spend_stake()
         self.test_orphaned_stake()
+        # The checks behind the start of the marks were really made, in wallets with fewer types there are fewer of them
+        assert self.marked >= 4
+
+    def new_address(self, address_type):
+        address = self.staker.getnewaddress("stake", address_type)
+        self.types[self.staker.getaddressinfo(address)["scriptPubKey"]] = address_type
+        return address
 
     def test_addresses(self):
-        self.q_address = self.staker.getnewpqaddress("stake")
-        self.q_script = self.staker.getaddressinfo(self.q_address)["scriptPubKey"]
-        self.segwit_address = self.staker.getnewpqaddress("stake", "q-segwit")
-        self.segwit_script = self.staker.getaddressinfo(self.segwit_address)["scriptPubKey"]
+        self.q_address = self.new_address("q-legacy")
+        self.segwit_address = self.new_address("q-segwit")
         self.mine(MATURITY + 1)
         for _ in range(12):
             self.other.sendtoaddress(self.q_address, 100)
@@ -165,7 +195,7 @@ class WalletStakingTest(BitcoinTestFramework):
 
         self.log.info("Q coins and classic coins stake, but not together. Small coins are combined, ten at a time")
         stakes = sorted(self.check_coinstake(self.stake()) for _ in range(3))
-        assert_equal(stakes, [("classic", 1), ("q", 2), ("q", 10)])
+        assert_equal(stakes, [("legacy", 1), ("q-legacy", 2), ("q-legacy", 10)])
         # All coins wait for new confirmations
         self.check_no_stake()
         assert_equal(self.staker.getbalances()["mine"]["trusted"], 0)
@@ -233,7 +263,7 @@ class WalletStakingTest(BitcoinTestFramework):
         assert_equal(self.other.getbestblockhash(), block["hash"])
         self.other.disconnect_p2ps()
         self.connect_nodes(0, 1)
-        assert_equal(self.check_coinstake(block), ("segwit", 2))
+        assert_equal(self.check_coinstake(block), ("q-segwit", 2))
 
         self.log.info("The stake can be spent like every other coin")
         self.mine(MATURITY)
@@ -246,9 +276,36 @@ class WalletStakingTest(BitcoinTestFramework):
         block = self.stake()
         assert_equal((len(block["tx"]), "txinwitness" in block["tx"][2]["vin"][0]), (3, True))
         fee = -self.staker.gettransaction(block["tx"][2]["txid"])["fee"]
-        assert self.check_coinstake(block, fee)[0] in ("classic", "q")
+        assert self.check_coinstake(block, fee)[0] in ("legacy", "q-legacy")
         self.mine(MATURITY)
         assert_equal(self.staker.getbalance(), 1300 + 4 * REWARD + fee)
+
+    def test_other_types(self):
+        self.log.info("Coins of all other types stake as well, and stay in their address")
+        balance = self.staker.getbalance()
+        others = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in self.staker.listunspent()]
+        address_types = ["p2sh-segwit", "bech32"] + ["bech32m"] * self.words
+        for address_type in address_types:
+            address = self.new_address(address_type)
+            self.staker.lockunspent(False, others)
+            for _ in range(2):
+                self.other.sendtoaddress(address, 100)
+            self.sync_mempools()
+            self.mine(MATURITY)
+            assert_equal(self.staker.getstakinginfo()["weight"], 200 * 100000000)
+            assert_equal(self.check_coinstake(self.stake()), (address_type, 2))
+            self.mine(MATURITY)
+            coin, = self.staker.listunspent()
+            assert_equal((coin["address"], coin["amount"]), (address, 200 + REWARD))
+            others = [{"txid": coin["txid"], "vout": coin["vout"]}]
+        # They are not needed any more
+        self.staker.lockunspent(True)
+        coins = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in self.staker.listunspent() if self.types.get(coin["scriptPubKey"]) in address_types]
+        assert_equal(len(coins), len(address_types))
+        self.staker.sendall([self.other.getnewaddress()], inputs=coins)
+        self.sync_mempools()
+        self.mine(1)
+        assert_equal(self.staker.getbalance(), balance)
 
     def test_reserve(self):
         self.log.info("Reserved coins do not stake")
@@ -262,7 +319,7 @@ class WalletStakingTest(BitcoinTestFramework):
         self.mine(MATURITY)
         self.staker.lockunspent(False, [{"txid": coin["txid"], "vout": coin["vout"]} for coin in self.staker.listunspent() if coin["amount"] != 1500])
         block = self.stake()
-        assert_equal(self.check_coinstake(block), ("q", 1))
+        assert_equal(self.check_coinstake(block), ("q-legacy", 1))
         assert_equal([txout["value"] for txout in block["tx"][1]["vout"]], [0, 0, 760, 760])
         self.staker.lockunspent(True)
         self.mine(MATURITY)
@@ -276,7 +333,7 @@ class WalletStakingTest(BitcoinTestFramework):
         assert_equal(self.staker.getwalletinfo()["unlocked_staking_only"], True)
         assert_raises_rpc_error(-13, "unlocked for staking only", self.staker.sendtoaddress, self.other.getnewaddress(), 1)
         stakes = {self.check_coinstake(self.stake())[0] for _ in range(4)}
-        assert_equal(stakes, {"classic", "q"})
+        assert_equal(stakes, {"legacy", "q-legacy"})
         self.staker.walletlock()
         self.mine(MATURITY)
         assert_equal(self.staker.getbalance(), balance + 4 * REWARD)
@@ -284,8 +341,7 @@ class WalletStakingTest(BitcoinTestFramework):
     def test_spend_stake(self):
         self.log.info("Staked Q coins can be spent, the fee goes to the next stake")
         self.staker.walletpassphrase(PASSPHRASE, 1000000)
-        coin = next(coin for coin in self.staker.listunspent(MATURITY) if coin["scriptPubKey"] == self.q_script)
-        assert_equal(coin["address"], self.q_address)
+        coin = next(coin for coin in self.staker.listunspent(MATURITY) if coin["address"] == self.q_address)
         address = self.other.getnewaddress()
         fee = Decimal("0.01")
         tx = self.staker.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], {address: 50, self.q_address: coin["amount"] - 50 - fee})

@@ -819,6 +819,7 @@ def TaprootSignatureMsg(txTo, spent_utxos, hash_type, input_index=0, *, scriptpa
     spk = spent_utxos[input_index].scriptPubKey
     ss = bytes([0, hash_type]) # epoch, hash_type
     ss += txTo.version.to_bytes(4, "little")
+    ss += txTo.nTime.to_bytes(4, "little") # Kotia: the time is signed, too
     ss += txTo.nLockTime.to_bytes(4, "little")
     if in_type != SIGHASH_ANYONECANPAY:
         ss += BIP341_sha_prevouts(txTo)
@@ -851,11 +852,12 @@ def TaprootSignatureMsg(txTo, spent_utxos, hash_type, input_index=0, *, scriptpa
         ss += TaggedHash("TapLeaf", bytes([leaf_ver]) + ser_string(leaf_script))
         ss += bytes([0])
         ss += codeseparator_pos.to_bytes(4, "little", signed=True)
-    assert len(ss) == 175 - (in_type == SIGHASH_ANYONECANPAY) * 49 - (out_type != SIGHASH_ALL and out_type != SIGHASH_SINGLE) * 32 + (annex is not None) * 32 + scriptpath * 37
+    assert len(ss) == 179 - (in_type == SIGHASH_ANYONECANPAY) * 49 - (out_type != SIGHASH_ALL and out_type != SIGHASH_SINGLE) * 32 + (annex is not None) * 32 + scriptpath * 37
     return ss
 
 def TaprootSignatureHash(*args, **kwargs):
-    return TaggedHash("TapSighash", TaprootSignatureMsg(*args, **kwargs))
+    # The message is not the one of BIP 341, so the tag is another one as well
+    return TaggedHash("KotiaTapSighash", TaprootSignatureMsg(*args, **kwargs))
 
 def taproot_tree_helper(scripts):
     if len(scripts) == 0:
@@ -938,9 +940,9 @@ def taproot_construct(pubkey, scripts=None, treat_internal_as_infinity=False):
     return TaprootInfo(CScript([OP_1, tweaked]), pubkey, negated + 0, tweak, leaves, h, tweaked)
 
 def P2MRSignatureHash(txTo, spent_utxos, hash_type, input_index=0, *, leaf_script, **kwargs):
-    """The message is that of a Taproot script with the time of the transaction behind its version (doc/p2mr.md)"""
+    """The message is that of a Taproot script (doc/p2mr.md)"""
     msg = TaprootSignatureMsg(txTo, spent_utxos, hash_type, input_index, scriptpath=True, leaf_script=leaf_script, **kwargs)
-    return TaggedHash("KotiaP2MRSighash", msg[:6] + txTo.nTime.to_bytes(4, "little") + msg[6:])
+    return TaggedHash("KotiaP2MRSighash", msg)
 
 # A P2MRInfo object has the following fields:
 # - scriptPubKey: the scriptPubKey (witness v2 CScript)

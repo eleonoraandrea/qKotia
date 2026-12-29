@@ -57,9 +57,9 @@ RPCHelpMan getnewaddress()
         } else if (parsed.value() == OutputType::BECH32M && pwallet->GetLegacyScriptPubKeyMan()) {
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Legacy wallets cannot provide bech32m addresses");
         }
-        EnsureOutputTypeAvailable(*parsed);
         output_type = parsed.value();
     }
+    EnsureOutputTypeActive(*pwallet, output_type);
 
     auto op_dest = pwallet->GetNewDestination(output_type, label);
     if (!op_dest) {
@@ -79,8 +79,8 @@ RPCHelpMan getnewpqaddress()
                 "make a new backup with backupwallet afterwards.\n",
                 {
                     {"label", RPCArg::Type::STR, RPCArg::Default{""}, "The label name for the address to be linked to, as in getnewaddress."},
-                    {"address_type", RPCArg::Type::STR, RPCArg::Default{"q-legacy"}, "The address type to use. Options are \"q-legacy\" for an address that starts with Q, which every Kotia wallet knows, and\n"
-                                                                                    "\"q-segwit\" for a SegWit address, which needs about a quarter of the space when its coins are spent. The latter is not in use on every chain."},
+                    {"address_type", RPCArg::Type::STR, RPCArg::Default{"q-legacy"}, "The address type to use. Options are \"q-legacy\" for an address that starts with Q, and\n"
+                                                                                    "\"q-segwit\" for a SegWit address, which needs about a quarter of the space when its coins are spent. Both can only be used once the network protects them, see getdeploymentinfo."},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "address", "The new Q address"
@@ -103,9 +103,9 @@ RPCHelpMan getnewpqaddress()
         if (!parsed || !IsPQOutputType(*parsed)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[1].get_str()));
         }
-        EnsureOutputTypeAvailable(*parsed);
         output_type = *parsed;
     }
+    EnsureOutputTypeActive(*pwallet, output_type);
     if (!pwallet->GetScriptPubKeyMan(output_type, /*internal=*/false)) {
         throw JSONRPCError(RPC_WALLET_ERROR, "This wallet can not have Q addresses. Descriptor wallets need words for them, see createwallet");
     }
@@ -155,9 +155,9 @@ RPCHelpMan getrawchangeaddress()
         } else if (parsed.value() == OutputType::BECH32M && pwallet->GetLegacyScriptPubKeyMan()) {
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Legacy wallets cannot provide bech32m addresses");
         }
-        EnsureOutputTypeAvailable(*parsed);
         output_type = parsed.value();
     }
+    EnsureOutputTypeActive(*pwallet, output_type);
 
     auto op_dest = pwallet->GetNewChangeDestination(output_type);
     if (!op_dest) {
@@ -343,9 +343,9 @@ RPCHelpMan addmultisigaddress()
         } else if (IsPQOutputType(*parsed)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Q multisig addresses cannot be created");
         }
-        EnsureOutputTypeAvailable(*parsed);
         output_type = parsed.value();
     }
+    EnsureOutputTypeActive(*pwallet, output_type);
 
     // Construct multisig scripts
     FlatSigningProvider provider;

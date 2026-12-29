@@ -113,6 +113,11 @@ WalletContext& EnsureWalletContext(const std::any& context)
     return *wallet_context;
 }
 
+void EnsureOutputTypeActive(const CWallet& wallet, const OutputType type)
+{
+    if (const auto usable{wallet.CheckOutputType(type)}; !usable) throw JSONRPCError(RPC_INVALID_PARAMETER, util::ErrorString(usable).original);
+}
+
 // also_create should only be set to true only when the RPC is expected to add things to a blank wallet and make it no longer blank
 LegacyScriptPubKeyMan& EnsureLegacyScriptPubKeyMan(CWallet& wallet, bool also_create)
 {

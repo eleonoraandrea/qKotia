@@ -24,12 +24,16 @@ enum BuriedDeployment : int16_t {
     // buried deployments get negative values to avoid overlap with DeploymentPos
     DEPLOYMENT_CSV = std::numeric_limits<int16_t>::min(),
     DEPLOYMENT_SEGWIT,
+    DEPLOYMENT_TAPROOT, // Schnorr/Taproot (BIPs 340-342), on Kotia at the same height as SegWit
+    DEPLOYMENT_PQ, // The check of the signatures for coins on Q... addresses (SCRIPT_VERIFY_CHECKPQ)
 };
-constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_SEGWIT; }
+constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_PQ; }
 
 enum DeploymentPos : uint16_t {
     DEPLOYMENT_TESTDUMMY,
-    DEPLOYMENT_TAPROOT, // Deployment of Schnorr/Taproot (BIPs 340-342)
+    /** Kotia: turns on SegWit, Taproot and the check of the Q... addresses together, whatever their heights are. Nodes
+     *  without these rules let anyone take such coins, so they are only safe if most staked blocks come from others. */
+    DEPLOYMENT_NEWADDRESSES,
     // NOTE: Also add new deployments to VersionBitsDeploymentInfo in deploymentinfo.cpp
     MAX_VERSION_BITS_DEPLOYMENTS
 };
@@ -81,18 +85,23 @@ struct Params {
     std::map<uint256, uint32_t> script_flag_exceptions;
     /** Block height at which CSV (BIP68, BIP112 and BIP113) becomes active */
     int CSVHeight;
-    /** Block height at which Segwit (BIP141, BIP143 and BIP147) becomes active.
-     * Note that segwit v0 script rules are enforced on all blocks except the
-     * BIP 16 exception blocks. */
+    /** Block height at which the rules for all witness versions become active together: Segwit (BIP141, BIP143 and
+     * BIP147), Taproot (BIPs 340 to 342) and P2MR (doc/p2mr.md). Before it nobody checks the witness of an input.
+     * DEPLOYMENT_NEWADDRESSES can turn them on too. */
     int SegwitHeight;
+    /** Block height at which coins on Q... addresses need a valid signature. The same applies. */
+    int PQHeight;
     /** Don't warn about unknown BIP 9 activations below this height. */
     int MinBIP9WarningHeight;
     /**
-     * Minimum blocks that signal readiness in a period of nMinerConfirmationWindow blocks for BIP9 deployments.
-     * Examples: 4788 of 5040 for 95%, 108 of 144 on the test chains.
+     * Every nMinerConfirmationWindow blocks the last nMinerConfirmationWindow staked blocks are looked at, see
+     * CountsForDeployments(). A BIP9 deployment is locked in if at least nRuleChangeActivationThreshold of them signal
+     * readiness. Examples: 750 of 1000 for 75%, 108 of 144 on the test chains.
      */
     uint32_t nRuleChangeActivationThreshold;
     uint32_t nMinerConfirmationWindow;
+    /** For how many of these periods a deployment stays locked in, so that the others can update. BIP9 has one. */
+    int nLockedInPeriods{1};
     BIP9Deployment vDeployments[MAX_VERSION_BITS_DEPLOYMENTS];
     /** Proof of work parameters */
     uint256 powLimit;
@@ -144,10 +153,14 @@ struct Params {
     bool signet_blocks{false};
     std::vector<uint8_t> signet_challenge;
 
-    /** Whether SegWit is in force on this chain, now or from a known height on. If it is not, anyone can spend the coins of a SegWit address. */
-    bool HasSegwit() const { return SegwitHeight != std::numeric_limits<int>::max(); }
-    /** The same for Taproot */
-    bool HasTaproot() const { return HasSegwit() && vDeployments[DEPLOYMENT_TAPROOT].nStartTime != BIP9Deployment::NEVER_ACTIVE; }
+    /** Whether DEPLOYMENT_NEWADDRESSES turns on this deployment too */
+    static constexpr bool IsNewAddressRule(BuriedDeployment dep) { return dep == DEPLOYMENT_SEGWIT || dep == DEPLOYMENT_TAPROOT || dep == DEPLOYMENT_PQ; }
+
+    /** Whether SegWit is in force on this chain or can still come into force. If not, anyone can spend the coins of a SegWit address for ever. */
+    bool HasSegwit() const
+    {
+        return SegwitHeight != std::numeric_limits<int>::max() || vDeployments[DEPLOYMENT_NEWADDRESSES].nStartTime != BIP9Deployment::NEVER_ACTIVE;
+    }
 
     int DeploymentHeight(BuriedDeployment dep) const
     {
@@ -155,7 +168,10 @@ struct Params {
         case DEPLOYMENT_CSV:
             return CSVHeight;
         case DEPLOYMENT_SEGWIT:
+        case DEPLOYMENT_TAPROOT:
             return SegwitHeight;
+        case DEPLOYMENT_PQ:
+            return PQHeight;
         } // no default case, so the compiler can warn about missing cases
         return std::numeric_limits<int>::max();
     }

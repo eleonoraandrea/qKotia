@@ -217,9 +217,9 @@ BOOST_AUTO_TEST_CASE(vectors)
     for (const UniValue& test : tests["trees"].getValues()) {
         const uint256 merkle_root{ParseHex(test["merkleRoot"].get_str())};
         BOOST_CHECK_EQUAL(HexStr(PayTo(merkle_root)), test["scriptPubKey"].get_str());
-        BOOST_CHECK_EQUAL(Address("kot", merkle_root), test["addresses"]["main"].get_str());
-        BOOST_CHECK_EQUAL(Address("tkot", merkle_root), test["addresses"]["test"].get_str());
-        BOOST_CHECK_EQUAL(Address("kotrt", merkle_root), test["addresses"]["regtest"].get_str());
+        BOOST_CHECK_EQUAL(Address("qkot", merkle_root), test["addresses"]["main"].get_str());
+        BOOST_CHECK_EQUAL(Address("tqkot", merkle_root), test["addresses"]["test"].get_str());
+        BOOST_CHECK_EQUAL(Address("qkotrt", merkle_root), test["addresses"]["regtest"].get_str());
         for (const UniValue& leaf : test["leaves"].getValues()) {
             const auto script{ParseHex(leaf["script"].get_str())};
             const uint256 leaf_hash{LeafHash(CScript{script.begin(), script.end()}, leaf["leafVersion"].getInt<uint8_t>())};
@@ -721,12 +721,13 @@ BOOST_AUTO_TEST_CASE(descriptor)
     BOOST_CHECK_EQUAL(*desc->ScriptSize(), scripts[0].size());
     BOOST_CHECK_EQUAL(InferDescriptor(scripts[0], provider)->ToString(), desc->ToString());
     // Without the key it is just an address
-    BOOST_CHECK(InferDescriptor(scripts[0], FlatSigningProvider{})->ToString().starts_with("addr(kotrt1z"));
-    // And as good as any other to watch its coins, unlike an address of Taproot
+    BOOST_CHECK(InferDescriptor(scripts[0], FlatSigningProvider{})->ToString().starts_with("addr(qkotrt1z"));
+    // And as good as any other to watch its coins, like an address of Taproot
     const std::string raw{"raw(" + HexStr(scripts[0]) + ")"};
     BOOST_CHECK(Parse("addr(" + EncodeDestination(GetP2MRForKey(key.pubkey)) + ")", keys, error)->IsAvailable());
     BOOST_CHECK(Parse(raw, keys, error)->IsAvailable());
-    BOOST_CHECK(!Parse("raw(5120" + HexStr(key.pubkey).substr(0, 64) + ")", keys, error)->IsAvailable());
+    const std::string taproot{"raw(5120" + HexStr(key.pubkey).substr(0, 64) + ")"};
+    BOOST_CHECK(Parse(taproot, keys, error)->IsAvailable());
 
     for (const std::string wrong : {"mr()", "mr(pqk())", "mr(pqk(00))", "mr(pk(02a6063e4ec6d22365e30a4fce44d96d0d75667f9995efa5b80c7fa427cbaac513))"}) {
         BOOST_CHECK(!Parse(wrong, keys, error));
@@ -735,9 +736,11 @@ BOOST_AUTO_TEST_CASE(descriptor)
     BOOST_CHECK(!Parse("sh(" + text + ")", keys, error));
     BOOST_CHECK_EQUAL(error, "Can only have mr() at top level");
 
+    // The main chain has these rules too, even if they start later
     SelectParams(ChainType::MAIN);
-    BOOST_CHECK(!Parse(text, keys, error)->IsAvailable());
-    BOOST_CHECK(!Parse(raw, keys, error)->IsAvailable());
+    BOOST_CHECK(Parse(text, keys, error)->IsAvailable());
+    BOOST_CHECK(Parse(raw, keys, error)->IsAvailable());
+    BOOST_CHECK(Parse(taproot, keys, error)->IsAvailable());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

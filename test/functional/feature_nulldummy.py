@@ -13,7 +13,10 @@ Generate COINBASE_MATURITY (CB) more blocks to ensure the coinbases are mature.
 """
 import time
 
-from test_framework.address import address_to_scriptpubkey
+from test_framework.address import (
+    address_to_scriptpubkey,
+    script_to_p2sh_p2wsh,
+)
 from test_framework.blocktools import (
     COINBASE_MATURITY,
     NORMAL_GBT_REQUEST_PARAMS,
@@ -28,6 +31,7 @@ from test_framework.script import (
     OP_0,
     OP_TRUE,
 )
+from test_framework.script_util import keys_to_multisig_script
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -71,11 +75,12 @@ class NULLDUMMYTest(BitcoinTestFramework):
     def run_test(self):
         self.privkey, self.pubkey = generate_keypair(wif=True)
         cms = self.nodes[0].createmultisig(1, [self.pubkey.hex()])
-        wms = self.nodes[0].createmultisig(1, [self.pubkey.hex()], 'p2sh-segwit')
+        # Kotia: the node does not give a segwit address out before it can be used
+        witness_script = keys_to_multisig_script([self.pubkey])
         self.ms_address = cms["address"]
         ms_unlock_details = {"scriptPubKey": address_to_scriptpubkey(self.ms_address).hex(),
                              "redeemScript": cms["redeemScript"]}
-        self.wit_ms_address = wms['address']
+        self.wit_ms_address = script_to_p2sh_p2wsh(witness_script)
 
         self.coinbase_blocks = self.generate(self.nodes[0], 2)  # block height = 2
         coinbase_txid = []
@@ -124,7 +129,7 @@ class NULLDUMMYTest(BitcoinTestFramework):
 
         self.log.info("Test 5: Non-NULLDUMMY P2WSH multisig transaction invalid after segwit activation")
         test5tx = self.create_transaction(txid=txid3, input_details={"scriptPubKey": test1txs[2].vout[0].scriptPubKey.hex(),
-                                          "amount": 49, "witnessScript": wms["redeemScript"]},
+                                          "amount": 49, "witnessScript": witness_script.hex()},
                                           addr=getnewdestination(address_type='p2sh-segwit')[2], amount=48,
                                           privkey=self.privkey)
         test6txs.append(CTransaction(test5tx))

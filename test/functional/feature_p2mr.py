@@ -30,7 +30,6 @@ from test_framework.script import (
     ANNEX_TAG,
     CScript,
     OP_0,
-    OP_1,
     OP_2,
     OP_2DUP,
     OP_CHECKLOCKTIMEVERIFY,
@@ -324,9 +323,8 @@ class P2MRTest(BitcoinTestFramework):
     def test_other_outputs(self):
         self.log.info("Outputs without rules: anyone can spend them, so the mempool does not take payments to them")
         root = bytes(self.tree.scriptPubKey)[2:]
-        taproot = CScript([OP_1, self.pubkeys[0]])
         short, long, wrapped = CScript([OP_2, root[:31]]), CScript([OP_2, root + b"\x00"]), script_to_p2sh_script(self.tree.scriptPubKey)
-        scripts = {"Taproot": taproot, "31 bytes": short, "33 bytes": long, "version 3": CScript([3, root]), "P2SH": wrapped}
+        scripts = {"31 bytes": short, "33 bytes": long, "version 3": CScript([3, root]), "P2SH": wrapped}
         for name, script in scripts.items():
             utxo = self.wallet.get_utxo(mark_as_spent=False)
             tx = self.wallet.create_self_transfer(utxo_to_spend=utxo)["tx"]
@@ -345,7 +343,7 @@ class P2MRTest(BitcoinTestFramework):
         info = self.nodes[0].decodescript(CScript([OP_0, root[:20]]).hex())
         assert_equal(info["type"], "witness_v0_keyhash")
         info = self.nodes[0].decodescript(self.tree.scriptPubKey.hex())
-        assert_equal((info["type"], info["address"][:7]), ("witness_v2_p2mr", "kotrt1z"))
+        assert_equal((info["type"], info["address"][:8]), ("witness_v2_p2mr", "qkotrt1z"))
         assert_equal(self.nodes[0].validateaddress(info["address"])["scriptPubKey"], self.tree.scriptPubKey.hex())
 
 

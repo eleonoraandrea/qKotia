@@ -646,11 +646,8 @@ bool CWallet::Unlock(const SecureString& strWalletPassphrase, std::optional<bool
                 // Now that we've unlocked, upgrade the descriptor cache
                 UpgradeDescriptorCache();
                 // Now that we've unlocked, new Q addresses can be made
-                for (const bool internal : {false, true}) {
-                    for (const OutputType type : PQ_OUTPUT_TYPES) {
-                        ScriptPubKeyMan* spk_man{HaveMnemonic() ? GetScriptPubKeyMan(type, internal) : nullptr};
-                        if (spk_man) spk_man->TopUp();
-                    }
+                for (ScriptPubKeyMan* spk_man : GetActiveScriptPubKeyMans()) {
+                    if (dynamic_cast<PQScriptPubKeyMan*>(spk_man)) spk_man->TopUp();
                 }
                 return true;
             }
@@ -1576,6 +1573,16 @@ void CWallet::transactionRemovedFromMempool(const CTransactionRef& tx, MemPoolRe
     }
 }
 
+void CWallet::SetLastBlockProcessed(int block_height, uint256 block_hash)
+{
+    AssertLockHeld(cs_wallet);
+    const auto active = [&] { return std::pair{IsOutputTypeActive(OutputType::PQ_LEGACY), IsOutputTypeActive(OutputType::BECH32)}; };
+    const auto active_before{active()};
+    m_last_block_processed_height = block_height;
+    m_last_block_processed = block_hash;
+    if (active() != active_before) NotifyCanGetAddressesChanged();
+}
+
 void CWallet::blockConnected(ChainstateRole role, const interfaces::BlockInfo& block)
 {
     if (role == ChainstateRole::BACKGROUND) {
@@ -1584,8 +1591,7 @@ void CWallet::blockConnected(ChainstateRole role, const interfaces::BlockInfo& b
     assert(block.data);
     LOCK(cs_wallet);
 
-    m_last_block_processed_height = block.height;
-    m_last_block_processed = block.hash;
+    SetLastBlockProcessed(block.height, block.hash);
 
     // No need to scan block if it was created before the wallet birthday.
     // Uses chain max time and twice the grace period to adjust time for block time variability.
@@ -1607,8 +1613,7 @@ void CWallet::blockDisconnected(const interfaces::BlockInfo& block)
     // be unconfirmed, whether or not the transaction is added back to the mempool.
     // User may have to call abandontransaction again. It may be addressed in the
     // future with a stickier abandoned state or even removing abandontransaction call.
-    m_last_block_processed_height = block.height - 1;
-    m_last_block_processed = *Assert(block.prev_hash);
+    SetLastBlockProcessed(block.height - 1, *Assert(block.prev_hash));
 
     int disconnect_height = block.height;
 
@@ -2400,7 +2405,10 @@ OutputType CWallet::TransactionChangeType(const std::optional<OutputType>& chang
 
     // Q addresses stay among themselves. The change of coins on Q addresses is not decided here, see CreateTransactionInternal().
     if (IsPQOutputType(m_default_address_type)) {
-        return GetScriptPubKeyMan(m_default_address_type, /*internal=*/true) ? m_default_address_type : OutputType::LEGACY;
+        for (const OutputType type : {m_default_address_type, OutputType::PQ_LEGACY}) {
+            if (IsOutputTypeActive(type) && GetScriptPubKeyMan(type, /*internal=*/true)) return type;
+        }
+        return OutputType::LEGACY;
     }
 
     bool any_tr{false};
@@ -2447,6 +2455,9 @@ OutputType CWallet::TransactionChangeType(const std::optional<OutputType>& chang
     }
     if (has_bech32_spkman) {
         return OutputType::BECH32;
+    }
+    if (has_legacy_spkman && !IsOutputTypeActive(m_default_address_type)) {
+        return OutputType::LEGACY;
     }
     // else use m_default_address_type for change
     return m_default_address_type;
@@ -2714,6 +2725,7 @@ bool CWallet::TopUpKeyPool(unsigned int kpSize)
 util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, const std::string label)
 {
     LOCK(cs_wallet);
+    if (const auto usable{CheckOutputType(type)}; !usable) return util::Error{util::ErrorString(usable)};
     auto spk_man = GetScriptPubKeyMan(type, /*internal=*/false);
     if (!spk_man) {
         return util::Error{strprintf(_("Error: No %s addresses available."), FormatOutputType(type))};
@@ -2809,6 +2821,7 @@ util::Result<CTxDestination> ReserveDestination::GetReservedDestination(bool int
 {
     m_spk_man = pwallet->GetScriptPubKeyMan(type, internal);
     if (!m_spk_man) {
+        if (const auto usable{pwallet->CheckOutputType(type)}; !usable) return util::Error{util::ErrorString(usable)};
         return util::Error{strprintf(_("Error: No %s addresses available."), FormatOutputType(type))};
     }
 
@@ -3604,12 +3617,8 @@ int64_t CWallet::GetPQKeypoolSize() const
 bool CWallet::PQAddressesLow() const
 {
     AssertLockHeld(cs_wallet);
-    if (!HaveMnemonic()) return false;
-    for (const bool internal : {false, true}) {
-        for (const OutputType type : PQ_OUTPUT_TYPES) {
-            const ScriptPubKeyMan* spk_man{GetScriptPubKeyMan(type, internal)};
-            if (spk_man && spk_man->GetKeyPoolSize() < MNEMONIC_GAP_LIMIT) return true;
-        }
+    for (const ScriptPubKeyMan* spk_man : GetActiveScriptPubKeyMans()) {
+        if (dynamic_cast<const PQScriptPubKeyMan*>(spk_man) && spk_man->GetKeyPoolSize() < MNEMONIC_GAP_LIMIT) return true;
     }
     return false;
 }
@@ -3842,10 +3851,50 @@ std::set<ScriptPubKeyMan*> CWallet::GetAllScriptPubKeyMans() const
     return spk_mans;
 }
 
+/** The rules that protect the coins on addresses of this type, or nothing if every node has always had them */
+static std::optional<Consensus::BuriedDeployment> GetRules(const OutputType type)
+{
+    switch (type) {
+    case OutputType::LEGACY:
+    case OutputType::UNKNOWN: return std::nullopt;
+    case OutputType::PQ_LEGACY: return Consensus::DEPLOYMENT_PQ;
+    case OutputType::P2SH_SEGWIT:
+    case OutputType::BECH32:
+    case OutputType::BECH32M:
+    case OutputType::PQ_SEGWIT: return Consensus::DEPLOYMENT_SEGWIT;
+    } // no default case, so the compiler can warn about missing cases
+    assert(false);
+}
+
+bool CWallet::IsOutputTypeActive(const OutputType type) const
+{
+    if (!IsOutputTypeAvailable(type)) return false;
+    const auto rules{GetRules(type)};
+    // Without a chain nobody knows the height
+    if (!rules || !HaveChain()) return true;
+    const auto height{chain().getActivationHeight(*rules)};
+    LOCK(cs_wallet);
+    return height && m_last_block_processed_height + 1 >= *height;
+}
+
+util::Result<void> CWallet::CheckOutputType(const OutputType type) const
+{
+    if (IsOutputTypeActive(type)) return {};
+    if (!IsOutputTypeAvailable(type)) return util::Error{_("SegWit addresses are not in use on this chain")};
+    if (const auto height{chain().getActivationHeight(*GetRules(type))}) {
+        return util::Error{strprintf(_("Quantum Q, SegWit and Taproot addresses can be used from block %d on. Before it, anyone could take the coins."), *height)};
+    }
+    const Consensus::Params& consensus{Params().GetConsensus()};
+    bilingual_str reason{strprintf(_("Quantum Q, SegWit and Taproot addresses can not be used before most of the network protects the coins on them. At least %d of the last %d staked blocks have to come from nodes that do."), consensus.nRuleChangeActivationThreshold, consensus.nMinerConfirmationWindow)};
+    if (const auto count{chain().getNewAddressesCount()}) reason += Untranslated(" ") + strprintf(_("Now it is %d."), *count);
+    return util::Error{reason};
+}
+
 ScriptPubKeyMan* CWallet::GetScriptPubKeyMan(const OutputType& type, bool internal) const
 {
-    // Wallets with words are prepared for all types. Anyone could take the coins from an address whose type is not in use on this chain.
-    if (!IsOutputTypeAvailable(type)) return nullptr;
+    // Wallets are prepared for all types, also before their addresses can be used.
+    // Only the change of coins on Q addresses needs new ones at any time, see CreateTransactionInternal().
+    if (!IsOutputTypeActive(type) && !(internal && type == OutputType::PQ_LEGACY)) return nullptr;
 
     const std::map<OutputType, ScriptPubKeyMan*>& spk_managers = internal ? m_internal_spk_managers : m_external_spk_managers;
     std::map<OutputType, ScriptPubKeyMan*>::const_iterator it = spk_managers.find(type);

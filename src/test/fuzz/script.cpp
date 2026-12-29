@@ -163,13 +163,12 @@ FUZZ_TARGET(script, .init = initialize_script)
             // blackcoin: DecodeDestination() rejects WitnessUnknown and PayToAnchor (v1 2-byte)
             // while EncodeDestination() remains intact for historical/on-chain display.
             // Kotia: the same holds for the addresses that are not in use on this chain.
-            const Consensus::Params& consensus{Params().GetConsensus()};
-            const bool witness_v0{std::holds_alternative<WitnessV0KeyHash>(tx_destination_1) || std::holds_alternative<WitnessV0ScriptHash>(tx_destination_1)};
+            const bool needs_segwit{std::holds_alternative<WitnessV0KeyHash>(tx_destination_1) || std::holds_alternative<WitnessV0ScriptHash>(tx_destination_1) ||
+                                    std::holds_alternative<WitnessV1Taproot>(tx_destination_1) || std::holds_alternative<WitnessV2P2MR>(tx_destination_1)};
             const bool expect_decode_roundtrip =
                 !std::holds_alternative<WitnessUnknown>(tx_destination_1) &&
                 !std::holds_alternative<PayToAnchor>(tx_destination_1) &&
-                ((!witness_v0 && !std::holds_alternative<WitnessV2P2MR>(tx_destination_1)) || consensus.HasSegwit()) &&
-                (!std::holds_alternative<WitnessV1Taproot>(tx_destination_1) || consensus.HasTaproot());
+                (!needs_segwit || Params().GetConsensus().HasSegwit());
             if (expect_decode_roundtrip) {
                 Assert(tx_destination_1 == DecodeDestination(encoded_dest));
                 Assert(valid == IsValidDestinationString(encoded_dest));

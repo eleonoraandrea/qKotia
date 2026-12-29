@@ -7,6 +7,7 @@
 
 #include <blockfilter.h>
 #include <common/settings.h>
+#include <consensus/params.h> // For BuriedDeployment
 #include <net.h> // For ConnectionDirection
 #include <primitives/transaction.h> // For CTransactionRef
 #include <util/result.h>
@@ -158,6 +159,14 @@ public:
     //! chain only contains genesis block, nullopt if chain does not contain
     //! any blocks)
     virtual std::optional<int> getHeight() = 0;
+
+    //! Get the height of the first block for which rules are in force, nullopt
+    //! as long as it is not certain.
+    virtual std::optional<int> getActivationHeight(Consensus::BuriedDeployment dep) = 0;
+
+    //! Get how many of the last staked blocks are for the start of the new
+    //! kinds of addresses, nullopt if this is not known or decided already.
+    virtual std::optional<int> getNewAddressesCount() = 0;
 
     //! Get block hash. Height must be valid or this function will abort.
     virtual uint256 getBlockHash(int height) = 0;

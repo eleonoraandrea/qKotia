@@ -1079,6 +1079,11 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     ReserveDestination reservedest(&wallet, change_type);
     unsigned int outputs_to_subtract_fee_from = 0; // The number of outputs which we are subtracting the fee from
     for (const auto& recipient : vecSend) {
+        // Anyone could take coins from an address whose rules are not in force yet
+        if (const auto type{OutputTypeFromDestination(recipient.dest)}) {
+            if (const auto usable{wallet.CheckOutputType(*type)}; !usable) return util::Error{util::ErrorString(usable)};
+        }
+
         if (IsDust(recipient, wallet.chain().relayDustFee())) {
             return util::Error{_("Transaction amount too small")};
         }
@@ -1185,17 +1190,17 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
            result.GetSelectedValue());
 
     // A quantum computer could take the change of coins on Q addresses if it went to another kind of address.
-    // So it goes to a new Q address, or back to where it came from in wallets without Q addresses for change.
+    // So it goes to a new Q address, or back to where it came from in wallets without Q addresses for change, at any time.
     // Unless the user decided otherwise.
+    const auto pq_input{FindPQInput(wallet, result)};
+    const bool may_choose{std::holds_alternative<CNoDestination>(coin_control.destChange) && !coin_control.m_change_type && (!wallet.m_default_change_type || IsPQOutputType(*wallet.m_default_change_type))};
     std::optional<ReserveDestination> pq_reservedest;
-    if (std::holds_alternative<CNoDestination>(coin_control.destChange) && !coin_control.m_change_type && !wallet.m_default_change_type && !GetPQDestination(scriptChange)) {
-        if (const auto pq_input{FindPQInput(wallet, result)}) {
-            scriptChange = GetScriptForDestination(*pq_input);
-            pq_reservedest.emplace(&wallet, *OutputTypeFromDestination(*pq_input));
-            if (const auto op_dest{pq_reservedest->GetReservedDestination(true)}) scriptChange = GetScriptForDestination(*op_dest);
-            reservedest.ReturnDestination();
-            SetChangeScript(wallet, scriptChange, current_time, coin_selection_params);
-        }
+    if (pq_input && may_choose && !GetPQDestination(scriptChange)) {
+        scriptChange = GetScriptForDestination(*pq_input);
+        pq_reservedest.emplace(&wallet, *OutputTypeFromDestination(*pq_input));
+        if (const auto op_dest{pq_reservedest->GetReservedDestination(true)}) scriptChange = GetScriptForDestination(*op_dest);
+        reservedest.ReturnDestination();
+        SetChangeScript(wallet, scriptChange, current_time, coin_selection_params);
     }
 
     // vouts to the payees
@@ -1205,6 +1210,14 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     }
     const CAmount change_amount = result.GetChange(coin_selection_params.min_viable_change, coin_selection_params.m_change_fee);
     if (change_amount > 0) {
+        // Other coins must not go to an address whose rules are not in force yet, not even as change
+        CTxDestination dest;
+        ExtractDestination(scriptChange, dest);
+        const auto type{OutputTypeFromDestination(dest)};
+        if (type && !(pq_input && type == OutputTypeFromDestination(*pq_input))) {
+            if (const auto usable{wallet.CheckOutputType(*type)}; !usable) return util::Error{util::ErrorString(usable)};
+        }
+
         CTxOut newTxOut(change_amount, scriptChange);
         if (!change_pos) {
             // Insert change txn at random position:

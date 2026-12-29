@@ -163,7 +163,13 @@ public:
         LOCK(m_wallet->cs_wallet);
         return m_wallet->GetNewDestination(type, label);
     }
-    bool canHavePQAddresses() override { return m_wallet->GetScriptPubKeyMan(OutputType::PQ_LEGACY, /*internal=*/false) && !m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
+    bool canGetAddressType(OutputType type) override
+    {
+        // A new Q address needs a new private key
+        if (IsPQOutputType(type) && m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) return false;
+        return m_wallet->GetScriptPubKeyMan(type, /*internal=*/false) != nullptr;
+    }
+    bilingual_str getWaitingReason(OutputType type) override { return util::ErrorString(m_wallet->CheckOutputType(type)); }
     bool hasMnemonic() override { return m_wallet->HaveMnemonic(); }
     bool getPubKey(const CScript& script, const CKeyID& address, CPubKey& pub_key) override
     {
@@ -495,10 +501,6 @@ public:
     bool canGetAddresses() override { return m_wallet->CanGetAddresses(); }
     bool hasExternalSigner() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER); }
     bool privateKeysDisabled() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
-    bool taprootEnabled() override {
-        auto spk_man = m_wallet->GetScriptPubKeyMan(OutputType::BECH32M, /*internal=*/false);
-        return spk_man != nullptr;
-    }
     OutputType getDefaultAddressType() override { return m_wallet->m_default_address_type; }
     CAmount getDefaultMaxTxFee() override { return m_wallet->m_default_max_tx_fee; }
     void remove() override

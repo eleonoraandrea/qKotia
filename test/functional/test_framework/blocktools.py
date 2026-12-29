@@ -56,9 +56,6 @@ TIME_GENESIS_BLOCK = 1635954624
 MAX_FUTURE_BLOCK_TIME = 24 * 60 * 60  # as long as regtest has proof of work
 
 # Coinbase transaction outputs can only be spent after this number of new blocks (network rule)
-# Kotia: no chain has Taproot. This option of regtest is for the tests of its code, which a part of P2MR shares.
-TAPROOT_ACTIVE = "-vbparams=taproot:-1:9223372036854775807"
-
 COINBASE_MATURITY = 10
 
 # From BIP141

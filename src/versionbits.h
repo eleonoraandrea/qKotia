@@ -9,6 +9,7 @@
 #include <sync.h>
 
 #include <map>
+#include <optional>
 
 /** What block version to use for new blocks (pre versionbits) */
 static const int32_t VERSIONBITS_LAST_OLD_BLOCK_VERSION = 7;
@@ -27,7 +28,7 @@ static const int32_t VERSIONBITS_NUM_BITS = 29;
 enum class ThresholdState {
     DEFINED,   // First state that each softfork starts out as. The genesis block is by definition in this state for each deployment.
     STARTED,   // For blocks past the starttime.
-    LOCKED_IN, // For at least one retarget period after the first retarget period with STARTED blocks of which at least threshold have the associated bit set in nVersion, until min_activation_height is reached.
+    LOCKED_IN, // For at least nLockedInPeriods retarget periods after the first retarget period with STARTED blocks at whose end at least threshold of the last blocks that count have the associated bit set in nVersion, until min_activation_height is reached.
     ACTIVE,    // For all blocks after the LOCKED_IN retarget period (final state)
     FAILED,    // For all blocks once the first retarget period after the timeout time is hit, if LOCKED_IN wasn't already reached (final state)
 };
@@ -37,15 +38,22 @@ enum class ThresholdState {
 // will either be nullptr or a block with (height + 1) % Period() == 0.
 typedef std::map<const CBlockIndex*, ThresholdState> ThresholdConditionCache;
 
+/**
+ * Kotia: whether this block counts when the blocks decide about new rules. Only staked blocks do. They alone decide which
+ * chain wins, because one of them weighs thousands of times as much as a mined block. If mined blocks counted, one large
+ * miner and half of the stakers could turn on rules that most of the stakers do not check, and nobody would be safe.
+ */
+bool CountsForDeployments(const CBlockIndex& block);
+
 /** Display status of an in-progress BIP9 softfork */
 struct BIP9Stats {
-    /** Length of blocks of the BIP9 signalling period */
+    /** Length of blocks of the BIP9 signalling period, and how many of the last blocks that count are looked at at its end */
     int period;
-    /** Number of blocks with the version bit set required to activate the softfork */
+    /** Number of these blocks with the version bit set required to activate the softfork */
     int threshold;
     /** Number of blocks elapsed since the beginning of the current period */
     int elapsed;
-    /** Number of blocks with the version bit set since the beginning of the current period */
+    /** Number of blocks with the version bit set among the last blocks that count */
     int count;
     /** False if there are not enough blocks left in this period to pass activation threshold */
     bool possible;
@@ -60,12 +68,13 @@ protected:
     virtual int64_t BeginTime(const Consensus::Params& params) const =0;
     virtual int64_t EndTime(const Consensus::Params& params) const =0;
     virtual int MinActivationHeight(const Consensus::Params& params) const { return 0; }
+    virtual int LockedInPeriods(const Consensus::Params& params) const { return 1; }
     virtual int Period(const Consensus::Params& params) const =0;
     virtual int Threshold(const Consensus::Params& params) const =0;
 
 public:
     /** Returns the numerical statistics of an in-progress BIP9 softfork in the period including pindex
-     * If provided, signalling_blocks is set to true/false based on whether each block in the period signalled
+     * If provided, signalling_blocks is set to true/false based on whether each of the last blocks that count signalled
      */
     BIP9Stats GetStateStatisticsFor(const CBlockIndex* pindex, const Consensus::Params& params, std::vector<bool>* signalling_blocks = nullptr) const;
     /** Returns the state for pindex A based on parent pindexPrev B. Applies any state transition if conditions are present.
@@ -85,7 +94,7 @@ private:
 
 public:
     /** Get the numerical statistics for a given deployment for the signalling period that includes pindex.
-     * If provided, signalling_blocks is set to true/false based on whether each block in the period signalled
+     * If provided, signalling_blocks is set to true/false based on whether each of the last blocks that count signalled
      */
     static BIP9Stats Statistics(const CBlockIndex* pindex, const Consensus::Params& params, Consensus::DeploymentPos pos, std::vector<bool>* signalling_blocks = nullptr);
 
@@ -96,6 +105,9 @@ public:
 
     /** Get the block height at which the BIP9 deployment switched into the state for the block after pindexPrev. */
     int StateSinceHeight(const CBlockIndex* pindexPrev, const Consensus::Params& params, Consensus::DeploymentPos pos) EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
+
+    /** Get the height of the first block for which the deployment is active on the chain that ends with pindexPrev, as soon as it is certain. */
+    std::optional<int> ActivationHeight(const CBlockIndex* pindexPrev, const Consensus::Params& params, Consensus::DeploymentPos pos) EXCLUSIVE_LOCKS_REQUIRED(!m_mutex);
 
     /** Determine what nVersion a new block should use
      */

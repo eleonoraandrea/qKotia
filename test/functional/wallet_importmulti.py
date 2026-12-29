@@ -747,22 +747,20 @@ class ImportMultiTest(BitcoinTestFramework):
 
         # Kotia: these wallets can have both forms of a Q address, so they can watch both
         self.log.info("Should import the SegWit form of a Q address")
-        q_address = encode_segwit_address("kotrt", 2, bytes(32))
+        q_address = encode_segwit_address("qkotrt", 2, bytes(32))
         self.test_importmulti({"scriptPubKey": {"address": q_address}, "timestamp": "now"}, success=True)
         test_address(self.nodes[1], q_address, iswatchonly=True, ismine=False, solvable=False)
 
         # Bech32m addresses and descriptors cannot be imported
         self.log.info("Bech32m addresses and descriptors cannot be imported")
-        # Kotia: Taproot addresses are not in use at all
-        taproot_address = encode_segwit_address("kotrt", 1, bytes(32))
         self.test_importmulti(
             {
-                "scriptPubKey": {"address": taproot_address},
+                "scriptPubKey": {"address": encode_segwit_address("kotrt", 1, bytes(32))},
                 "timestamp": "now",
             },
             success=False,
             error_code=-5,
-            error_message=f'Invalid address "{taproot_address}"',
+            error_message="Bech32m addresses cannot be imported into legacy wallets",
         )
         self.test_importmulti(
             {

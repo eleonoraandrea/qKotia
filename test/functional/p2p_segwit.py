@@ -1986,7 +1986,7 @@ class SegWitTest(BitcoinTestFramework):
                 return serialize_with_bogus_witness(self.tx)
 
         tx = self.wallet.create_self_transfer()['tx']
-        # Kotia: the wallet of the tests has no Taproot, so its transactions have no witness of their own
+        # Kotia: the wallet of the tests does not use SegWit, so its transactions have no witness of their own
         tx.wit.vtxinwit = [CTxInWitness()]
         tx.wit.vtxinwit[0].scriptWitness.stack = [b'\x01']
         assert_raises_rpc_error(-22, "TX decode failed", self.nodes[0].decoderawtransaction, hexstring=serialize_with_bogus_witness(tx).hex(), iswitness=True)

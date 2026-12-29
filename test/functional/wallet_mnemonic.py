@@ -43,9 +43,9 @@ TEST_ADDRESSES = {
         "QgiDzUxriBRa9C4MjgVabHVREpz2gKvs55",
     ]),
     "q-segwit": ("m/360h/1h/0h/0h/{}h", [
-        "kotrt1zlhamrhsmrf5vmp65wc8ew66xsgj4lgcs2qj2xch0n9vzgzv6ntqsfx3f5s",
-        "kotrt1zh4mpkr0y56ed6gd2xg6tpa4uvrd0j0mjr4z0sz6tuh8t2sanjcxqm02ph9",
-        "kotrt1z9rsdggfk0hq2m38aunkhmh6t70ugx0zs9r0yvnhedesc02v96hes5w245a",
+        "qkotrt1zlhamrhsmrf5vmp65wc8ew66xsgj4lgcs2qj2xch0n9vzgzv6ntqs8t0nhd",
+        "qkotrt1zh4mpkr0y56ed6gd2xg6tpa4uvrd0j0mjr4z0sz6tuh8t2sanjcxq4z5m5c",
+        "qkotrt1z9rsdggfk0hq2m38aunkhmh6t70ugx0zs9r0yvnhedesc02v96hes6r50hq",
     ]),
 }
 PASSPHRASE = "a passphrase"

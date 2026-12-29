@@ -198,6 +198,8 @@ class BlockchainTest(BitcoinTestFramework):
           "deployments": {
             'csv': {'type': 'buried', 'active': True, 'height': 5},
             'segwit': {'type': 'buried', 'active': True, 'height': 6},
+            'taproot': {'type': 'buried', 'active': True, 'height': 6},  # Kotia: always together with SegWit
+            'pq': {'type': 'buried', 'active': True, 'height': 0},
             'testdummy': {
                 'type': 'bip9',
                 'bip9': {
@@ -215,9 +217,12 @@ class BlockchainTest(BitcoinTestFramework):
                         'count': height - 143,
                         'possible': True,
                     },
-                    'signalling': '#'*(height-143),
+                    # The last 144 blocks, also those from before the period
+                    'signalling': '-'*(287-height) + '#'*(height-143),
                 },
-                'active': False
+                'active': False,
+                # The start is certain as soon as it is locked in
+                **({'height': 432} if status_next == "locked_in" else {}),
             },
           }
         })

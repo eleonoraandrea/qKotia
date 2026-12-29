@@ -7,11 +7,16 @@ points:
   not protect coins.** An absolute one (BIP 65, `after(n)`) does. A lock time is compared with the time of the block, and not
   with the median time of the blocks before it.
 * BIP 34, BIP 65, BIP 66 and the new rule for `OP_CHECKMULTISIG` of BIP 147 are in force since the first block.
-* SegWit (BIP 141, BIP 143, BIP 144) is in force on testnet and regtest, but not on the main network. The hash that is signed
-  covers the time of the transaction as well, see [p2mr.md](p2mr.md). Without SegWit there are no compact blocks (BIP 152).
-* Taproot (BIP 341, BIP 342, BIP 86) is not in force on any network.
-* Nothing is voted on (BIP 9), a transaction is never replaced by another one with a higher fee (BIP 125), and there is no
-  testnet4 (BIP 94) and no signet (BIP 325).
+* SegWit (BIP 141, BIP 143, BIP 144) is in force on testnet and regtest. On the main network the stakers decide when it
+  starts, see [p2mr.md](p2mr.md#start). The hash that is signed covers the time of the transaction as well. Before the start
+  there are no compact blocks (BIP 152).
+* Taproot (BIP 341, BIP 342, BIP 86) starts together with SegWit. Its signatures cover the time of the transaction and have a
+  tag of their own, also in [p2mr.md](p2mr.md#signature-hash).
+* Outputs of witness version 2 are those of BIP 360, with keys of ML-DSA-44, see [p2mr.md](p2mr.md).
+* When blocks decide about new rules (BIP 9), only the staked ones count, the last 1000 of them, also those from before the
+  period of 1000 blocks. The threshold is 75%, and new rules stay locked in for ten periods.
+* A transaction is never replaced by another one with a higher fee (BIP 125), and there is no testnet4 (BIP 94) and no
+  signet (BIP 325).
 
 BIPs that are implemented by Bitcoin Core:
 

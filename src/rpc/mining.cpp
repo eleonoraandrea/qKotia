@@ -827,7 +827,7 @@ static RPCHelpMan getblocktemplate()
     result.pushKV("capabilities", std::move(aCaps));
 
     UniValue aRules(UniValue::VARR);
-    aRules.push_back("pq");
+    if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_PQ)) aRules.push_back("pq");
     if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_CSV)) aRules.push_back("csv");
     if (!fPreSegWit) aRules.push_back("!segwit");
     if (consensusParams.signet_blocks) {

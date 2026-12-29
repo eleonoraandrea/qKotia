@@ -127,8 +127,8 @@ def encode_segwit_address(hrp, witver, witprog):
 class TestFrameworkScript(unittest.TestCase):
     def test_segwit_encode_decode(self):
         def test_python_bech32(addr):
-            hrp = addr[:5]
-            self.assertEqual(hrp, "kotrt")
+            hrp = addr.split('1')[0]
+            assert hrp in ["kotrt", "qkotrt"]
             (witver, witprog) = decode_segwit_address(hrp, addr)
             self.assertEqual(encode_segwit_address(hrp, witver, witprog), addr)
 
@@ -140,4 +140,4 @@ class TestFrameworkScript(unittest.TestCase):
         # P2TR
         test_python_bech32('kotrt1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq8lp66h')
         # P2MR
-        test_python_bech32('kotrt1zrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qlm94j7')
+        test_python_bech32('qkotrt1zrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q3km03r')

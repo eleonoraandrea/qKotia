@@ -29,6 +29,7 @@
 #include <validationinterface.h>
 #include <wallet/coincontrol.h>
 #include <wallet/context.h>
+#include <wallet/mnemonic.h>
 #include <wallet/receive.h>
 #include <wallet/spend.h>
 #include <wallet/staking.h>
@@ -1059,13 +1060,69 @@ BOOST_AUTO_TEST_CASE(address_purpose_signkey_roundtrip)
     BOOST_CHECK(!PurposeFromString("").has_value());
 }
 
+struct SegwitStartSetup : public TestingSetup {
+    SegwitStartSetup() : TestingSetup{ChainType::REGTEST, {.extra_args = {"-testactivationheight=segwit@100"}}} {}
+};
+struct NewAddressesStartSetup : public TestingSetup {
+    NewAddressesStartSetup() : TestingSetup{ChainType::REGTEST, {.extra_args = {"-testactivationheight=segwit@100", "-testactivationheight=pq@100"}}} {}
+};
+
+static void CheckAddressesBeforeStart(const TestingSetup& setup, const bool pq_waits_too)
+{
+    const auto& m_node{setup.m_node};
+    for (const bool words : {false, true}) {
+        CWallet wallet{m_node.chain.get(), "", CreateMockableWalletDatabase()};
+        if (words) {
+            wallet.SetMinVersion(FEATURE_LATEST);
+            wallet.InitWalletFlags(WALLET_FLAG_DESCRIPTORS | WALLET_FLAG_BLANK_WALLET);
+            BOOST_REQUIRE(wallet.SetupMnemonic(mnemonic::SecureBytes(mnemonic::ENTROPY_SIZE, 1), /*restored=*/false));
+        } else {
+            LOCK(wallet.cs_wallet);
+            BOOST_REQUIRE(Assert(wallet.GetOrCreateLegacyScriptPubKeyMan())->SetupGeneration(true));
+        }
+        int notified{0};
+        wallet.NotifyCanGetAddressesChanged.connect([&] { ++notified; });
+
+        LOCK(wallet.cs_wallet);
+        for (const int height : {0, 98, 99, 200, 98}) {
+            wallet.SetLastBlockProcessed(height, uint256{});
+            const bool started{height + 1 >= 100};
+            for (const OutputType type : {OutputType::LEGACY, OutputType::P2SH_SEGWIT, OutputType::BECH32, OutputType::BECH32M, OutputType::PQ_LEGACY, OutputType::PQ_SEGWIT}) {
+                const bool active{started || type == OutputType::LEGACY || (type == OutputType::PQ_LEGACY && !pq_waits_too)};
+                BOOST_CHECK_EQUAL(wallet.IsOutputTypeActive(type), active);
+                const auto dest{wallet.GetNewDestination(type, "")};
+                BOOST_CHECK_EQUAL(dest.has_value(), active && (words || type != OutputType::BECH32M));
+                if (!active) BOOST_CHECK_EQUAL(util::ErrorString(dest).original, "Quantum Q, SegWit and Taproot addresses can be used from block 100 on. Before it, anyone could take the coins.");
+                // The change of coins on Q addresses needs new ones at any time, and only wallets with words have some for change
+                const bool has_change{type == OutputType::PQ_LEGACY ? words : active && (words || (type != OutputType::BECH32M && type != OutputType::PQ_SEGWIT))};
+                BOOST_CHECK_EQUAL(wallet.GetNewChangeDestination(type).has_value(), has_change);
+                // Change goes where it can go
+                wallet.m_default_address_type = type;
+                const OutputType change_type{wallet.TransactionChangeType(/*change_type=*/std::nullopt, {})};
+                BOOST_CHECK(wallet.IsOutputTypeActive(change_type));
+                if (type == OutputType::PQ_SEGWIT) BOOST_CHECK(change_type == (!words ? OutputType::LEGACY : started ? OutputType::PQ_SEGWIT : pq_waits_too ? OutputType::LEGACY : OutputType::PQ_LEGACY));
+                if (!active && type != OutputType::PQ_SEGWIT) BOOST_CHECK(change_type == OutputType::LEGACY);
+            }
+            wallet.m_default_address_type = OutputType::LEGACY;
+        }
+        // Once when they can be used, and once when they no longer can
+        BOOST_CHECK_EQUAL(notified, 2);
+    }
+}
+
+// Anyone could take the coins that are sent to a SegWit address before the rules of SegWit are in force
+BOOST_FIXTURE_TEST_CASE(addresses_before_segwit, SegwitStartSetup) { CheckAddressesBeforeStart(*this, /*pq_waits_too=*/false); }
+
+// On the main network the same applies to Q addresses, because older nodes do not check their signatures
+BOOST_FIXTURE_TEST_CASE(addresses_before_all_new_rules, NewAddressesStartSetup) { CheckAddressesBeforeStart(*this, /*pq_waits_too=*/true); }
+
 // blackcoin: verify unsupported kernel script types (e.g. P2SH, P2WSH) are
 // excluded from AvailableCoinsForStaking / SelectCoinsForStaking / GetStakeWeight
 // (including with a nonzero reserve balance) and rejected by optimizeutxoset().
 BOOST_FIXTURE_TEST_CASE(staking_supported_scripts_and_weight, TestChain100Setup)
 {
     const std::shared_ptr<CWallet> wallet = std::make_shared<CWallet>(m_node.chain.get(), "", CreateMockableWalletDatabase());
-    CTxDestination dest_p2sh, dest_p2pkh, dest_pq;
+    CTxDestination dest_p2sh, dest_p2pkh, dest_pq, dest_p2sh_segwit;
     const CKey p2pk_key{GenerateRandomKey()}, p2sh_key{GenerateRandomKey()};
     {
         LOCK(wallet->cs_wallet);
@@ -1079,9 +1136,16 @@ BOOST_FIXTURE_TEST_CASE(staking_supported_scripts_and_weight, TestChain100Setup)
         BOOST_REQUIRE(wallet->IsMine(dest_p2sh));
         dest_p2pkh = *Assert(wallet->GetNewDestination(OutputType::LEGACY, ""));
         dest_pq = *Assert(wallet->GetNewDestination(OutputType::PQ_LEGACY, ""));
+        dest_p2sh_segwit = *Assert(wallet->GetNewDestination(OutputType::P2SH_SEGWIT, ""));
+        BOOST_REQUIRE(std::holds_alternative<ScriptHash>(dest_p2sh_segwit));
     }
 
     BOOST_CHECK(!IsStakingSupportedScript(GetScriptForDestination(dest_p2sh)));
+    BOOST_CHECK(!IsStakingSupportedScript(GetScriptForDestination(dest_p2sh), wallet.get()));
+    // Only the wallet that has the key knows that this script address is one of SegWit
+    BOOST_CHECK(!IsStakingSupportedScript(GetScriptForDestination(dest_p2sh_segwit)));
+    BOOST_CHECK(IsStakingSupportedScript(GetScriptForDestination(dest_p2sh_segwit), wallet.get()));
+    BOOST_CHECK(!IsStakingSupportedScript(GetScriptForDestination(ScriptHash(uint160{})), wallet.get()));
     BOOST_CHECK(!IsStakingSupportedScript(GetScriptForDestination(WitnessV0ScriptHash(CScript() << OP_TRUE))));
     BOOST_CHECK(!IsStakingSupportedScript(GetScriptForMultisig(1, {coinbaseKey.GetPubKey()})));
     BOOST_CHECK(IsStakingSupportedScript(GetScriptForRawPubKey(coinbaseKey.GetPubKey())));
@@ -1089,13 +1153,14 @@ BOOST_FIXTURE_TEST_CASE(staking_supported_scripts_and_weight, TestChain100Setup)
     BOOST_CHECK(IsStakingSupportedScript(GetScriptForDestination(dest_pq)));
 
     // Fund wallet with 1 large unsupported P2SH UTXO (5000 KOT) and
-    // 3 supported UTXOs (1000 KOT each: P2PKH, P2PK, Q address).
+    // 4 supported UTXOs (1000 KOT each: P2PKH, P2PK, Q address, SegWit in P2SH).
     CMutableTransaction mtx;
     mtx.vin.push_back(CTxIn{m_coinbase_txns[0]->GetHash(), 0});
     mtx.vout.emplace_back(5000 * COIN, GetScriptForDestination(dest_p2sh));
     mtx.vout.emplace_back(1000 * COIN, GetScriptForDestination(dest_p2pkh));
     mtx.vout.emplace_back(1000 * COIN, GetScriptForRawPubKey(p2pk_key.GetPubKey()));
     mtx.vout.emplace_back(1000 * COIN, GetScriptForDestination(dest_pq));
+    mtx.vout.emplace_back(1000 * COIN, GetScriptForDestination(dest_p2sh_segwit));
     {
         FillableSigningProvider keystore;
         keystore.AddKey(coinbaseKey);
@@ -1124,36 +1189,36 @@ BOOST_FIXTURE_TEST_CASE(staking_supported_scripts_and_weight, TestChain100Setup)
         BOOST_REQUIRE_EQUAL(wallet->ScanForWalletTransactions(genesis_hash, /*start_height=*/0, /*max_height=*/{}, reserver, /*fUpdate=*/false, /*save_progress=*/false).status, CWallet::ScanResult::SUCCESS);
     }
 
-    // Only the 3 supported outputs must be eligible for staking and counted as weight.
+    // Only the 4 supported outputs must be eligible for staking and counted as weight.
     std::vector<std::pair<const CWalletTx*, unsigned int>> vCoins;
     {
         LOCK(wallet->cs_wallet);
         AvailableCoinsForStaking(*wallet, vCoins);
     }
-    BOOST_CHECK_EQUAL(vCoins.size(), 3U);
+    BOOST_CHECK_EQUAL(vCoins.size(), 4U);
     for (const auto& [wtx, n] : vCoins) {
-        BOOST_CHECK(IsStakingSupportedScript(wtx->tx->vout[n].scriptPubKey));
+        BOOST_CHECK(IsStakingSupportedScript(wtx->tx->vout[n].scriptPubKey, wallet.get()));
     }
-    BOOST_CHECK_EQUAL(GetStakeWeight(*wallet), static_cast<uint64_t>(3000 * COIN));
+    BOOST_CHECK_EQUAL(GetStakeWeight(*wallet), static_cast<uint64_t>(4000 * COIN));
 
-    // With a reserve balance (5500 KOT, target = 2500 KOT), the 5000 KOT P2SH UTXO
+    // With a reserve balance (5500 KOT, target = 3500 KOT), the 5000 KOT P2SH UTXO
     // must NOT satisfy the target and starve the supported coins.
     {
         LOCK(wallet->cs_wallet);
         wallet->m_reserve_balance = 5500 * COIN;
         std::set<std::pair<const CWalletTx*, unsigned int>> setCoins;
         CAmount nValueIn = 0;
-        CAmount nTarget = 2500 * COIN;
+        CAmount nTarget = 3500 * COIN;
         BOOST_REQUIRE(SelectCoinsForStaking(*wallet, nTarget, setCoins, nValueIn));
-        BOOST_CHECK_EQUAL(setCoins.size(), 3U);
-        BOOST_CHECK_EQUAL(nValueIn, 3000 * COIN);
+        BOOST_CHECK_EQUAL(setCoins.size(), 4U);
+        BOOST_CHECK_EQUAL(nValueIn, 4000 * COIN);
         for (const auto& [wtx, n] : setCoins) {
-            BOOST_CHECK(IsStakingSupportedScript(wtx->tx->vout[n].scriptPubKey));
+            BOOST_CHECK(IsStakingSupportedScript(wtx->tx->vout[n].scriptPubKey, wallet.get()));
         }
     }
-    BOOST_CHECK_EQUAL(GetStakeWeight(*wallet), static_cast<uint64_t>(3000 * COIN));
+    BOOST_CHECK_EQUAL(GetStakeWeight(*wallet), static_cast<uint64_t>(4000 * COIN));
 
-    // Lock the 3 supported coins so only the mature 5000 KOT P2SH UTXO remains unlocked;
+    // Lock the 4 supported coins so only the mature 5000 KOT P2SH UTXO remains unlocked;
     // stake weight must drop to 0 instead of falsely reporting weight.
     {
         LOCK(wallet->cs_wallet);
@@ -1204,7 +1269,7 @@ BOOST_FIXTURE_TEST_CASE(staking_supported_scripts_and_weight, TestChain100Setup)
 
 // blackcoin: verify shared GetOrCreateSignKey() strictly uses legacy PKHash,
 // untags stale non-PKHash SIGNKEY entries to RECEIVE, and reuses the key without burning keypool keys.
-BOOST_FIXTURE_TEST_CASE(signkey_shared_lookup_and_stale_cleanup, TestingSetup)
+BOOST_FIXTURE_TEST_CASE(signkey_shared_lookup_and_stale_cleanup, RegTestingSetup)
 {
     CWallet wallet(m_node.chain.get(), "", CreateMockableWalletDatabase());
     LOCK(wallet.cs_wallet);

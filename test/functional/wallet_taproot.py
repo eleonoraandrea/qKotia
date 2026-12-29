@@ -9,7 +9,6 @@ import uuid
 
 from decimal import Decimal
 from test_framework.address import output_key_to_p2tr
-from test_framework.blocktools import TAPROOT_ACTIVE
 from test_framework.key import H_POINT
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
@@ -195,8 +194,7 @@ class WalletTaprootTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
         self.setup_clean_chain = True
-        # Kotia: no chain has Taproot
-        self.extra_args = [['-keypool=100', '-staking=0', TAPROOT_ACTIVE]] * 2
+        self.extra_args = [['-keypool=100', '-staking=0']] * 2
         self.supports_cli = False
 
     def skip_test_if_missing_module(self):

@@ -32,6 +32,7 @@
 #include <wallet/crypter.h>
 #include <wallet/db.h>
 #include <wallet/mnemonic.h>
+#include <wallet/pqscriptpubkeyman.h>
 #include <wallet/scriptpubkeyman.h>
 #include <wallet/transaction.h>
 #include <wallet/types.h>
@@ -72,7 +73,6 @@ class Wallet;
 }
 namespace wallet {
 class CWallet;
-class PQScriptPubKeyMan;
 class WalletBatch;
 enum class DBErrors : int;
 } // namespace wallet
@@ -996,7 +996,14 @@ public:
     //! Returns all unique ScriptPubKeyMans
     std::set<ScriptPubKeyMan*> GetAllScriptPubKeyMans() const;
 
-    //! Get the ScriptPubKeyMan for the given OutputType and internal/external chain.
+    /** Whether coins sent to addresses of this type with the next block would be protected. The rules for all types but
+     *  the classic one start when most of the stakers have them. Before that, anyone could take the coins. */
+    bool IsOutputTypeActive(OutputType type) const;
+    //! Says why addresses of this type can not be used yet
+    util::Result<void> CheckOutputType(OutputType type) const;
+
+    //! Get the ScriptPubKeyMan for the given OutputType and internal/external chain, if its addresses can be used.
+    //! The one for the change of coins on Q addresses always can.
     ScriptPubKeyMan* GetScriptPubKeyMan(const OutputType& type, bool internal) const;
 
     //! Get all the ScriptPubKeyMans for a script
@@ -1037,13 +1044,8 @@ public:
         assert(m_last_block_processed_height >= 0);
         return m_last_block_processed;
     }
-    /** Set last block processed height, currently only use in unit test */
-    void SetLastBlockProcessed(int block_height, uint256 block_hash) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet)
-    {
-        AssertLockHeld(cs_wallet);
-        m_last_block_processed_height = block_height;
-        m_last_block_processed = block_hash;
-    };
+    /** Set the last processed block */
+    void SetLastBlockProcessed(int block_height, uint256 block_hash) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
 
     //! Connect the signals from ScriptPubKeyMans to the signals in CWallet
     void ConnectScriptPubKeyManNotifiers();

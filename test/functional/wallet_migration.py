@@ -135,7 +135,7 @@ class WalletMigrationTest(BitcoinTestFramework):
         # * BIP86 descriptors, P2TR, in the form of "86h/1h/0h/0/*" and "86h/1h/0h/1/*" (2 descriptors)
         # * A combo(PK) descriptor for the wallet master key.
         # So, should have a total of 11 descriptors on it.
-        assert_equal(len(basic0.listdescriptors()["descriptors"]), 9)
+        assert_equal(len(basic0.listdescriptors()["descriptors"]), 11)
 
         # Compare addresses info
         addr_info = basic0.getaddressinfo(addr)

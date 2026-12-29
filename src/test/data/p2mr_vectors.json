@@ -16,7 +16,7 @@
       ],
       "merkleRoot": "4d19592a7d9c617a76485821284bdbd5fb37e9669d6e1d65642eb1da5341830c",
       "scriptPubKey": "52204d19592a7d9c617a76485821284bdbd5fb37e9669d6e1d65642eb1da5341830c",
-      "addresses": {"main": "kot1zf5v4j2nan3sh5ajgtqsjsj7m6han06txn4hp6ety96ca556psvxqyahqne", "test": "tkot1zf5v4j2nan3sh5ajgtqsjsj7m6han06txn4hp6ety96ca556psvxq0jn7vv", "regtest": "kotrt1zf5v4j2nan3sh5ajgtqsjsj7m6han06txn4hp6ety96ca556psvxq78nsuu"}
+      "addresses": {"main": "qkot1zf5v4j2nan3sh5ajgtqsjsj7m6han06txn4hp6ety96ca556psvxqcnp2lq", "test": "tqkot1zf5v4j2nan3sh5ajgtqsjsj7m6han06txn4hp6ety96ca556psvxq8j4fct", "regtest": "qkotrt1zf5v4j2nan3sh5ajgtqsjsj7m6han06txn4hp6ety96ca556psvxqs2d2lp"}
     },
     {
       "comment": "two of three keys, a Schnorr key with an ML-DSA-44 key, one key",
@@ -27,7 +27,7 @@
       ],
       "merkleRoot": "bcb2191c48a3cdff57a966e4e6a3c030339128f07f36eaebbcae29b8f8a0a13e",
       "scriptPubKey": "5220bcb2191c48a3cdff57a966e4e6a3c030339128f07f36eaebbcae29b8f8a0a13e",
-      "addresses": {"main": "kot1zhjepj8zg50xl74afvmjwdg7qxqeez28s0umw46au4c5m379q5ylqp3alur", "test": "tkot1zhjepj8zg50xl74afvmjwdg7qxqeez28s0umw46au4c5m379q5ylq27eprk", "regtest": "kotrt1zhjepj8zg50xl74afvmjwdg7qxqeez28s0umw46au4c5m379q5ylqmte0nx"}
+      "addresses": {"main": "qkot1zhjepj8zg50xl74afvmjwdg7qxqeez28s0umw46au4c5m379q5ylqalt4s6", "test": "tqkot1zhjepj8zg50xl74afvmjwdg7qxqeez28s0umw46au4c5m379q5ylqz7lkh3", "regtest": "qkotrt1zhjepj8zg50xl74afvmjwdg7qxqeez28s0umw46au4c5m379q5ylq4x84sm"}
     },
     {
       "comment": "OP_CODESEPARATOR next to a leaf of an unknown version",
@@ -37,7 +37,7 @@
       ],
       "merkleRoot": "bf6135240e754dde650e89d7307054280f542477adff855ef150a3e71c3113b9",
       "scriptPubKey": "5220bf6135240e754dde650e89d7307054280f542477adff855ef150a3e71c3113b9",
-      "addresses": {"main": "kot1zhasn2fqww4xauegw38tnquz59q84gfrh4hlc2hh32z37w8p3zwusszew7s", "test": "tkot1zhasn2fqww4xauegw38tnquz59q84gfrh4hlc2hh32z37w8p3zwusmdasp9", "regtest": "kotrt1zhasn2fqww4xauegw38tnquz59q84gfrh4hlc2hh32z37w8p3zwus2ca734"}
+      "addresses": {"main": "qkot1zhasn2fqww4xauegw38tnquz59q84gfrh4hlc2hh32z37w8p3zwusvv0yjf", "test": "tqkot1zhasn2fqww4xauegw38tnquz59q84gfrh4hlc2hh32z37w8p3zwusndm84z", "regtest": "qkotrt1zhasn2fqww4xauegw38tnquz59q84gfrh4hlc2hh32z37w8p3zwusy4ryjg"}
     }
   ],
   "transactions": [

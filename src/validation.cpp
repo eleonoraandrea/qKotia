@@ -1066,6 +1066,16 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
             // Only the witness is missing, so the transaction itself may be fine.
             state.Invalid(TxValidationResult::TX_WITNESS_STRIPPED,
                     state.GetRejectReason(), state.GetDebugMessage());
+        } else if (state.GetResult() == TxValidationResult::TX_CONSENSUS) {
+            // Kotia: as long as blocks may break the rules of the new kinds of addresses, nodes without these
+            // rules pass on such a transaction in good faith. Do not punish them, or the network falls apart.
+            const CBlockIndex* tip{m_active_chainstate.m_chain.Tip()};
+            unsigned int flags{MANDATORY_SCRIPT_VERIFY_FLAGS};
+            if (!DeploymentActiveAfter(tip, m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_PQ)) flags &= ~SCRIPT_VERIFY_CHECKPQ;
+            if (!DeploymentActiveAfter(tip, m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_SEGWIT)) flags &= ~(SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_P2MR);
+            if (flags != MANDATORY_SCRIPT_VERIFY_FLAGS && CheckInputScripts(tx, state_dummy, m_view, flags, true, false, ws.m_precomputed_txdata, GetValidationCache())) {
+                state.Invalid(TxValidationResult::TX_NOT_STANDARD, state.GetRejectReason(), state.GetDebugMessage());
+            }
         }
         return false; // state filled in by CheckInputScripts
     }
@@ -2134,16 +2144,14 @@ private:
 public:
     explicit WarningBitsConditionChecker(const ChainstateManager& chainman, int bit) : m_chainman{chainman}, m_bit(bit) {}
 
-    int64_t BeginTime(const Consensus::Params& params) const override { return 0; }
+    // Kotia: nobody signalled anything before the start of the first deployment, so there is no need to look at older blocks
+    int64_t BeginTime(const Consensus::Params& params) const override { return std::max<int64_t>(0, params.vDeployments[Consensus::DEPLOYMENT_NEWADDRESSES].nStartTime); }
     int64_t EndTime(const Consensus::Params& params) const override { return std::numeric_limits<int64_t>::max(); }
     int Period(const Consensus::Params& params) const override { return params.nMinerConfirmationWindow; }
     int Threshold(const Consensus::Params& params) const override { return params.nRuleChangeActivationThreshold; }
 
     bool Condition(const CBlockIndex* pindex, const Consensus::Params& params) const override
     {
-        // Kotia: since proof of work is allowed again, this bit marks the mined blocks
-        if (((SCRYPT_POW_VERSION_BIT >> m_bit) & 1) != 0 && IsScryptReactivationEnabled(pindex->pprev, params)) return false;
-
         return pindex->nHeight >= params.MinBIP9WarningHeight &&
                ((pindex->nVersion & VERSIONBITS_TOP_MASK) == VERSIONBITS_TOP_BITS) &&
                ((pindex->nVersion >> m_bit) & 1) != 0 &&
@@ -2170,13 +2178,20 @@ static unsigned int GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     // Kotia: P2SH (BIP16), strict DER signatures (BIP66), low S and well-formed public
     // keys are required since block 1. So is CHECKSEQUENCEVERIFY (BIP112), but without
     // the sequence locks of BIP68: in older versions it shared a flag with the public
-    // key rule. The rule of the Q addresses has no start date either, no older block breaks it.
+    // key rule.
     uint32_t flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_LOW_S |
-                   SCRIPT_VERIFY_DERKEY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_CHECKPQ};
+                   SCRIPT_VERIFY_DERKEY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY};
 
     const auto it{consensusparams.script_flag_exceptions.find(*Assert(block_index.phashBlock))};
     if (it != consensusparams.script_flag_exceptions.end()) {
         flags = it->second;
+    }
+
+    // Enforce the signatures of the Q addresses. qKotia 2.0.27 does this in all blocks,
+    // other versions never do. Before most of the stakers have the rule, a block that
+    // breaks it would only split the chain, and the coins would be gone all the same.
+    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_PQ)) {
+        flags |= SCRIPT_VERIFY_CHECKPQ;
     }
 
     // Enforce WITNESS rules whenever P2SH is in effect (and the segwit
@@ -2758,6 +2773,8 @@ void Chainstate::UpdateTip(const CBlockIndex* pindexNew)
         g_best_block = pindexNew->GetBlockHash();
         g_best_block_cv.notify_all();
     }
+
+    m_chainman.UpdateNewAddresses(*pindexNew, /*count=*/!m_chainman.IsInitialBlockDownload());
 
     std::vector<bilingual_str> warning_messages;
     if (!m_chainman.IsInitialBlockDownload()) {
@@ -4656,6 +4673,7 @@ bool Chainstate::LoadChainTip()
     PruneBlockIndexCandidates();
 
     tip = m_chain.Tip();
+    m_chainman.UpdateNewAddresses(*tip, /*count=*/true); // the active chain comes last if there are two
     LogPrintf("Loaded best chain: hashBestChain=%s height=%d date=%s progress=%f\n",
               tip->GetBlockHash().ToString(),
               m_chain.Height(),
@@ -4916,7 +4934,7 @@ bool Chainstate::NeedsRedownload() const
 {
     AssertLockHeld(cs_main);
 
-    // At and above m_params.SegwitHeight, segwit consensus rules must be validated
+    // At and above the activation height, segwit consensus rules must be validated
     CBlockIndex* block{m_chain.Tip()};
 
     while (block != nullptr && DeploymentActiveAt(*block, m_chainman, Consensus::DEPLOYMENT_SEGWIT)) {
@@ -6262,6 +6280,30 @@ ChainstateManager::~ChainstateManager()
     LOCK(::cs_main);
 
     m_versionbitscache.Clear();
+}
+
+void ChainstateManager::UpdateNewAddresses(const CBlockIndex& tip, const bool count)
+{
+    AssertLockHeld(::cs_main);
+    const Consensus::Params& params{GetConsensus()};
+    const ThresholdState state{m_versionbitscache.State(&tip, params, Consensus::DEPLOYMENT_NEWADDRESSES)};
+    m_new_addresses_count = count && state == ThresholdState::STARTED ? VersionBitsCache::Statistics(&tip, params, Consensus::DEPLOYMENT_NEWADDRESSES).count : -1;
+    // After the start the height stays the same. Looking for it again takes longer with every period.
+    if (state == ThresholdState::ACTIVE && m_new_addresses_height <= tip.nHeight + 1) return;
+    m_new_addresses_height = m_versionbitscache.ActivationHeight(&tip, params, Consensus::DEPLOYMENT_NEWADDRESSES).value_or(std::numeric_limits<int>::max());
+}
+
+std::optional<int> ChainstateManager::ActivationHeight(const Consensus::BuriedDeployment dep) const
+{
+    int height{GetConsensus().DeploymentHeight(dep)};
+    if (Consensus::Params::IsNewAddressRule(dep)) height = std::min(height, m_new_addresses_height.load());
+    return height == std::numeric_limits<int>::max() ? std::nullopt : std::optional{height};
+}
+
+std::optional<int> ChainstateManager::NewAddressesCount() const
+{
+    const int count{m_new_addresses_count};
+    return count < 0 ? std::nullopt : std::optional{count};
 }
 
 bool ChainstateManager::DetectSnapshotChainstate()

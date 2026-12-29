@@ -19,7 +19,8 @@ PUBKEY_ADDRESS = 46
 SCRIPT_ADDRESS = 45
 Q_ADDRESS = 58
 HASH = bytes.fromhex("751e76e8199196d454941c45d1b3a323f1433bd6")
-NO_SEGWIT = "SegWit (Bech32) addresses are not in use on this chain. Anyone could take coins sent to them."
+# 2027-01-01 00:00:00 UTC
+START_TIME = 1798761600
 
 
 def address_with(start: str) -> str:
@@ -85,16 +86,34 @@ class ValidateAddressMainTest(BitcoinTestFramework):
         self.check_invalid("kotia:qq2zhf736hzf7qdfs0u2ajep87wvwpm3gu5uspt2nq", "Invalid length, character or checksum of the address after \"kotia:\"")
 
     def test_segwit(self):
-        # The main chain has no SegWit
-        for version, program in ((0, HASH), (0, bytes(32)), (1, bytes([0x79]) * 32), (2, bytes([0x42]) * 32), (3, bytes([0x42]) * 32), (16, bytes(2))):
-            address = encode_segwit_address("kot", version, program)
-            self.check_invalid(address, NO_SEGWIT)
-            self.check_invalid(address.upper(), NO_SEGWIT)
+        for version, program, script in (
+            (0, HASH, "0014"),
+            (0, bytes(32), "0020"),
+            (1, bytes([0x79]) * 32, "5120"),
+            (2, bytes([0x42]) * 32, "5220"),
+        ):
+            prefix, other = ("qkot", "kot") if version == 2 else ("kot", "qkot")
+            address = encode_segwit_address(prefix, version, program)
+            for spelling in (address, address.upper()):
+                info = self.check_valid(spelling, script + program.hex())
+                assert_equal((info["address"], info["iswitness"], info["witness_version"], info["witness_program"]), (address, True, version, program.hex()))
+            self.check_invalid(encode_segwit_address(other, version, program), f"Invalid prefix for a Segwit (Bech32) address of version {version} (expected {prefix}, got {other}).")
+        for version, program in ((3, bytes([0x42]) * 32), (16, bytes(2))):
+            self.check_invalid(encode_segwit_address("kot", version, program), f"Unsupported Bech32 witness version {version} (only v0, v1 and v2 are known)")
+
+        # Nobody can use them yet. The staked blocks decide when that changes.
+        deployments = self.nodes[0].getdeploymentinfo()["deployments"]
+        for name in ("segwit", "taproot", "pq"):
+            assert_equal(deployments[name], {"type": "newaddresses", "active": False})
+        start = deployments["newaddresses"]
+        assert_equal((start["active"], start["bip9"]["status"], start["bip9"]["start_time"]), (False, "defined", START_TIME))
+        assert_equal(start["bip9"]["timeout"], 0x7fffffffffffffff)
+
         self.check_invalid(bech32_encode(Encoding.BECH32, "kot", []), "Empty Bech32 data section")
         address = encode_segwit_address("kot", 0, HASH)
         self.check_invalid(address[:-1] + ("q" if address[-1] != "q" else "p"), "Invalid Bech32 checksum", [len(address) - 1])
         self.check_invalid(encode_segwit_address("tkot", 0, HASH), "Invalid or unsupported Segwit (Bech32) or Base58 encoding.")
-        # What spends such an output still has a name
+        self.check_invalid(encode_segwit_address("tqkot", 2, bytes(32)), "Invalid or unsupported Segwit (Bech32) or Base58 encoding.")
         info = self.nodes[0].decodescript("0014" + HASH.hex())
         assert_equal((info["type"], info["address"]), ("witness_v0_keyhash", address))
 

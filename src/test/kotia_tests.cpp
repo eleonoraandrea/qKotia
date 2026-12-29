@@ -11,6 +11,7 @@
 #include <consensus/merkle.h>
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
+#include <deploymentstatus.h>
 #include <hash.h>
 #include <key.h>
 #include <node/miner.h>
@@ -30,6 +31,7 @@
 #include <util/time.h>
 #include <validation.h>
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -438,14 +440,35 @@ BOOST_AUTO_TEST_CASE(script_rules_since_the_first_block)
     }
 }
 
-// A coin of a SegWit address could be taken by anyone on the main chain, because no block checks its witness
-BOOST_AUTO_TEST_CASE(segwit_only_on_test_networks)
+// Anyone can take the coins of the new kinds of addresses as long as the blocks do not have to follow their rules
+BOOST_AUTO_TEST_CASE(new_addresses_start_together)
 {
     for (const ChainType chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::REGTEST}) {
         const auto params{CreateChainParams(*m_node.args, chain)};
-        BOOST_CHECK_EQUAL(params->GetConsensus().HasSegwit(), chain != ChainType::MAIN);
-        BOOST_CHECK(!params->GetConsensus().HasTaproot());
+        const Consensus::Params& consensus{params->GetConsensus()};
+        const int height{chain == ChainType::MAIN ? std::numeric_limits<int>::max() : chain == ChainType::TESTNET ? 1 : 0};
+        for (const auto dep : {Consensus::DEPLOYMENT_SEGWIT, Consensus::DEPLOYMENT_TAPROOT, Consensus::DEPLOYMENT_PQ}) {
+            BOOST_CHECK_EQUAL(consensus.DeploymentHeight(dep), height);
+            BOOST_CHECK(DeploymentEnabled(consensus, dep));
+        }
+        BOOST_CHECK(consensus.HasSegwit());
+        BOOST_CHECK(!DeploymentEnabled(consensus, Consensus::DEPLOYMENT_CSV));
+        // The stakers of the main network decide
+        BOOST_CHECK_EQUAL(DeploymentEnabled(consensus, Consensus::DEPLOYMENT_NEWADDRESSES), chain == ChainType::MAIN);
     }
+    // 750 of 1000 blocks, then ten times 1000 blocks for the others
+    const Consensus::Params& consensus{Params().GetConsensus()};
+    BOOST_CHECK_EQUAL(consensus.nRuleChangeActivationThreshold, 750U);
+    BOOST_CHECK_EQUAL(consensus.nMinerConfirmationWindow, 1000U);
+    BOOST_CHECK_EQUAL(consensus.nLockedInPeriods, 10);
+    const auto& deployment{consensus.vDeployments[Consensus::DEPLOYMENT_NEWADDRESSES]};
+    BOOST_CHECK_EQUAL(deployment.bit, 3);
+    BOOST_CHECK_EQUAL(deployment.nStartTime, 1798761600); // 2027-01-01 00:00:00 UTC
+    BOOST_CHECK_EQUAL(deployment.nTimeout, Consensus::BIP9Deployment::NO_TIMEOUT);
+    BOOST_CHECK_EQUAL(deployment.min_activation_height, 0);
+
+    // Until then nothing changes in a block
+    BOOST_CHECK(!m_node.chainman->ActivationHeight(Consensus::DEPLOYMENT_SEGWIT));
     CBlock block{ReadBlock(STAKED_BLOCK)};
     const CBlock before{block};
     m_node.chainman->GenerateCoinbaseCommitment(block, WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Tip()));

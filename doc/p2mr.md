@@ -9,30 +9,56 @@ It follows version 0.13.0 of [BIP 360][] (*Pay-to-Merkle-Root*), and with it lar
 [BIP 342][]. [What is different](#differences-from-the-bips) is listed at the end. Where this document says nothing,
 these BIPs apply.
 
-## Status
+## Start
 
-SegWit (witness versions 0 and 2) has one activation height. In a block at this height or above both rules are in force.
+All new kinds of addresses start with the same block: those of the witness versions 0, 1 (Taproot) and 2 (this one), and
+the addresses that start with `Q`. In this block and all later ones their rules are in force.
 
-| Chain | Height |
+| Chain | First block |
 |---|---|
-| Main | **not active** |
+| Main | the stakers decide |
 | Testnet | 1 |
-| Regtest | 0 (`-testactivationheight=segwit@N` changes it) |
+| Regtest | 0 (`-testactivationheight=segwit@N` and `pq@N` change it, `-vbparams=newaddresses:0:9223372036854775807` lets the blocks decide) |
 
-On the main chain nobody checks the witness of an input today, so **anyone could take coins that somebody sends to such
-an address there**. The program neither creates nor accepts such addresses on a chain without SegWit. To activate the
-rule on the main chain is a decision of the project. It needs a height, and all nodes, pools and wallets have to know it
-before that.
+As long as most blocks come from nodes that do not know the rules, **anyone can take coins that somebody sends to such an
+address**. (qKotia 2.0.27 has the rule for `Q...` addresses, but the versions before it do not.) That is why the main chain
+waits until most of the stakers have a version with all the rules:
 
-Taproot (witness version 1) is not in use on any chain. Its key path would be open to a quantum computer.
+- A node that has them sets bit 3 in the version of its blocks (name of the deployment: `newaddresses`).
+- Whenever the height of the next block is a multiple of 1000, the last 1000 **staked** blocks are looked at. If 750 of
+  them or more have the bit, it is decided. Counting starts at the first of these heights where the median time of the last
+  blocks has reached 2027-01-01 00:00 UTC.
+- Mined blocks (bit 27) do not count. A staked block weighs thousands of times as much as a mined one when two chains
+  compete, so only the stakers can enforce the rules.
+- The start is 10,000 blocks later, after about a week. This is the time for everybody else to update, and nothing can stop
+  it any more.
+
+`getdeploymentinfo` shows how far it is, and so do the wallet and the *Receive* page. Before the start, the wallet gives out
+no such address and pays to none, and nodes do not relay payments to addresses of SegWit. Coins that an older version has put
+on `Q...` addresses can be spent and can stake all the same, and their change stays on `Q...` addresses.
+
+**Everybody who stakes needs a new version before the start.** Blocks that an older version stakes after it are lost: the
+nodes with the new rules can not get them from it, because it does not have the witnesses that belong to a block. To send
+and to receive coins, older versions can still be used.
+
+Versions 0 and 1 have secp256k1 keys, so a quantum computer could take their coins. An address of Taproot even contains the
+public key. Only version 2 is protected, as long as its scripts have ML-DSA-44 keys.
 
 ## Output and address
 
     OP_2 <32 bytes: Merkle root>          5220...
 
-A Bech32m address ([BIP 350][]) with version 2, so it starts with `kot1z` on the main chain, `tkot1z` on the testnet and
-`kotrt1z` on regtest. A program of version 2 with another size than 32 bytes has no rule yet, and neither has an output
-of version 2 inside of P2SH. The wallet does not send to either of them.
+A Bech32m address ([BIP 350][]) with version 2 and a prefix of its own, so everybody sees that it is a Q address:
+
+| Chain | Version 2 | Versions 0 and 1 |
+|---|---|---|
+| Main | `qkot1z...` | `kot1q...`, `kot1p...` |
+| Testnet | `tqkot1z...` | `tkot1q...`, `tkot1p...` |
+| Regtest | `qkotrt1z...` | `kotrt1q...`, `kotrt1p...` |
+
+A program has to refuse version 2 with the prefix of the others, and the others with this one. A program of version 2 with
+another size than 32 bytes has no rule yet, and neither has an output of version 2 inside of P2SH. The wallet does not send
+to either of them.
 
 ## Spending
 
@@ -136,7 +162,12 @@ The message, all numbers in little endian:
 | 1 | `0x00` | |
 | 4 | position of the last `OP_CODESEPARATOR` that was executed, `0xffffffff` if there was none | |
 
-Witness version 0 has the hash of [BIP 143][], with the time of the transaction (4 bytes) after its version.
+The other witness versions sign the time as well, or anybody could change it, and with it the id of a payment on its way:
+
+- Version 0 has the hash of [BIP 143][], with the time of the transaction (4 bytes) after its version.
+- Version 1 has the hashes of BIP 341 and BIP 342, with the time (4 bytes) after the version of the transaction and the tag
+  `KotiaTapSighash` instead of `TapSighash`. Everything else is as in the BIPs: `TapLeaf`, `TapBranch` and `TapTweak`,
+  the scripts, their limit of 520 bytes for each element, and keys of 33 bytes, which have no rule there.
 
 ## Transactions and blocks
 
@@ -159,8 +190,8 @@ Witness version 0 has the hash of [BIP 143][], with the time of the transaction 
 
 With these rules a block with SegWit is a valid block for programs that do not know it: they see an output that anyone
 could spend, and it is spent. The other way round, a node that knows SegWit needs at least one peer that knows it too:
-from the activation on it asks only peers with the service `NODE_WITNESS` for blocks, because the others send them without
-the witnesses.
+from the start on it asks only peers with the service `NODE_WITNESS` for blocks, because the others send them without the
+witnesses. As soon as the start is certain, it looks for such peers.
 
 ## Staking
 
@@ -171,7 +202,7 @@ this output, so nobody can put in another key and make another block with the sa
 
 ## Relay
 
-Not a part of the rule. Nodes relay and mine an output of this kind on a chain with SegWit, and an input only if
+Not a part of the rule. After the start, nodes relay and mine an output of this kind, and an input only if
 
 - it has no annex and its leaf version is `0xc0`,
 - every element for the script has at most 80 bytes, or it has 3732 or 3733 bytes,
@@ -181,12 +212,10 @@ An output below 0.0003081 KOT is dust: to spend it would cost more.
 
 ## Wallet and commands
 
-- `getnewpqaddress "label" "q-segwit"` gives an address with one ML-DSA-44 key, the *Receive* page has it as *Quantum Q
-  (SegWit)*. Without the second argument it is a Q address.
+- `getnewpqaddress "label" "q-segwit"` gives an address with one ML-DSA-44 key, and so does *Quantum Q (qkot1z...)* on the
+  *Receive* page. Without the second argument it is an address that starts with Q.
 - In a wallet with 12 words, both types of addresses have keys of their own: `m/204'/10'/0'/0'/i'` those that start with Q
-  and `m/360'/10'/0'/0'/i'` these (with `1'` instead of `10'` on test chains, and `1'` instead of the last `0'` for change).
-  The private key of the last step is the 32-byte seed of ML-DSA-44. All steps are hardened, because an ECDSA public key
-  that others know would tell a quantum computer all keys below it.
+  and `m/360'/10'/0'/0'/i'` these. [mnemonic.md](mnemonic.md) has all paths, and values to check another program with.
 - In a legacy wallet, every ML-DSA-44 key has both addresses, and the wallet finds coins on both of them.
 - The descriptor of such an address is `mr(pqk(<public key in hex>))`, see [descriptors.md](descriptors.md). A
   descriptor wallet without private keys can watch the address with it.
@@ -202,7 +231,9 @@ An output below 0.0003081 KOT is dust: to spend it would cost more.
 | Elements of the initial stack | up to 520 bytes | up to 3733 bytes, but no copies and no hashes of more than 520 |
 | Budget per signature | 50 | 50, for ML-DSA-44 2000 |
 | Commitment of a staked block | - | in the scriptSig of its coinbase |
-| Witness version 1 | Taproot | not in use |
+| Witness version 1 | Taproot, tag `TapSighash`, no time | Taproot, tag `KotiaTapSighash`, with the time of the transaction |
+| Start of Taproot | a height of its own | the height of SegWit |
+| Prefix of the address of version 2 | the one of all versions | its own |
 
 ## Test vectors
 

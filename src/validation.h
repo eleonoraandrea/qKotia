@@ -968,6 +968,13 @@ private:
 
     std::array<ThresholdConditionCache, VERSIONBITS_NUM_BITS> m_warningcache GUARDED_BY(::cs_main);
 
+    /** The first block of the active chain for which DEPLOYMENT_NEWADDRESSES is active, the largest number as long as it is not certain. */
+    std::atomic<int> m_new_addresses_height{std::numeric_limits<int>::max()};
+    /** How many of the last blocks that count signalled for it, or -1 if there is nothing to count or nobody has counted yet. */
+    std::atomic<int> m_new_addresses_count{-1};
+    //! Finds out both for a new tip of the active chain. Counting takes too long for the many blocks of a sync, and nobody needs it then.
+    void UpdateNewAddresses(const CBlockIndex& tip, bool count) EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+
     //! Return true if a chainstate is considered usable.
     //!
     //! This is false when a background validation chainstate has completed its
@@ -1167,6 +1174,13 @@ public:
      * Track versionbit status
      */
     mutable VersionBitsCache m_versionbitscache;
+
+    /** The height of the first block for which a deployment is active on the active chain, as soon as it is certain. Does
+     *  not need cs_main, so that wallets, windows and network connections can ask at any time. */
+    std::optional<int> ActivationHeight(Consensus::BuriedDeployment dep) const;
+    /** How many of the last nMinerConfirmationWindow blocks that count signalled for DEPLOYMENT_NEWADDRESSES. Nothing after
+     *  its start is certain, and before the chain is up to date. */
+    std::optional<int> NewAddressesCount() const;
 
     //! @returns true if a snapshot-based chainstate is in use. Also implies
     //!          that a background validation chainstate is also in use.

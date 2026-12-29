@@ -20,6 +20,12 @@
 static constexpr std::size_t BECH32_WITNESS_PROG_MAX_LEN = 40;
 
 namespace {
+/** What the address of a witness program starts with */
+const std::string& WitnessHRP(const CChainParams& params, unsigned int version)
+{
+    return version == 2 ? params.P2MRHRP() : params.Bech32HRP();
+}
+
 class DestinationEncoder
 {
 private:
@@ -78,7 +84,7 @@ public:
         std::vector<unsigned char> data = {2};
         data.reserve(53);
         ConvertBits<8, 5, true>([&](unsigned char c) { data.push_back(c); }, merkle_root.begin(), merkle_root.end());
-        return bech32::Encode(bech32::Encoding::BECH32M, m_params.Bech32HRP(), data);
+        return bech32::Encode(bech32::Encoding::BECH32M, WitnessHRP(m_params, 2), data);
     }
 
     // blackcoin: intentionally kept intact for displaying historical/on-chain unknown-witness
@@ -94,7 +100,7 @@ public:
         std::vector<unsigned char> data = {(unsigned char)id.GetWitnessVersion()};
         data.reserve(1 + (program.size() * 8 + 4) / 5);
         ConvertBits<8, 5, true>([&](unsigned char c) { data.push_back(c); }, program.begin(), program.end());
-        return bech32::Encode(bech32::Encoding::BECH32M, m_params.Bech32HRP(), data);
+        return bech32::Encode(bech32::Encoding::BECH32M, WitnessHRP(m_params, id.GetWitnessVersion()), data);
     }
 
     std::string operator()(const CNoDestination& no) const { return {}; }
@@ -118,10 +124,11 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
     }
 
     // Note this will be false if it is a valid Bech32 address for a different network
-    bool is_bech32 = (ToLower(str.substr(0, params.Bech32HRP().size())) == params.Bech32HRP());
+    bool is_bech32 = (ToLower(str.substr(0, params.Bech32HRP().size())) == params.Bech32HRP()) ||
+                     (ToLower(str.substr(0, params.P2MRHRP().size())) == params.P2MRHRP());
 
-    // Kotia: P2PKH addresses (46) can start with "Kot" or "KoT", and P2SH addresses of
-    // the testnet (65) with "TKot" or "TKoT", which is the Bech32 HRP in another case
+    // Kotia: Base58 addresses can start like a Bech32 HRP in another case, such as "Kot" and "KoT"
+    // on the main chain or "TKot", "TQkot" and "Tqkot" on the testnet
     // (compare CoinBlack/blackcoin-more#55). Let a valid Base58Check
     // address take precedence (matching Qtum); valid Bech32/Bech32m addresses
     // cannot pass DecodeBase58Check(..., 21).
@@ -181,8 +188,8 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
             return CNoDestination();
         }
         // Bech32 decoding
-        if (dec.hrp != params.Bech32HRP()) {
-            error_str = strprintf("Invalid or unsupported prefix for Segwit (Bech32) address (expected %s, got %s).", params.Bech32HRP(), dec.hrp);
+        if (dec.hrp != params.Bech32HRP() && dec.hrp != params.P2MRHRP()) {
+            error_str = strprintf("Invalid or unsupported prefix for Segwit (Bech32) address (expected %s or %s, got %s).", params.Bech32HRP(), params.P2MRHRP(), dec.hrp);
             return CNoDestination();
         }
         if (!params.GetConsensus().HasSegwit()) {
@@ -190,8 +197,8 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
             return CNoDestination();
         }
         int version = dec.data[0]; // The first 5 bit symbol is the witness version (0-16)
-        if (version == 1 && !params.GetConsensus().HasTaproot()) {
-            error_str = "Taproot (Bech32m) addresses are not in use on this chain. Anyone could take coins sent to them.";
+        if (dec.hrp != WitnessHRP(params, version)) {
+            error_str = strprintf("Invalid prefix for a Segwit (Bech32) address of version %d (expected %s, got %s).", version, WitnessHRP(params, version), dec.hrp);
             return CNoDestination();
         }
         if (version == 0 && dec.encoding != bech32::Encoding::BECH32) {

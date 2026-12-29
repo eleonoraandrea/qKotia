@@ -14,7 +14,7 @@ import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '../../test/functional'))
 
 from test_framework.address import base58_to_byte, byte_to_base58, b58chars  # noqa: E402
-from test_framework.script import OP_0, OP_1, OP_DUP, OP_EQUAL, OP_EQUALVERIFY, OP_HASH160, OP_CHECKSIG, OP_NOP4  # noqa: E402
+from test_framework.script import OP_0, OP_1, OP_2, OP_DUP, OP_EQUAL, OP_EQUALVERIFY, OP_HASH160, OP_CHECKSIG, OP_NOP4  # noqa: E402
 from test_framework.segwit_addr import bech32_encode, decode_segwit_address, convertbits, CHARSET, Encoding  # noqa: E402
 
 # key types
@@ -38,6 +38,7 @@ script_suffix = (OP_EQUAL,)
 p2wpkh_prefix = (OP_0, 20)
 p2wsh_prefix = (OP_0, 32)
 p2tr_prefix = (OP_1, 32)
+p2mr_prefix = (OP_2, 32)
 pq_prefix = (20,)
 pq_suffix = (OP_NOP4,)
 
@@ -68,17 +69,20 @@ bech32_templates = [
   ('kot',    0, 20, (False, 'main',    None, True), Encoding.BECH32,  p2wpkh_prefix),
   ('kot',    0, 32, (False, 'main',    None, True), Encoding.BECH32,  p2wsh_prefix),
   ('kot',    1, 32, (False, 'main',    None, True), Encoding.BECH32M, p2tr_prefix),
+  ('qkot',   2, 32, (False, 'main',    None, True), Encoding.BECH32M, p2mr_prefix),
   ('tkot',   0, 20, (False, 'test',    None, True), Encoding.BECH32,  p2wpkh_prefix),
   ('tkot',   0, 32, (False, 'test',    None, True), Encoding.BECH32,  p2wsh_prefix),
   ('tkot',   1, 32, (False, 'test',    None, True), Encoding.BECH32M, p2tr_prefix),
+  ('tqkot',  2, 32, (False, 'test',    None, True), Encoding.BECH32M, p2mr_prefix),
   ('kotrt',  0, 20, (False, 'regtest', None, True), Encoding.BECH32,  p2wpkh_prefix),
   ('kotrt',  0, 32, (False, 'regtest', None, True), Encoding.BECH32,  p2wsh_prefix),
   ('kotrt',  1, 32, (False, 'regtest', None, True), Encoding.BECH32M, p2tr_prefix),
+  ('qkotrt', 2, 32, (False, 'regtest', None, True), Encoding.BECH32M, p2mr_prefix),
 ]
 # templates for invalid bech32 sequences
 bech32_ng_templates = [
   # hrp, version, witprog_size, encoding, invalid_bech32, invalid_checksum, invalid_char
-  ('kot',    2,  2, Encoding.BECH32M, False, False, False), # a version without rules
+  ('kot',    4,  2, Encoding.BECH32M, False, False, False), # a version without rules
   ('tkot',   3, 16, Encoding.BECH32M, False, False, False), # a version without rules
   ('kotrt', 16, 40, Encoding.BECH32M, False, False, False), # a version without rules
   ('kto',    0, 20, Encoding.BECH32,  False, False, False),
@@ -97,6 +101,15 @@ bech32_ng_templates = [
   ('kot',    1, 32, Encoding.BECH32,  False, False, False),
   ('tkot',   2, 16, Encoding.BECH32,  False, False, False),
   ('kotrt', 16, 20, Encoding.BECH32,  False, False, False),
+  # version 2 and the others have each their own hrp
+  ('kot',    2, 32, Encoding.BECH32M, False, False, False),
+  ('tkot',   2, 32, Encoding.BECH32M, False, False, False),
+  ('qkot',   1, 32, Encoding.BECH32M, False, False, False),
+  ('tqkot',  0, 20, Encoding.BECH32,  False, False, False),
+  ('qkotrt', 3, 32, Encoding.BECH32M, False, False, False),
+  ('qkot',   2, 20, Encoding.BECH32M, False, False, False),
+  ('tqkot',  2, 32, Encoding.BECH32,  False, False, False),
+  ('qkotrt', 2, 32, Encoding.BECH32M, False, True,  False),
 ]
 
 def is_valid(v):
@@ -118,11 +131,8 @@ def is_valid(v):
 
 def is_valid_bech32(v):
     '''Check vector v for bech32 validity'''
-    for hrp in ['kot', 'tkot', 'kotrt']:
-        version, program = decode_segwit_address(hrp, v)
-        if (version == 0 and len(program) in (20, 32)) or (version == 1 and len(program) == 32):
-            return True
-    return False
+    return any(decode_segwit_address(hrp, v)[0] == version and len(decode_segwit_address(hrp, v)[1]) == size
+               for hrp, version, size, *_ in bech32_templates)
 
 def gen_valid_base58_vector(template):
     '''Generate valid base58 vector'''

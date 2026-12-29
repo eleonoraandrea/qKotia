@@ -14,7 +14,7 @@ const struct VBDeploymentInfo VersionBitsDeploymentInfo[Consensus::MAX_VERSION_B
         /*.gbt_force =*/ true,
     },
     {
-        /*.name =*/ "taproot",
+        /*.name =*/ "newaddresses",
         /*.gbt_force =*/ true,
     },
 };
@@ -27,14 +27,22 @@ std::string DeploymentName(Consensus::BuriedDeployment dep)
         return "csv";
     case Consensus::DEPLOYMENT_SEGWIT:
         return "segwit";
+    case Consensus::DEPLOYMENT_TAPROOT:
+        return "taproot";
+    case Consensus::DEPLOYMENT_PQ:
+        return "pq";
     } // no default case, so the compiler can warn about missing cases
     return "";
 }
 
 std::optional<Consensus::BuriedDeployment> GetBuriedDeployment(const std::string_view name)
 {
+    // Taproot has no height of its own
     if (name == "segwit") {
         return Consensus::BuriedDeployment::DEPLOYMENT_SEGWIT;
+    }
+    if (name == "pq") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_PQ;
     }
     if (name == "csv") {
         return Consensus::BuriedDeployment::DEPLOYMENT_CSV;

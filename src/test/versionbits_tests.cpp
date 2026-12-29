@@ -5,10 +5,16 @@
 #include <chain.h>
 #include <chainparams.h>
 #include <consensus/params.h>
+#include <deploymentstatus.h>
+#include <pow.h>
 #include <test/util/random.h>
 #include <test/util/setup_common.h>
 #include <util/chaintype.h>
 #include <versionbits.h>
+
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include <boost/test/unit_test.hpp>
 
@@ -118,6 +124,8 @@ public:
         }
         return *this;
     }
+
+    VersionBitsTester& MineMore(unsigned int count, int32_t nTime, int32_t nVersion) { return Mine(vpblock.size() + count, nTime, nVersion); }
 
     VersionBitsTester& TestStateSinceHeight(int height)
     {
@@ -325,14 +333,18 @@ static void check_computeblockversion(VersionBitsCache& versionbitscache, const 
             lastBlock = firstChain.Mine(params.nMinerConfirmationWindow + i, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
             BOOST_CHECK_EQUAL(versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit), 0);
         }
-        // Now mine 5 more blocks at the start time -- MTP should not have passed yet, so
-        // CBV should still not yet set the bit.
+        // Now mine 5 more blocks at the start time -- the median of the last 11 blocks should not have
+        // passed yet, so CBV should still not yet set the bit.
+        // Blackcoin: since ProtocolV2 the time of the block itself counts, see CBlockIndex::GetMedianTimePast(),
+        // so one block is enough. But only the last one of a period decides.
         nTime = nStartTime;
+        const bool own_time{Params().GetConsensus().IsProtocolV2(nStartTime)};
         for (uint32_t i = params.nMinerConfirmationWindow - 4; i <= params.nMinerConfirmationWindow; i++) {
             lastBlock = firstChain.Mine(params.nMinerConfirmationWindow + i, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
-            BOOST_CHECK_EQUAL(versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit), 0);
+            const bool started{own_time && i == params.nMinerConfirmationWindow};
+            BOOST_CHECK_EQUAL((versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit)) != 0, started);
         }
-        // Next we will advance to the next period and transition to STARTED,
+        // Next we will advance to the next period and transition to STARTED at the latest,
     }
 
     lastBlock = firstChain.Mine(params.nMinerConfirmationWindow * 3, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
@@ -395,11 +407,12 @@ static void check_computeblockversion(VersionBitsCache& versionbitscache, const 
     // We keep setting the bit for one more period though, until activation.
     BOOST_CHECK((versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit)) != 0);
 
-    // Now check that we keep mining the block until the end of this period, and
-    // then stop at the beginning of the next period.
-    lastBlock = secondChain.Mine((params.nMinerConfirmationWindow * 3) - 1, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
+    // Now check that we keep mining the block until the end of the periods for
+    // which it stays locked in, and then stop at the beginning of the next period.
+    const uint32_t periods_until_active{2U + params.nLockedInPeriods};
+    lastBlock = secondChain.Mine((params.nMinerConfirmationWindow * periods_until_active) - 1, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
     BOOST_CHECK((versionbitscache.ComputeBlockVersion(lastBlock, params) & (1 << bit)) != 0);
-    lastBlock = secondChain.Mine(params.nMinerConfirmationWindow * 3, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
+    lastBlock = secondChain.Mine(params.nMinerConfirmationWindow * periods_until_active, nTime, VERSIONBITS_LAST_OLD_BLOCK_VERSION).Tip();
 
     if (lastBlock->nHeight + 1 < min_activation_height) {
         // check signalling continues while min_activation_height is not reached
@@ -454,6 +467,154 @@ BOOST_AUTO_TEST_CASE(versionbits_computeblockversion)
         const auto chainParams = CreateChainParams(args, ChainType::REGTEST);
         check_computeblockversion(vbcache, chainParams->GetConsensus(), Consensus::DEPLOYMENT_TESTDUMMY);
     }
+}
+
+namespace {
+constexpr auto NEWADDRESSES{Consensus::DEPLOYMENT_NEWADDRESSES};
+constexpr int32_t OLD_STAKED{VERSIONBITS_TOP_BITS};
+constexpr int32_t NEW_STAKED{VERSIONBITS_TOP_BITS | (1 << 3)};
+// This one does not count, whatever else it says
+constexpr int32_t MINED{NEW_STAKED | SCRYPT_POW_VERSION_BIT};
+} // namespace
+
+// Kotia: the start of the new kinds of addresses with the numbers of the main network
+BOOST_AUTO_TEST_CASE(staked_blocks_start_the_new_addresses)
+{
+    const auto chain_params{CreateChainParams(*m_node.args, ChainType::MAIN)};
+    const Consensus::Params& params{chain_params->GetConsensus()};
+    const int64_t time{params.vDeployments[NEWADDRESSES].nStartTime};
+
+    VersionBitsCache cache;
+    VersionBitsTester chain;
+    const auto state = [&] {
+        const ThresholdState result{cache.State(chain.Tip(), params, NEWADDRESSES)};
+        // It does not matter whether the states before are known already
+        VersionBitsCache empty;
+        BOOST_CHECK_EQUAL(StateName(empty.State(chain.Tip(), params, NEWADDRESSES)), StateName(result));
+        return StateName(result);
+    };
+    const auto activation_height = [&] { return cache.ActivationHeight(chain.Tip(), params, NEWADDRESSES).value_or(-1); };
+    const auto signals = [&] { return cache.ComputeBlockVersion(chain.Tip(), params) == NEW_STAKED; };
+
+    chain.Mine(1000, time - 1, NEW_STAKED);
+    BOOST_CHECK_EQUAL(state(), "DEFINED");
+    BOOST_CHECK(!signals());
+    chain.Mine(2000, time, OLD_STAKED);
+    BOOST_CHECK_EQUAL(state(), "STARTED");
+    BOOST_CHECK(signals());
+
+    // A miner alone changes nothing
+    chain.Mine(3000, time, MINED);
+    BOOST_CHECK_EQUAL(state(), "STARTED");
+    BOOST_CHECK_EQUAL(VersionBitsCache::Statistics(chain.Tip(), params, NEWADDRESSES).count, 0);
+
+    // 749 of the last 1000 staked blocks are not enough
+    chain.Mine(3251, time, OLD_STAKED).Mine(4000, time, NEW_STAKED);
+    BOOST_CHECK_EQUAL(state(), "STARTED");
+    std::vector<bool> signalling;
+    BIP9Stats stats{VersionBitsCache::Statistics(chain.Tip(), params, NEWADDRESSES, &signalling)};
+    BOOST_CHECK_EQUAL(stats.period, 1000);
+    BOOST_CHECK_EQUAL(stats.threshold, 750);
+    BOOST_CHECK_EQUAL(stats.elapsed, 1000);
+    BOOST_CHECK_EQUAL(stats.count, 749);
+    BOOST_CHECK(!stats.possible);
+    std::vector<bool> expected(251, false);
+    expected.resize(1000, true);
+    BOOST_CHECK(signalling == expected);
+
+    // With mined blocks in between it are still the last 1000 staked ones that decide, but only at the end of a period
+    chain.Mine(4500, time, MINED).Mine(4501, time, NEW_STAKED).Mine(4999, time, MINED);
+    BOOST_CHECK_EQUAL(state(), "STARTED");
+    BOOST_CHECK_EQUAL(activation_height(), -1);
+    stats = VersionBitsCache::Statistics(chain.Tip(), params, NEWADDRESSES, &signalling);
+    BOOST_CHECK_EQUAL(stats.elapsed, 999);
+    BOOST_CHECK_EQUAL(stats.count, 750);
+    BOOST_CHECK(stats.possible);
+    BOOST_CHECK(!signalling.at(249) && signalling.at(250) && signalling.size() == 1000);
+    chain.Mine(5000, time, MINED);
+    BOOST_CHECK_EQUAL(state(), "LOCKED_IN");
+    BOOST_CHECK_EQUAL(cache.StateSinceHeight(chain.Tip(), params, NEWADDRESSES), 5000);
+
+    // Now everybody has ten periods to update, and nothing can stop it any more
+    const auto active = [&] {
+        std::vector<bool> result;
+        for (const auto dep : {Consensus::DEPLOYMENT_SEGWIT, Consensus::DEPLOYMENT_TAPROOT, Consensus::DEPLOYMENT_PQ, Consensus::DEPLOYMENT_CSV}) {
+            result.push_back(DeploymentActiveAfter(chain.Tip(), params, dep, cache));
+            result.push_back(DeploymentActiveAt(*chain.Tip(), params, dep, cache));
+        }
+        return result;
+    };
+    for (int height = 5000; height < 15000; height += 1000) {
+        for (const int blocks : {height, height + 1, height + 999}) {
+            chain.Mine(blocks, time, OLD_STAKED);
+            BOOST_CHECK_EQUAL(state(), "LOCKED_IN");
+            BOOST_CHECK_EQUAL(activation_height(), 15000);
+            BOOST_CHECK(signals());
+            BOOST_CHECK(active() == std::vector<bool>(8, false));
+        }
+    }
+    chain.Mine(15000, time, OLD_STAKED);
+    BOOST_CHECK_EQUAL(state(), "ACTIVE");
+    BOOST_CHECK_EQUAL(activation_height(), 15000);
+    BOOST_CHECK(!signals());
+    BOOST_CHECK(active() == std::vector<bool>({true, false, true, false, true, false, false, false}));
+    chain.MineMore(1, time, OLD_STAKED);
+    BOOST_CHECK(active() == std::vector<bool>({true, true, true, true, true, true, false, false}));
+    chain.Mine(20000, time, OLD_STAKED);
+    BOOST_CHECK_EQUAL(state(), "ACTIVE");
+    BOOST_CHECK_EQUAL(activation_height(), 15000);
+
+    // The same blocks with a smallest height for the start: it is reached with the next period
+    Consensus::Params later{params};
+    later.vDeployments[NEWADDRESSES].min_activation_height = 17500;
+    VersionBitsCache later_cache;
+    for (const auto& [height, expected_state] : std::vector<std::pair<int, ThresholdState>>{{17999, ThresholdState::ACTIVE}, {17998, ThresholdState::LOCKED_IN}, {4999, ThresholdState::LOCKED_IN}, {19999, ThresholdState::ACTIVE}}) {
+        const CBlockIndex* block{chain.Tip()->GetAncestor(height)};
+        BOOST_CHECK(later_cache.State(block, later, NEWADDRESSES) == expected_state);
+        BOOST_CHECK_EQUAL(later_cache.ActivationHeight(block, later, NEWADDRESSES).value(), 18000);
+    }
+    BOOST_CHECK(!later_cache.ActivationHeight(chain.Tip()->GetAncestor(4998), later, NEWADDRESSES));
+}
+
+// Kotia: what the statistics say while the last blocks change
+BOOST_AUTO_TEST_CASE(statistics_of_the_last_staked_blocks)
+{
+    const auto chain_params{CreateChainParams(*m_node.args, ChainType::MAIN)};
+    const Consensus::Params& params{chain_params->GetConsensus()};
+    const int64_t time{params.vDeployments[NEWADDRESSES].nStartTime};
+    BOOST_CHECK_EQUAL(VersionBitsCache::Statistics(nullptr, params, NEWADDRESSES).count, 0);
+
+    // A chain that has less blocks than are looked at, and only mined ones at first
+    VersionBitsTester chain;
+    std::vector<bool> signalling{true};
+    BIP9Stats stats{VersionBitsCache::Statistics(chain.Mine(10, time, MINED).Tip(), params, NEWADDRESSES, &signalling)};
+    BOOST_CHECK_EQUAL(stats.elapsed, 10);
+    BOOST_CHECK_EQUAL(stats.count, 0);
+    BOOST_CHECK(stats.possible);
+    BOOST_CHECK(signalling.empty());
+    stats = VersionBitsCache::Statistics(chain.MineMore(1, time, NEW_STAKED).MineMore(1, time, OLD_STAKED).MineMore(1, time, NEW_STAKED).Tip(), params, NEWADDRESSES, &signalling);
+    BOOST_CHECK_EQUAL(stats.elapsed, 13);
+    BOOST_CHECK_EQUAL(stats.count, 2);
+    BOOST_CHECK(signalling == std::vector<bool>({true, false, true}));
+
+    // 750 are enough, also if there were only 751 staked blocks since the beginning
+    BOOST_CHECK(VersionBitsCache{}.State(chain.Mine(1000, time, MINED).Tip(), params, NEWADDRESSES) == ThresholdState::STARTED);
+    BOOST_CHECK(VersionBitsCache{}.State(chain.Mine(1252, time, MINED).Mine(2000, time, NEW_STAKED).Tip(), params, NEWADDRESSES) == ThresholdState::LOCKED_IN);
+
+    // It is possible as long as the blocks that are still to come can make up for the others: 250 of the last 1000 may be old ones
+    VersionBitsTester other;
+    other.Mine(2000, time, NEW_STAKED);
+    for (const auto& [blocks, count, possible] : std::vector<std::tuple<int, int, bool>>{{2250, 750, true}, {2251, 749, false}, {2999, 1, false}, {3000, 0, false}, {3001, 0, true}}) {
+        stats = VersionBitsCache::Statistics(other.Mine(blocks, time, OLD_STAKED).Tip(), params, NEWADDRESSES);
+        BOOST_CHECK_EQUAL(stats.count, count);
+        BOOST_CHECK_EQUAL(stats.possible, possible);
+    }
+    // Mined blocks leave the others where they are
+    VersionBitsTester third;
+    stats = VersionBitsCache::Statistics(third.Mine(2000, time, NEW_STAKED).Mine(2250, time, OLD_STAKED).Mine(3000, time, MINED).Tip(), params, NEWADDRESSES);
+    BOOST_CHECK_EQUAL(stats.count, 750);
+    BOOST_CHECK(stats.possible);
+    BOOST_CHECK(VersionBitsCache{}.State(third.Tip(), params, NEWADDRESSES) == ThresholdState::LOCKED_IN);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

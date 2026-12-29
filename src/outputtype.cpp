@@ -49,8 +49,8 @@ bool IsOutputTypeAvailable(OutputType type)
     case OutputType::PQ_LEGACY: return true;
     case OutputType::P2SH_SEGWIT:
     case OutputType::BECH32:
+    case OutputType::BECH32M:
     case OutputType::PQ_SEGWIT: return Params().GetConsensus().HasSegwit();
-    case OutputType::BECH32M: return Params().GetConsensus().HasTaproot();
     case OutputType::UNKNOWN: return false;
     } // no default case, so the compiler can warn about missing cases
     assert(false);

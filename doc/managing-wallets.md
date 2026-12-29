@@ -122,6 +122,23 @@ $ bitcoin-cli -rpcwallet="restored-wallet" getwalletinfo
 
 The restored wallet can also be loaded in the GUI via `File` ->`Open wallet`.
 
+### 1.7 Wallets With 12 Words
+
+All keys of a wallet that was created with 12 words come from these words, those of its Q addresses included. They stay the same when the wallet is encrypted. Write the words down on paper: they restore all coins, even if every file is lost, and anyone who has them can take all coins.
+
+```
+$ kotia-cli -named createwallet wallet_name="wallet-02" mnemonic=true
+$ kotia-cli -rpcwallet="wallet-02" dumpmnemonic
+```
+
+In the GUI, `Create a new wallet` offers the words and also restores a wallet from them. The command for it reads the words from its input, so they do not end up in the history of the shell:
+
+```
+$ kotia-cli -stdin restoremnemonic "wallet-02"
+```
+
+The words do not restore labels, imported keys and multisig addresses. A wallet of an older version (`wallet.dat`) has no words and needs a backup of its file. The paths of the keys are in [mnemonic.md](mnemonic.md).
+
 ## Wallet Passphrase
 
 Understanding wallet security is crucial for safely storing your Bitcoin. A key aspect is the wallet passphrase, used for encryption. Let's explore its nuances, role, encryption process, and limitations.

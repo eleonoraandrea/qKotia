@@ -1350,8 +1350,7 @@ std::pair<int64_t, int64_t> ParseDescriptorRange(const UniValue& value)
 void EnsureOutputTypeAvailable(OutputType type)
 {
     if (IsOutputTypeAvailable(type)) return;
-    const bool only_taproot{IsOutputTypeAvailable(OutputType::BECH32)};
-    throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("%s addresses are not in use on this chain", only_taproot ? "Taproot" : "SegWit"));
+    throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
 }
 
 void EnsureDescriptorAvailable(const Descriptor& desc)

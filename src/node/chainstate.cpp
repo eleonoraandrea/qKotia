@@ -137,7 +137,7 @@ static ChainstateLoadResult CompleteChainstateInitialization(
         if (std::any_of(chainstates.begin(), chainstates.end(),
                         [](const Chainstate* cs) EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return cs->NeedsRedownload(); })) {
             return {ChainstateLoadStatus::FAILURE, strprintf(_("Witness data for blocks after height %d requires validation. Please restart with -reindex."),
-                                                             chainman.GetConsensus().SegwitHeight)};
+                                                             chainman.ActivationHeight(Consensus::DEPLOYMENT_SEGWIT).value_or(0))};
         };
     }
 

@@ -92,15 +92,16 @@ class DustRelayFeeTest(BitcoinTestFramework):
             (CScript([b'\x44' * 20, OP_NOP4]),                 "Q address"),
             (key_to_p2wpkh_script(pubkey),                     "P2WPKH"),
             (script_to_p2wsh_script(CScript([OP_TRUE])),       "P2WSH"),
+            (output_key_to_p2tr_script(pubkey[1:]),            "P2TR"),
             (program_to_witness_script(2, b'\x55' * 32),       "P2MR"),
             # largest possible output script considered standard
             (keys_to_multisig_script([uncompressed_pubkey]*3), "bare multisig (m-of-3)"),
             (CScript([OP_RETURN, b'superimportanthash']),      "null data (OP_RETURN)"),
         )
 
-        # No rule protects the coins of these outputs, so they are not relayed: Taproot is not active on this chain, and
-        # witness programs of other versions and sizes are kept for later rules
-        for script in (output_key_to_p2tr_script(pubkey[1:]), program_to_witness_script(2, b'\x66' * 2), program_to_witness_script(16, b'\x77' * 40)):
+        # No rule protects the coins of these outputs, so they are not relayed: witness programs of other versions and
+        # sizes are kept for later rules
+        for script in (program_to_witness_script(2, b'\x66' * 2), program_to_witness_script(16, b'\x77' * 40)):
             tx = self.wallet.create_self_transfer()["tx"]
             tx.vout.append(CTxOut(nValue=COIN, scriptPubKey=script))
             tx.vout[0].nValue -= COIN

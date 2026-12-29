@@ -953,7 +953,7 @@ bool AppInitParameterInteraction(const ArgsManager& args)
         }
     }
 
-    // Signal NODE_WITNESS only if SegWit is in use on this chain
+    // Signal NODE_WITNESS only if SegWit is in use on this chain or may start one day
     if (chainparams.GetConsensus().HasSegwit()) {
         nLocalServices = ServiceFlags(nLocalServices | NODE_WITNESS);
     }

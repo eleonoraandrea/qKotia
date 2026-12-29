@@ -264,7 +264,7 @@ static constexpr size_t P2MR_MLDSA44_SIG_SIZE = MLDSA44_PUBLIC_KEY_SIZE + MLDSA4
 //! The biggest element that the stack of a P2MR script can start with
 static constexpr size_t MAX_P2MR_STACK_ELEMENT_SIZE = P2MR_MLDSA44_SIG_SIZE + 1;
 
-extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
+extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "KotiaTapSighash" pre-fed to it.
 extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
 extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.
 extern const HashWriter HASHER_P2MRSIGHASH; //!< Hasher with tag "KotiaP2MRSighash" pre-fed to it.

@@ -10,7 +10,6 @@ from test_framework.blocktools import (
     create_block,
     add_witness_commitment,
     MAX_BLOCK_SIGOPS_WEIGHT,
-    TAPROOT_ACTIVE,
 )
 from test_framework.messages import (
     COutPoint,
@@ -251,7 +250,7 @@ def default_sighash(ctx):
     msg = get(ctx, "sigmsg")
     mode = get(ctx, "mode")
     if mode == "taproot":
-        return TaggedHash("TapSighash", msg)
+        return TaggedHash("KotiaTapSighash", msg)
     else:
         if msg is None:
             return (1).to_bytes(32, 'little')
@@ -761,6 +760,27 @@ def spenders_taproot_active():
     add_spender(spenders, "sighash/leafver", tap=tap, leaf="pk_codesep", key=secs[1], **common, **SINGLE_SIG, failure={"sighash": override(default_sighash, leafversion=random.choice([x & 0xFE for x in range(0x100) if x & 0xFE != LEAF_VERSION_TAPSCRIPT]))}, **ERR_SIG_SCHNORR)
     add_spender(spenders, "sighash/scriptpath", tap=tap, leaf="pk_codesep", key=secs[1], **common, **SINGLE_SIG, failure={"sighash": override(default_sighash, leaf=None)}, **ERR_SIG_SCHNORR)
     add_spender(spenders, "sighash/keypath", tap=tap, key=secs[0], **common, failure={"sighash": override(default_sighash, leaf="pk_codesep")}, **ERR_SIG_SCHNORR)
+
+    # Kotia: the time of the transaction is signed as well, and the tag of the hash is not the one of Bitcoin
+    def other_time(ctx):
+        msg = default_sigmsg(ctx)
+        return msg[:6] + (int.from_bytes(msg[6:10], "little") + 1).to_bytes(4, "little") + msg[10:]
+
+    def without_time(ctx):
+        msg = default_sigmsg(ctx)
+        return msg[:6] + msg[10:]
+
+    def bitcoin_tag(ctx):
+        return TaggedHash("TapSighash", get(ctx, "sigmsg"))
+
+    for name, failure in (
+        ("other_time", {"sigmsg": other_time}),
+        ("without_time", {"sigmsg": without_time}),
+        ("bitcoin_tag", {"sighash": bitcoin_tag}),
+        ("bitcoin", {"sigmsg": without_time, "sighash": bitcoin_tag}),
+    ):
+        add_spender(spenders, "sighash/keypath_" + name, tap=tap, key=secs[0], **common, failure=failure, **ERR_SIG_SCHNORR)
+        add_spender(spenders, "sighash/scriptpath_" + name, tap=tap, leaf="pk_codesep", key=secs[1], **common, **SINGLE_SIG, failure=failure, **ERR_SIG_SCHNORR)
 
     # Test that invalid hashtypes don't work, both in key path and script path spends
     hashtype = lambda _: random.choice(VALID_SIGHASHES_TAPROOT)
@@ -1289,8 +1309,7 @@ class TaprootTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.setup_clean_chain = True
-        # Kotia: no chain has Taproot, but scripts of P2MR outputs run through the same code
-        self.extra_args = [["-par=1", "-staking=0", TAPROOT_ACTIVE]]
+        self.extra_args = [["-par=1", "-staking=0"]]
 
     def block_submit(self, node, txs, msg, err_msg, cb_pubkey=None, fees=0, sigops_weight=0, witness=False, accept=False):
 

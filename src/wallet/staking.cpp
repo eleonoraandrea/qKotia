@@ -64,7 +64,7 @@ void StopStake(CWallet& wallet) {
     }
 }
 
-bool IsStakingSupportedKernelType(TxoutType whichType)
+static bool IsStakingSupportedKernelType(TxoutType whichType)
 {
     // blackcoin: single source of truth for PoS kernel script types supported by CreateCoinStake()
     return whichType == TxoutType::PUBKEY ||
@@ -75,10 +75,16 @@ bool IsStakingSupportedKernelType(TxoutType whichType)
            whichType == TxoutType::WITNESS_V2_P2MR;
 }
 
-bool IsStakingSupportedScript(const CScript& scriptPubKey)
+bool IsStakingSupportedScript(const CScript& scriptPubKey, const CWallet* wallet)
 {
     std::vector<std::vector<unsigned char>> vSolutions;
-    return IsStakingSupportedKernelType(Solver(scriptPubKey, vSolutions));
+    const TxoutType type{Solver(scriptPubKey, vSolutions)};
+    if (type == TxoutType::SCRIPTHASH && wallet) {
+        const std::unique_ptr<SigningProvider> provider{wallet->GetSolvingProvider(scriptPubKey)};
+        CScript script;
+        return provider && provider->GetCScript(CScriptID(uint160(vSolutions[0])), script) && Solver(script, vSolutions) == TxoutType::WITNESS_V0_KEYHASH;
+    }
+    return IsStakingSupportedKernelType(type);
 }
 
 util::Result<CTxDestination> GetOrCreateSignKey(CWallet& wallet)
@@ -222,7 +228,7 @@ void AvailableCoinsForStaking(const CWallet& wallet,
                 continue;
 
             // blackcoin: exclude script types that CreateCoinStake() cannot use as PoS kernels
-            if (!IsStakingSupportedScript(output.scriptPubKey))
+            if (!IsStakingSupportedScript(output.scriptPubKey, &wallet))
                 continue;
 
             isminetype mine = wallet.IsMine(output);
@@ -383,7 +389,7 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                 scriptPubKeyKernel = pcoin.first->tx->vout[pcoin.second].scriptPubKey;
                 const TxoutType whichType{Solver(scriptPubKeyKernel, vSolutions)};
 
-                if (!IsStakingSupportedKernelType(whichType))
+                if (!IsStakingSupportedScript(scriptPubKeyKernel, &wallet))
                 {
                     LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: no support for kernel type=%s\n", wallet.GetName(), GetTxnOutputType(whichType));
                     break;  // only support pay to public key and pay to address and pay to witness keyhash

@@ -373,7 +373,7 @@ RPCHelpMan optimizeutxoset()
     }
 
     // blackcoin: reject address types that CreateCoinStake() cannot use as PoS kernels
-    if (!IsStakingSupportedScript(GetScriptForDestination(dest))) {
+    if (!IsStakingSupportedScript(GetScriptForDestination(dest), pwallet.get())) {
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Coins of this type of address can not stake");
     }
 
@@ -782,7 +782,7 @@ CreatedTransactionResult FundTransaction(CWallet& wallet, const CMutableTransact
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "Cannot specify both change address and address type options");
             }
             if (std::optional<OutputType> parsed = ParseOutputType(options["change_type"].get_str())) {
-                EnsureOutputTypeAvailable(*parsed);
+                EnsureOutputTypeActive(wallet, *parsed);
                 coinControl.m_change_type.emplace(parsed.value());
             } else {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown change type '%s'", options["change_type"].get_str()));
@@ -1495,6 +1495,7 @@ RPCHelpMan sendall()
             for (CTxOut& out : rawTx.vout) {
                 CTxDestination dest;
                 ExtractDestination(out.scriptPubKey, dest);
+                if (const auto type{OutputTypeFromDestination(dest)}) EnsureOutputTypeActive(*pwallet, *type);
                 std::string addr{EncodeDestination(dest)};
                 if (addresses_without_amount.count(addr) > 0) {
                     out.nValue = per_output_without_amount;

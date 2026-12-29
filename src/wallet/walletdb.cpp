@@ -22,7 +22,6 @@
 #include <wallet/bdb.h>
 #endif
 #include <wallet/migrate.h>
-#include <wallet/pqscriptpubkeyman.h>
 #ifdef USE_SQLITE
 #include <wallet/sqlite.h>
 #endif

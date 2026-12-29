@@ -9,7 +9,6 @@ from random import randbytes
 
 from test_framework.blocktools import (
     MAX_STANDARD_TX_WEIGHT,
-    TAPROOT_ACTIVE,
 )
 from test_framework.descriptors import descsum_create
 from test_framework.key import H_POINT
@@ -66,9 +65,9 @@ class PSBTTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 3
         self.extra_args = [
-            [TAPROOT_ACTIVE, "-addresstype=bech32", "-changetype=bech32"], #TODO: Remove address type restrictions once taproot has psbt extensions
-            [TAPROOT_ACTIVE, "-changetype=legacy"],
-            [TAPROOT_ACTIVE]
+            ["-addresstype=bech32", "-changetype=bech32"], #TODO: Remove address type restrictions once taproot has psbt extensions
+            ["-changetype=legacy"],
+            []
         ]
         # whitelist peers to speed up tx relay / mempool sync
         for args in self.extra_args:

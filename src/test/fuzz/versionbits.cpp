@@ -14,6 +14,7 @@
 #include <test/fuzz/fuzz.h>
 #include <test/fuzz/util.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -32,15 +33,17 @@ public:
     const int m_period;
     const int m_threshold;
     const int m_min_activation_height;
+    const int m_locked_in_periods;
     const int m_bit;
 
-    TestConditionChecker(int64_t begin, int64_t end, int period, int threshold, int min_activation_height, int bit)
-        : m_begin{begin}, m_end{end}, m_period{period}, m_threshold{threshold}, m_min_activation_height{min_activation_height}, m_bit{bit}
+    TestConditionChecker(int64_t begin, int64_t end, int period, int threshold, int min_activation_height, int locked_in_periods, int bit)
+        : m_begin{begin}, m_end{end}, m_period{period}, m_threshold{threshold}, m_min_activation_height{min_activation_height}, m_locked_in_periods{locked_in_periods}, m_bit{bit}
     {
         assert(m_period > 0);
         assert(0 <= m_threshold && m_threshold <= m_period);
         assert(0 <= m_bit && m_bit < 32 && m_bit < VERSIONBITS_NUM_BITS);
         assert(0 <= m_min_activation_height);
+        assert(0 < m_locked_in_periods);
     }
 
     bool Condition(const CBlockIndex* pindex, const Consensus::Params& params) const override { return Condition(pindex->nVersion); }
@@ -49,6 +52,7 @@ public:
     int Period(const Consensus::Params& params) const override { return m_period; }
     int Threshold(const Consensus::Params& params) const override { return m_threshold; }
     int MinActivationHeight(const Consensus::Params& params) const override { return m_min_activation_height; }
+    int LockedInPeriods(const Consensus::Params& params) const override { return m_locked_in_periods; }
 
     ThresholdState GetStateFor(const CBlockIndex* pindexPrev) const { return AbstractThresholdConditionChecker::GetStateFor(pindexPrev, dummy_params, m_cache); }
     int GetStateSinceHeightFor(const CBlockIndex* pindexPrev) const { return AbstractThresholdConditionChecker::GetStateSinceHeightFor(pindexPrev, dummy_params, m_cache); }
@@ -68,6 +72,8 @@ class Blocks
 {
 private:
     std::vector<std::unique_ptr<CBlockIndex>> m_blocks;
+    //! Whether the blocks that count signalled
+    std::vector<bool> m_signals;
     const uint32_t m_start_time;
     const uint32_t m_interval;
     const int32_t m_signal;
@@ -95,8 +101,15 @@ public:
         current_block->pprev = tip();
         current_block->nHeight = m_blocks.size();
         current_block->BuildSkip();
+        if (CountsForDeployments(*current_block)) m_signals.push_back(signal);
 
         return m_blocks.emplace_back(std::move(current_block)).get();
+    }
+
+    //! The last blocks that count, at most as many as asked for
+    std::vector<bool> last_signals(int count) const
+    {
+        return {m_signals.end() - std::min<size_t>(count, m_signals.size()), m_signals.end()};
     }
 };
 
@@ -146,11 +159,12 @@ FUZZ_TARGET(versionbits, .init = initialize)
     bool never_active_test = false;
     int64_t start_time;
     int64_t timeout;
+    const int locked_in_periods = fuzzed_data_provider.ConsumeIntegralInRange<int>(1, 4);
     if (fuzzed_data_provider.ConsumeBool()) {
         // pick the timestamp to switch based on a block
         // note states will change *after* these blocks because mediantime lags
-        int start_block = fuzzed_data_provider.ConsumeIntegralInRange<int>(0, period * (max_periods - 3));
-        int end_block = fuzzed_data_provider.ConsumeIntegralInRange<int>(0, period * (max_periods - 3));
+        int start_block = fuzzed_data_provider.ConsumeIntegralInRange<int>(0, period * (max_periods - 2 - locked_in_periods));
+        int end_block = fuzzed_data_provider.ConsumeIntegralInRange<int>(0, period * (max_periods - 2 - locked_in_periods));
 
         start_time = block_start_time + start_block * interval;
         timeout = block_start_time + end_block * interval;
@@ -170,7 +184,7 @@ FUZZ_TARGET(versionbits, .init = initialize)
     }
     int min_activation = fuzzed_data_provider.ConsumeIntegralInRange<int>(0, period * max_periods);
 
-    TestConditionChecker checker(start_time, timeout, period, threshold, min_activation, bit);
+    TestConditionChecker checker(start_time, timeout, period, threshold, min_activation, locked_in_periods, bit);
 
     // Early exit if the versions don't signal sensibly for the deployment
     if (!checker.Condition(ver_signal)) return;
@@ -215,21 +229,30 @@ FUZZ_TARGET(versionbits, .init = initialize)
 
     // now we mine the final period and check that everything looks sane
 
-    // count the number of signalling blocks
-    int blocks_sig = 0;
-
     // get the info for the first block of the period
     CBlockIndex* prev = blocks.tip();
     const int exp_since = checker.GetStateSinceHeightFor(prev);
     const ThresholdState exp_state = checker.GetStateFor(prev);
 
-    // get statistics from end of previous period, then reset
-    BIP9Stats last_stats;
-    last_stats.period = period;
-    last_stats.threshold = threshold;
-    last_stats.count = last_stats.elapsed = 0;
-    last_stats.possible = (period >= threshold);
-    std::vector<bool> last_signals{};
+    // the statistics are about the last blocks that count, as many as a period has
+    const auto check_statistics = [&](const CBlockIndex* block, int elapsed) {
+        std::vector<bool> signals;
+        const BIP9Stats stats = checker.GetStateStatisticsFor(block, &signals);
+        const BIP9Stats stats_no_signals = checker.GetStateStatisticsFor(block);
+        assert(stats.period == stats_no_signals.period && stats.threshold == stats_no_signals.threshold
+               && stats.elapsed == stats_no_signals.elapsed && stats.count == stats_no_signals.count
+               && stats.possible == stats_no_signals.possible);
+
+        const std::vector<bool> exp_signals{blocks.last_signals(period)};
+        const std::vector<bool> kept{blocks.last_signals(elapsed)};
+        assert(signals == exp_signals);
+        assert(stats.period == period);
+        assert(stats.threshold == threshold);
+        assert(stats.elapsed == elapsed);
+        assert(stats.count == std::count(exp_signals.begin(), exp_signals.end(), true));
+        assert(stats.possible == (std::count(kept.begin(), kept.end(), true) + period - elapsed >= threshold));
+        return stats;
+    };
 
     int prev_next_height = (prev == nullptr ? 0 : prev->nHeight + 1);
     assert(exp_since <= prev_next_height);
@@ -237,7 +260,6 @@ FUZZ_TARGET(versionbits, .init = initialize)
     // mine (period-1) blocks and check state
     for (int b = 1; b < period; ++b) {
         const bool signal = (signalling_mask >> (b % 32)) & 1;
-        if (signal) ++blocks_sig;
 
         CBlockIndex* current_block = blocks.mine_block(signal);
 
@@ -250,44 +272,16 @@ FUZZ_TARGET(versionbits, .init = initialize)
         assert(state == exp_state);
         assert(since == exp_since);
 
-        // check that after mining this block stats change as expected
-        std::vector<bool> signals;
-        const BIP9Stats stats = checker.GetStateStatisticsFor(current_block, &signals);
-        const BIP9Stats stats_no_signals = checker.GetStateStatisticsFor(current_block);
-        assert(stats.period == stats_no_signals.period && stats.threshold == stats_no_signals.threshold
-               && stats.elapsed == stats_no_signals.elapsed && stats.count == stats_no_signals.count
-               && stats.possible == stats_no_signals.possible);
-
-        assert(stats.period == period);
-        assert(stats.threshold == threshold);
-        assert(stats.elapsed == b);
-        assert(stats.count == last_stats.count + (signal ? 1 : 0));
-        assert(stats.possible == (stats.count + period >= stats.elapsed + threshold));
-        last_stats = stats;
-
-        assert(signals.size() == last_signals.size() + 1);
-        assert(signals.back() == signal);
-        last_signals.push_back(signal);
-        assert(signals == last_signals);
-    }
-
-    if (exp_state == ThresholdState::STARTED) {
-        // double check that stats.possible is sane
-        if (blocks_sig >= threshold - 1) assert(last_stats.possible);
+        check_statistics(current_block, b);
     }
 
     // mine the final block
     bool signal = (signalling_mask >> (period % 32)) & 1;
-    if (signal) ++blocks_sig;
     CBlockIndex* current_block = blocks.mine_block(signal);
     assert(checker.Condition(current_block) == signal);
 
-    const BIP9Stats stats = checker.GetStateStatisticsFor(current_block);
-    assert(stats.period == period);
-    assert(stats.threshold == threshold);
-    assert(stats.elapsed == period);
-    assert(stats.count == blocks_sig);
-    assert(stats.possible == (stats.count + period >= stats.elapsed + threshold));
+    const BIP9Stats stats = check_statistics(current_block, period);
+    assert(stats.possible == (stats.count >= threshold));
 
     // More interesting is whether the state changed.
     const ThresholdState state = checker.GetStateFor(current_block);
@@ -312,7 +306,7 @@ FUZZ_TARGET(versionbits, .init = initialize)
     case ThresholdState::STARTED:
         assert(current_block->GetMedianTimePast() >= checker.m_begin);
         if (exp_state == ThresholdState::STARTED) {
-            assert(blocks_sig < threshold);
+            assert(stats.count < threshold);
             assert(current_block->GetMedianTimePast() < checker.m_end);
         } else {
             assert(exp_state == ThresholdState::DEFINED);
@@ -320,20 +314,20 @@ FUZZ_TARGET(versionbits, .init = initialize)
         break;
     case ThresholdState::LOCKED_IN:
         if (exp_state == ThresholdState::LOCKED_IN) {
-            assert(current_block->nHeight + 1 < min_activation);
+            assert(current_block->nHeight + 1 < std::max(min_activation, since + locked_in_periods * period));
         } else {
             assert(exp_state == ThresholdState::STARTED);
-            assert(blocks_sig >= threshold);
+            assert(stats.count >= threshold);
         }
         break;
     case ThresholdState::ACTIVE:
         assert(always_active_test || min_activation <= current_block->nHeight + 1);
-        assert(exp_state == ThresholdState::ACTIVE || exp_state == ThresholdState::LOCKED_IN);
+        assert(exp_state == ThresholdState::ACTIVE || (exp_state == ThresholdState::LOCKED_IN && exp_since + locked_in_periods * period <= current_block->nHeight + 1));
         break;
     case ThresholdState::FAILED:
         assert(never_active_test || current_block->GetMedianTimePast() >= checker.m_end);
         if (exp_state == ThresholdState::STARTED) {
-            assert(blocks_sig < threshold);
+            assert(stats.count < threshold);
         } else {
             assert(exp_state == ThresholdState::FAILED);
         }

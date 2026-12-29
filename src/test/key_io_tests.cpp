@@ -7,8 +7,6 @@
 
 #include <bech32.h>
 #include <chainparams.h>
-#include <common/args.h>
-#include <consensus/params.h>
 #include <key.h>
 #include <key_io.h>
 #include <script/descriptor.h>
@@ -28,18 +26,7 @@
 
 #include <univalue.h>
 
-namespace {
-//! SegWit addresses can only be tested on a chain that has SegWit
-struct KeyIoTestingSetup : public BasicTestingSetup {
-    KeyIoTestingSetup()
-    {
-        gArgs.ForceSetArg("-testactivationheight", "segwit@1");
-        gArgs.ForceSetArg("-vbparams", strprintf("taproot:%d:%d", Consensus::BIP9Deployment::ALWAYS_ACTIVE, Consensus::BIP9Deployment::NO_TIMEOUT));
-    }
-};
-} // namespace
-
-BOOST_FIXTURE_TEST_SUITE(key_io_tests, KeyIoTestingSetup)
+BOOST_FIXTURE_TEST_SUITE(key_io_tests, BasicTestingSetup)
 
 // Goal: check that parsed keys match test payload
 BOOST_AUTO_TEST_CASE(key_io_valid_parse)
@@ -73,8 +60,6 @@ BOOST_AUTO_TEST_CASE(key_io_valid_parse)
             // Private key must be invalid public key
             destination = DecodeDestination(exp_base58string);
             BOOST_CHECK_MESSAGE(!IsValidDestination(destination), "IsValid privkey as pubkey:" + strTest);
-        } else if (try_case_flip && !(exp_payload[0] == std::byte{OP_1} ? Params().GetConsensus().HasTaproot() : Params().GetConsensus().HasSegwit())) {
-            BOOST_CHECK_MESSAGE(!IsValidDestination(DecodeDestination(exp_base58string)), "IsValid without the rules for it:" + strTest);
         } else {
             // Must be valid public key
             destination = DecodeDestination(exp_base58string);
@@ -170,8 +155,8 @@ BOOST_AUTO_TEST_CASE(key_io_invalid)
     }
 }
 
-// Regression test (compare CoinBlack/blackcoin-more#55): a Base58 address that starts like the Bech32 HRP in some
-// case ("Kot" on the main chain, "TKot" on the testnet) is a Base58 address.
+// Regression test (compare CoinBlack/blackcoin-more#55): a Base58 address that starts like a Bech32 HRP in some
+// case ("Kot" on the main chain, "TKot" and "TQkot" on the testnet) is a Base58 address.
 BOOST_AUTO_TEST_CASE(key_io_base58_bech32_hrp_collision)
 {
     for (const auto& [chain, address, script] : std::vector<std::tuple<ChainType, std::string, std::string>>{
@@ -179,16 +164,20 @@ BOOST_AUTO_TEST_CASE(key_io_base58_bech32_hrp_collision)
              {ChainType::MAIN, "KoTJkAA1eJZn6hV7K4pQ4fgS8QgoEqqNaV", "76a914b972bb39fd878b1c95f1b04317a90af7b22bc7d688ac"},
              {ChainType::TESTNET, "TKotW393213pjYM8BpSLUENo8NMan8ePcZ", "a9146bee12236649b7081f7a8a8cb5e8a8c01c767ac887"},
              {ChainType::TESTNET, "TKoTGFtaqk7nSX62P9q3uJ9VXXzNxBpG7f", "a9146bd900ea3fbf7e130ee98c17eb130462c2e8fa3387"},
+             {ChainType::TESTNET, "TQkotKotiaKotiaKotiaKotiaKotgoeuVe", "a914a231994f3ba9b20e0dc1daf113d838691419482687"},
+             {ChainType::TESTNET, "TQKoTKotiaKotiaKotiaKotiaKotj9Wjqk", "a9149d76d70af6de96b42555fb4e2d2982d016d11ea787"},
+             {ChainType::TESTNET, "TqkotKotiaKotiaKotiaKotiaKotiuz4jw", "76a914b46cbe535fd2b662086306d3432baa20a38856bf88ac"},
+             {ChainType::TESTNET, "TqKoTKotiaKotiaKotiaKotiaKotkm3JZr", "76a914afb1fc0f1b079b081ff727305c7cf487a6402d4088ac"},
          }) {
         SelectParams(chain);
-        BOOST_CHECK_EQUAL(ToLower(address.substr(0, Params().Bech32HRP().size())), Params().Bech32HRP());
+        BOOST_CHECK(ToLower(address).starts_with(Params().Bech32HRP()) || ToLower(address).starts_with(Params().P2MRHRP()));
         const CTxDestination dest{DecodeDestination(address)};
         BOOST_CHECK(IsValidDestination(dest));
         BOOST_CHECK_EQUAL(EncodeDestination(dest), address);
         BOOST_CHECK_EQUAL(HexStr(GetScriptForDestination(dest)), script);
     }
 
-    // On a chain with SegWit the Bech32 addresses still work, in one case only
+    // The Bech32 addresses still work, in one case only
     SelectParams(ChainType::REGTEST);
     const WitnessV0KeyHash wv0{uint160{ParseHex("ae163346fb3dc882322cb33174e2a73acf6caee3")}};
     const std::string bech32_v0{EncodeDestination(wv0)};
@@ -207,35 +196,55 @@ BOOST_AUTO_TEST_CASE(key_io_base58_bech32_hrp_collision)
     BOOST_CHECK(!IsValidDestination(DecodeDestination(mixed_v0)));
 }
 
-// Nobody checks the coins of a SegWit address on a chain without SegWit, so there must be no way to send to one.
-BOOST_AUTO_TEST_CASE(key_io_no_segwit)
+// Every chain knows all versions. On the main chain wallets do not pay to them before the start, but that is not decided here.
+BOOST_AUTO_TEST_CASE(key_io_segwit)
 {
-    const auto error_of = [](const CTxDestination& dest) {
-        std::string error;
-        BOOST_CHECK(!IsValidDestination(DecodeDestination(EncodeDestination(dest), error)));
-        return error;
+    const std::vector<CTxDestination> destinations{
+        WitnessV0KeyHash{uint160{ParseHex("ae163346fb3dc882322cb33174e2a73acf6caee3")}},
+        WitnessV0ScriptHash{uint256::ONE},
+        WitnessV1Taproot{XOnlyPubKey{uint256::ONE}},
+        WitnessV2P2MR{uint256::ONE},
     };
-    const std::vector<CTxDestination> v0{WitnessV0KeyHash{uint160{ParseHex("ae163346fb3dc882322cb33174e2a73acf6caee3")}}, WitnessV0ScriptHash{uint256::ONE}};
-    const CTxDestination v1{WitnessV1Taproot{XOnlyPubKey{uint256::ONE}}};
-    const CTxDestination v2{WitnessV2P2MR{uint256::ONE}};
-    const std::string no_segwit{"SegWit (Bech32) addresses are not in use on this chain. Anyone could take coins sent to them."};
-    const std::string no_taproot{"Taproot (Bech32m) addresses are not in use on this chain. Anyone could take coins sent to them."};
-
-    SelectParams(ChainType::MAIN);
-    for (const auto& dest : v0) BOOST_CHECK_EQUAL(error_of(dest), no_segwit);
-    BOOST_CHECK_EQUAL(error_of(v1), no_segwit);
-    BOOST_CHECK_EQUAL(error_of(v2), no_segwit);
-
-    // The test networks have SegWit, but not Taproot
-    gArgs.LockSettings([](common::Settings& settings) {
-        settings.forced_settings.erase("testactivationheight");
-        settings.forced_settings.erase("vbparams");
-    });
-    for (const ChainType chain : {ChainType::TESTNET, ChainType::REGTEST}) {
+    for (const ChainType chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::REGTEST}) {
         SelectParams(chain);
-        for (const auto& dest : v0) BOOST_CHECK(DecodeDestination(EncodeDestination(dest)) == dest);
-        BOOST_CHECK_EQUAL(error_of(v1), no_taproot);
-        BOOST_CHECK(DecodeDestination(EncodeDestination(v2)) == v2);
+        for (const CTxDestination& dest : destinations) BOOST_CHECK(DecodeDestination(EncodeDestination(dest)) == dest);
+    }
+}
+
+// Witness version 2 has a beginning of its own, and no other version has it
+BOOST_AUTO_TEST_CASE(key_io_p2mr_prefix)
+{
+    // These bytes give addresses with the characters 0 and l. Base58 does not have them, otherwise the address of
+    // another chain could pass for a Base58 address with a wrong checksum.
+    const std::vector<unsigned char> program(32, 31);
+    for (const auto& [chain, hrp, version, error] : std::vector<std::tuple<ChainType, std::string, int, std::string>>{
+             {ChainType::REGTEST, "kotrt", 0, ""},
+             {ChainType::REGTEST, "kotrt", 1, ""},
+             {ChainType::REGTEST, "qkotrt", 2, ""},
+             {ChainType::REGTEST, "kotrt", 2, "Invalid prefix for a Segwit (Bech32) address of version 2 (expected qkotrt, got kotrt)."},
+             {ChainType::REGTEST, "qkotrt", 0, "Invalid prefix for a Segwit (Bech32) address of version 0 (expected kotrt, got qkotrt)."},
+             {ChainType::REGTEST, "qkotrt", 1, "Invalid prefix for a Segwit (Bech32) address of version 1 (expected kotrt, got qkotrt)."},
+             {ChainType::REGTEST, "qkotrt", 3, "Invalid prefix for a Segwit (Bech32) address of version 3 (expected kotrt, got qkotrt)."},
+             {ChainType::REGTEST, "qkot", 2, "Invalid or unsupported Segwit (Bech32) or Base58 encoding."},
+             {ChainType::TESTNET, "tkot", 1, ""},
+             {ChainType::TESTNET, "tqkot", 2, ""},
+             {ChainType::TESTNET, "tkot", 2, "Invalid prefix for a Segwit (Bech32) address of version 2 (expected tqkot, got tkot)."},
+             {ChainType::MAIN, "kot", 1, ""},
+             {ChainType::MAIN, "qkot", 2, ""},
+             {ChainType::MAIN, "kot", 2, "Invalid prefix for a Segwit (Bech32) address of version 2 (expected qkot, got kot)."},
+             {ChainType::MAIN, "qkotrt", 2, "Invalid or unsupported prefix for Segwit (Bech32) address (expected kot or qkot, got qkotrt)."},
+         }) {
+        SelectParams(chain);
+        std::vector<unsigned char> data{static_cast<unsigned char>(version)};
+        ConvertBits<8, 5, true>([&](unsigned char c) { data.push_back(c); }, program.begin(), program.end());
+        const std::string address{bech32::Encode(version ? bech32::Encoding::BECH32M : bech32::Encoding::BECH32, hrp, data)};
+        for (const std::string& text : {address, ToUpper(address)}) {
+            std::string result;
+            const CTxDestination dest{DecodeDestination(text, result)};
+            BOOST_CHECK_EQUAL(IsValidDestination(dest), error.empty());
+            BOOST_CHECK_EQUAL(result, error);
+            if (error.empty()) BOOST_CHECK_EQUAL(EncodeDestination(dest), address);
+        }
     }
 }
 
@@ -335,7 +344,7 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv0_sh)) == CTxDestination{wv0_sh});
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv1_tr)) == CTxDestination{wv1_tr});
     const WitnessV2P2MR wv2{uint256::ONE};
-    BOOST_CHECK(EncodeDestination(wv2).starts_with("kotrt1z"));
+    BOOST_CHECK(EncodeDestination(wv2).starts_with("qkotrt1z"));
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv2)) == CTxDestination{wv2});
     BOOST_CHECK(DecodeDestination(ToUpper(EncodeDestination(wv2))) == CTxDestination{wv2});
 }

@@ -198,12 +198,13 @@ class WalletLabelsTest(BitcoinTestFramework):
             BECH32_VALID = {
                 '✔️_VER0_PROG20': encode_segwit_address("kotrt", 0, bytes(20)),
                 '✔️_VER0_PROG32': encode_segwit_address("kotrt", 0, bytes(32)),
-                '✔️_VER2_PROG32': encode_segwit_address("kotrt", 2, bytes(32)),
+                '✔️_VER1_PROG32': encode_segwit_address("kotrt", 1, bytes(32)),
+                '✔️_VER2_PROG32': encode_segwit_address("qkotrt", 2, bytes(32)),
             }
             BECH32_INVALID = {
-                # Taproot is not in use
-                '❌_VER1_PROG32': encode_segwit_address("kotrt", 1, bytes(32)),
-                '❌_VER2_PROG40': encode_segwit_address("kotrt", 2, bytes(40)),
+                '❌_VER1_PROG40': encode_segwit_address("kotrt", 1, bytes(40)),
+                '❌_VER2_PROG40': encode_segwit_address("qkotrt", 2, bytes(40)),
+                '❌_VER2_PREFIX': encode_segwit_address("kotrt", 2, bytes(32)),
                 '❌_VER16_PROG02': encode_segwit_address("kotrt", 16, bytes(2)),
             }
             for l in BECH32_VALID:

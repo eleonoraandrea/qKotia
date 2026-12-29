@@ -167,7 +167,7 @@ BOOST_FIXTURE_TEST_CASE(paths, BasicTestingSetup)
     BOOST_CHECK_EQUAL(Address(OutputType::BECH32, 10, false, 0), "kot1ql27pg0ttv2pvdcqe06dw220epn5yxj64a92t9w");
     BOOST_CHECK_EQUAL(Address(OutputType::BECH32M, 10, false, 0), "kot1ppl7kwghetjyxgt5kerr8x0y5m50m4yazkfd5zmq0k9wtugaa23dqc55ugs");
     BOOST_CHECK_EQUAL(Address(OutputType::PQ_LEGACY, 10, false, 0), "QRJVdHw5wrm4u4c3Ydo9pNVs7TKjhaNcCT");
-    BOOST_CHECK_EQUAL(Address(OutputType::PQ_SEGWIT, 10, false, 0), "kot1zatszj097mjr6dh7wzga526qdpk5xy3hxhh7awtwhsr037mag2yzszcymjc");
+    BOOST_CHECK_EQUAL(Address(OutputType::PQ_SEGWIT, 10, false, 0), "qkot1zatszj097mjr6dh7wzga526qdpk5xy3hxhh7awtwhsr037mag2yzs7kj37p");
 
     for (const auto& [type, coin_type, internal, index, pubkey_hash] : std::vector<std::tuple<OutputType, unsigned int, bool, unsigned int, std::string>>{
              {OutputType::PQ_LEGACY, 10, false, 0, "f9ba2a10acd1e53d62a84d3b379b8334b1e300a92871d8cfac720c8f42e7c559"},
@@ -204,25 +204,34 @@ BOOST_FIXTURE_TEST_CASE(paths, BasicTestingSetup)
 
 BOOST_FIXTURE_TEST_CASE(wallet_addresses, TestingSetup)
 {
-    // Main chain: SegWit and Taproot are not in use
+    // Main chain: until the start, the wallet gives out only addresses that every node protects
     const auto wallet{NewWallet(m_node.chain.get(), /*restored=*/false)};
     BOOST_CHECK(wallet->HaveMnemonic());
     BOOST_CHECK(!wallet->IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET));
     BOOST_CHECK(!wallet->GetMnemonicState().restored && !wallet->GetMnemonicState().scan_needed);
     BOOST_CHECK_EQUAL(wallet->GetAllScriptPubKeyMans().size(), 12U);
     for (unsigned int i = 0; i < 3; ++i) {
-        for (const OutputType type : {OutputType::LEGACY, OutputType::PQ_LEGACY}) {
-            BOOST_CHECK_EQUAL(NewAddress(*wallet, type), Address(type, 10, false, i));
-            BOOST_CHECK_EQUAL(ChangeAddress(*wallet, type), Address(type, 10, true, i));
-        }
+        BOOST_CHECK_EQUAL(NewAddress(*wallet, OutputType::LEGACY), Address(OutputType::LEGACY, 10, false, i));
+        BOOST_CHECK_EQUAL(ChangeAddress(*wallet, OutputType::LEGACY), Address(OutputType::LEGACY, 10, true, i));
+        // The change of coins on Q addresses needs new ones at any time
+        BOOST_CHECK_EQUAL(ChangeAddress(*wallet, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, true, i));
     }
-    for (const OutputType type : {OutputType::P2SH_SEGWIT, OutputType::BECH32, OutputType::BECH32M, OutputType::PQ_SEGWIT}) {
-        BOOST_CHECK_EQUAL(util::ErrorString(wallet->GetNewDestination(type, "")).original, "Error: No " + FormatOutputType(type) + " addresses available.");
-        BOOST_CHECK(!wallet->GetNewChangeDestination(type));
+    for (const OutputType type : {OutputType::P2SH_SEGWIT, OutputType::BECH32, OutputType::BECH32M, OutputType::PQ_LEGACY, OutputType::PQ_SEGWIT}) {
+        BOOST_CHECK_EQUAL(util::ErrorString(wallet->GetNewDestination(type, "")).original, "Quantum Q, SegWit and Taproot addresses can not be used before most of the network protects the coins on them. At least 750 of the last 1000 staked blocks have to come from nodes that do.");
+        BOOST_CHECK_EQUAL(wallet->GetNewChangeDestination(type).has_value(), type == OutputType::PQ_LEGACY);
         // It is prepared for them all the same
         LOCK(wallet->cs_wallet);
         for (const bool internal : {false, true}) {
             BOOST_CHECK_EQUAL(wallet->IsMine(Destination(type, 10, internal, 19)), ISMINE_SPENDABLE);
+        }
+    }
+
+    // A wallet without a chain does not know whether it has started, so it gives out all of them
+    const auto offline{NewWallet(/*chain=*/nullptr, /*restored=*/false)};
+    for (unsigned int i = 0; i < 3; ++i) {
+        for (const OutputType type : {OutputType::LEGACY, OutputType::P2SH_SEGWIT, OutputType::BECH32, OutputType::BECH32M, OutputType::PQ_LEGACY, OutputType::PQ_SEGWIT}) {
+            BOOST_CHECK_EQUAL(NewAddress(*offline, type), Address(type, 10, false, i));
+            BOOST_CHECK_EQUAL(ChangeAddress(*offline, type), Address(type, 10, true, i));
         }
     }
 
@@ -244,7 +253,7 @@ BOOST_FIXTURE_TEST_CASE(wallet_addresses, TestingSetup)
     BOOST_CHECK(!legacy.SetupMnemonic(ToEntropy(WORDS), false));
 }
 
-BOOST_FIXTURE_TEST_CASE(wallet_reload, TestingSetup)
+BOOST_FIXTURE_TEST_CASE(wallet_reload, RegTestingSetup)
 {
     const auto wallet{NewWallet(m_node.chain.get(), /*restored=*/false)};
     for (int i = 0; i < 5; ++i) NewAddress(*wallet, OutputType::PQ_LEGACY);
@@ -253,9 +262,9 @@ BOOST_FIXTURE_TEST_CASE(wallet_reload, TestingSetup)
     auto copy{Reload(*wallet)};
     BOOST_CHECK(copy->HaveMnemonic());
     BOOST_CHECK_EQUAL(copy->GetAllScriptPubKeyMans().size(), 12U);
-    BOOST_CHECK_EQUAL(NewAddress(*copy, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, false, 5));
-    BOOST_CHECK_EQUAL(ChangeAddress(*copy, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, true, 1));
-    BOOST_CHECK_EQUAL(NewAddress(*copy, OutputType::LEGACY), Address(OutputType::LEGACY, 10, false, 0));
+    BOOST_CHECK_EQUAL(NewAddress(*copy, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 1, false, 5));
+    BOOST_CHECK_EQUAL(ChangeAddress(*copy, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 1, true, 1));
+    BOOST_CHECK_EQUAL(NewAddress(*copy, OutputType::LEGACY), Address(OutputType::LEGACY, 1, false, 0));
     mnemonic::SecureBytes entropy;
     BOOST_CHECK(copy->GetMnemonic(entropy));
     BOOST_CHECK(entropy == ToEntropy(WORDS));
@@ -279,7 +288,7 @@ BOOST_FIXTURE_TEST_CASE(wallet_reload, TestingSetup)
     BOOST_CHECK_EQUAL(records.size(), records_before - 1);
     copy = Reload(*wallet, DBErrors::NONCRITICAL_ERROR);
     BOOST_CHECK(copy->TopUpKeyPool());
-    for (unsigned int i = 5; i < 120; ++i) BOOST_REQUIRE_EQUAL(NewAddress(*copy, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, false, i));
+    for (unsigned int i = 5; i < 120; ++i) BOOST_REQUIRE_EQUAL(NewAddress(*copy, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 1, false, i));
     BOOST_CHECK_EQUAL(Reload(*copy)->GetAllScriptPubKeyMans().size(), 12U);
 
     // Without its words, a wallet still has its keys
@@ -290,10 +299,10 @@ BOOST_FIXTURE_TEST_CASE(wallet_reload, TestingSetup)
     }), 1U);
     copy = Reload(*wallet, DBErrors::NONCRITICAL_ERROR);
     BOOST_CHECK(!copy->GetMnemonic(entropy));
-    BOOST_CHECK_EQUAL(NewAddress(*copy, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, false, 5));
+    BOOST_CHECK_EQUAL(NewAddress(*copy, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 1, false, 5));
 }
 
-BOOST_FIXTURE_TEST_CASE(wallet_secrets, TestingSetup)
+BOOST_FIXTURE_TEST_CASE(wallet_secrets, RegTestingSetup)
 {
     const auto wallet{NewWallet(m_node.chain.get(), /*restored=*/false)};
     const mnemonic::SecureBytes entropy{ToEntropy(WORDS)};
@@ -305,11 +314,11 @@ BOOST_FIXTURE_TEST_CASE(wallet_secrets, TestingSetup)
     KeyOriginInfo origin;
     for (const OutputType type : PQ_OUTPUT_TYPES) {
         for (const bool internal : {false, true}) {
-            BOOST_REQUIRE(mnemonic::DerivePQChainKey(master_key, type, 10, internal, chain_key, origin));
+            BOOST_REQUIRE(mnemonic::DerivePQChainKey(master_key, type, 1, internal, chain_key, origin));
             parents.push_back(chain_key);
         }
     }
-    BOOST_REQUIRE(mnemonic::DeriveAccountKey(master_key, OutputType::LEGACY, 10, account_key, origin));
+    BOOST_REQUIRE(mnemonic::DeriveAccountKey(master_key, OutputType::LEGACY, 1, account_key, origin));
     const auto check_public_keys{[&] {
         for (const CExtKey& parent : parents) {
             const CPubKey pubkey{parent.key.GetPubKey()};
@@ -334,7 +343,7 @@ BOOST_FIXTURE_TEST_CASE(wallet_secrets, TestingSetup)
 
     // No other keys: the words stay valid
     BOOST_CHECK_EQUAL(wallet->GetAllScriptPubKeyMans().size(), 12U);
-    BOOST_CHECK_EQUAL(NewAddress(*wallet, OutputType::LEGACY), Address(OutputType::LEGACY, 10, false, 0));
+    BOOST_CHECK_EQUAL(NewAddress(*wallet, OutputType::LEGACY), Address(OutputType::LEGACY, 1, false, 0));
 
     // While the wallet is locked, there are only the prepared Q addresses. The first one was used, and one more made for it.
     mnemonic::SecureBytes read;
@@ -342,13 +351,13 @@ BOOST_FIXTURE_TEST_CASE(wallet_secrets, TestingSetup)
         BOOST_CHECK(locked->IsLocked());
         BOOST_CHECK(!locked->GetMnemonic(read));
         BOOST_CHECK(!locked->Unlock("wrong"));
-        for (unsigned int i = 1; i <= DEFAULT_PQ_KEYPOOL_SIZE; ++i) BOOST_REQUIRE_EQUAL(NewAddress(*locked, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, false, i));
+        for (unsigned int i = 1; i <= DEFAULT_PQ_KEYPOOL_SIZE; ++i) BOOST_REQUIRE_EQUAL(NewAddress(*locked, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 1, false, i));
         BOOST_CHECK_EQUAL(util::ErrorString(locked->GetNewDestination(OutputType::PQ_LEGACY, "")).original, "Error: All prepared Q addresses are used. Unlock the wallet to make new ones.");
         BOOST_CHECK(locked->Unlock("passphrase"));
         BOOST_CHECK(locked->GetMnemonic(read));
         BOOST_CHECK(read == entropy);
         BOOST_CHECK(locked->Lock());
-        BOOST_CHECK_EQUAL(NewAddress(*locked, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, false, DEFAULT_PQ_KEYPOOL_SIZE + 1));
+        BOOST_CHECK_EQUAL(NewAddress(*locked, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 1, false, DEFAULT_PQ_KEYPOOL_SIZE + 1));
     }
 
     // A wallet that was encrypted before it got its words
@@ -364,12 +373,12 @@ BOOST_FIXTURE_TEST_CASE(wallet_secrets, TestingSetup)
     BOOST_CHECK_EQUAL(NewAddress(encrypted, OutputType::PQ_LEGACY), first);
 }
 
-BOOST_FIXTURE_TEST_CASE(wallet_lookahead, TestingSetup)
+BOOST_FIXTURE_TEST_CASE(wallet_lookahead, RegTestingSetup)
 {
     // Only a restored wallet looks far ahead for Q addresses
     const auto known{[](CWallet& wallet, OutputType type, bool internal, unsigned int index) {
         LOCK(wallet.cs_wallet);
-        return wallet.IsMine(Destination(type, 10, internal, index)) == ISMINE_SPENDABLE;
+        return wallet.IsMine(Destination(type, 1, internal, index)) == ISMINE_SPENDABLE;
     }};
     const auto created{NewWallet(m_node.chain.get(), /*restored=*/false)}, restored{NewWallet(m_node.chain.get(), /*restored=*/true)};
     BOOST_CHECK(restored->GetMnemonicState().restored && restored->GetMnemonicState().scan_needed);
@@ -388,19 +397,19 @@ BOOST_FIXTURE_TEST_CASE(wallet_lookahead, TestingSetup)
     const auto pay{[&](CWallet& wallet, unsigned int index) {
         CMutableTransaction tx;
         tx.vin.emplace_back(Txid::FromUint256(InsecureRand256()), 0);
-        tx.vout.emplace_back(COIN, GetScriptForDestination(Destination(OutputType::PQ_LEGACY, 10, false, index)));
+        tx.vout.emplace_back(COIN, GetScriptForDestination(Destination(OutputType::PQ_LEGACY, 1, false, index)));
         LOCK(wallet.cs_wallet);
         wallet.transactionAddedToMempool(MakeTransactionRef(tx));
     }};
     pay(*created, 30);
     BOOST_CHECK(known(*created, OutputType::PQ_LEGACY, false, 30 + DEFAULT_PQ_KEYPOOL_SIZE));
     BOOST_CHECK(!known(*created, OutputType::PQ_LEGACY, false, 31 + DEFAULT_PQ_KEYPOOL_SIZE));
-    BOOST_CHECK_EQUAL(NewAddress(*created, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, false, 31));
+    BOOST_CHECK_EQUAL(NewAddress(*created, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 1, false, 31));
     {
         // They are shown as addresses of the wallet
         LOCK(created->cs_wallet);
-        BOOST_CHECK(created->FindAddressBookEntry(Destination(OutputType::PQ_LEGACY, 10, false, 0)));
-        BOOST_CHECK(created->FindAddressBookEntry(Destination(OutputType::PQ_LEGACY, 10, false, 30)));
+        BOOST_CHECK(created->FindAddressBookEntry(Destination(OutputType::PQ_LEGACY, 1, false, 0)));
+        BOOST_CHECK(created->FindAddressBookEntry(Destination(OutputType::PQ_LEGACY, 1, false, 30)));
     }
 
     // A locked wallet can not make more. It remembers when they might not be enough.

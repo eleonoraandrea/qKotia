@@ -117,6 +117,8 @@ public:
     /** BIP44 coin type of wallets with words */
     unsigned int BIP44CoinType() const { return m_bip44_coin_type; }
     const std::string& Bech32HRP() const { return bech32_hrp; }
+    /** The same for witness version 2, the SegWit form of Q addresses: everybody can see which ones are made for a time with quantum computers */
+    const std::string& P2MRHRP() const { return m_p2mr_hrp; }
     const std::string& CashAddrPrefix() const { return m_cashaddr_prefix; }
     const std::vector<uint8_t>& FixedSeeds() const { return vFixedSeeds; }
     const CCheckpointData& Checkpoints() const { return checkpointData; }
@@ -177,6 +179,7 @@ protected:
     std::vector<unsigned char> base58Prefixes[MAX_BASE58_TYPES];
     unsigned int m_bip44_coin_type{1};
     std::string bech32_hrp;
+    std::string m_p2mr_hrp;
     std::string m_cashaddr_prefix;
     ChainType m_chain_type;
     CBlock genesis;

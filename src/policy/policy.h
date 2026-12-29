@@ -94,7 +94,8 @@ static constexpr unsigned int EXTRA_DESCENDANT_TX_SIZE_LIMIT{10000};
  * see CheckInputScripts() for details.
  *
  * Note that this does not affect consensus validity; see GetBlockScriptFlags()
- * for that.
+ * for that. The rules for new kinds of addresses are mandatory only after their
+ * start; see MemPoolAccept::PolicyScriptChecks().
  */
 static constexpr unsigned int MANDATORY_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY_P2SH |
                                                              SCRIPT_VERIFY_DERSIG |

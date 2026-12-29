@@ -577,6 +577,8 @@ public:
         const int height{WITH_LOCK(::cs_main, return chainman().ActiveChain().Height())};
         return height >= 0 ? std::optional{height} : std::nullopt;
     }
+    std::optional<int> getActivationHeight(Consensus::BuriedDeployment dep) override { return chainman().ActivationHeight(dep); }
+    std::optional<int> getNewAddressesCount() override { return chainman().NewAddressesCount(); }
     uint256 getBlockHash(int height) override
     {
         LOCK(::cs_main);
