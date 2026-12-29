@@ -96,6 +96,9 @@ Skip if you don't intend to use legacy wallets.
 ``` bash
 brew install berkeley-db@5
 ```
+
+Use it only for tests: the file of a legacy wallet can still have private keys in clear text after encryption.
+For other purposes, build Berkeley DB in depends, see [build-unix.md](build-unix.md#berkeley-db).
 ---
 
 #### GUI Dependencies

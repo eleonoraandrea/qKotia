@@ -4,13 +4,22 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test Wallet encryption"""
 
+import struct
+import subprocess
+import sys
 import threading
 import time
 
 from test_framework.authproxy import JSONRPCException
+from test_framework.bdb import (
+    BTREE_LEAF,
+    PAGE_HEADER_SIZE,
+)
 from test_framework.blocktools import COINBASE_MATURITY
+from test_framework.messages import hash256
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
+    assert_greater_than,
     assert_raises_rpc_error,
     assert_equal,
     get_rpc_proxy,
@@ -28,8 +37,94 @@ class WalletEncryptionTest(BitcoinTestFramework):
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
+        if not self.options.descriptors:
+            self.skip_if_no_wallet_tool()
+
+    def test_file_of_legacy_wallet(self):
+        node = self.nodes[0]
+        dump = node.datadir_path / "records.txt"
+
+        def wallet_tool(name, command):
+            subprocess.run([self.options.bitcoinwallet, f"-datadir={node.datadir_path}", f"-chain={self.chain}", f"-wallet={name}",
+                            f"-dumpfile={dump}", command], check=True, capture_output=True)
+
+        def unload(name):
+            node.unloadwallet(name)
+            return node.wallets_path / name / self.wallet_data_filename
+
+        def read_records(name):
+            dump.unlink(missing_ok=True)
+            wallet_tool(name, "dump")
+            return dict(line.split(",") for line in dump.read_text().splitlines()[:-1])
+
+        def count_keys(file):
+            content = file.read_bytes()
+            return sum(key in content for key in keys)
+
+        self.log.info("No private key is left in clear text in the file of a large wallet after encryption")
+        node.createwallet("large")
+        wallet = node.get_wallet_rpc("large")
+        wallet.keypoolrefill(1000)
+        address = wallet.getnewaddress()
+        private_key = wallet.dumpprivkey(address)
+        q_address = wallet.getnewpqaddress()
+        backup = node.datadir_path / "large.bak"
+        wallet.backupwallet(backup)
+        file = unload("large")
+        keys = []
+        for key, value in list(read_records("large").items())[2:]:
+            key, value = bytes.fromhex(key), bytes.fromhex(value)
+            if key.startswith(b"\x03key"):
+                keys.append(value.split(bytes.fromhex("0201010420"), 1)[1][:32])
+            elif key.startswith(b"\x05pqkey"):
+                keys.append(value[1:33])
+        assert_greater_than(len(keys), 2000)
+        assert_equal(count_keys(file), len(keys))
+        # The file is larger than the cache of Berkeley DB. So the new file gets memory that had pages of the old one before.
+        # This fails if Berkeley DB was built without --enable-umrw, see depends/packages/bdb.mk.
+        assert_greater_than(file.stat().st_size, 1024 * 1024)
+        node.loadwallet("large")
+        wallet.encryptwallet("pass")
+        assert_equal(count_keys(unload("large")), 0)
+
+        self.log.info("The file of a legacy wallet that an older version encrypted is rewritten once")
+        records = read_records("large")
+        text = "".join(f"{key},{value}\n" for key, value in {**records, b"\x07version".hex(): struct.pack("<i", 2002700).hex()}.items())
+        dump.write_text(text + f"checksum,{hash256(text.encode()).hex()}\n")
+        wallet_tool("old", "createfromdump")
+        # Put a private key into the unused part of a page
+        file = node.wallets_path / "old" / self.wallet_data_filename
+        content = bytearray(file.read_bytes())
+        page_size = int.from_bytes(content[20:24], sys.byteorder)
+        for page in range(0, len(content), page_size):
+            entries, end, _, page_type = struct.unpack("=HHBB", content[page + 20:page + PAGE_HEADER_SIZE])
+            if page_type == BTREE_LEAF and end - 2 * entries - PAGE_HEADER_SIZE >= 32:
+                content[page + end - 32:page + end] = keys[0]
+                break
+        file.write_bytes(content)
+        assert_equal(count_keys(file), 1)
+        # What an interrupted run left behind must not get into the new file. It is moved, not deleted
+        interrupted = file.with_name(file.name + ".rewrite")
+        interrupted.write_bytes(backup.read_bytes())
+        message = "Rewriting the file of this encrypted wallet once"
+        with node.assert_debug_log([message]):
+            node.loadwallet("old")
+        assert_equal(count_keys(unload("old")), 0)
+        assert not interrupted.exists()
+        assert_equal([path.read_bytes() for path in file.parent.glob("*.rewrite.*.bak")], [backup.read_bytes()])
+        assert_equal(read_records("old"), records)
+        with node.assert_debug_log(["Wallet file version"], unexpected_msgs=[message]):
+            node.loadwallet("old")
+        wallet = node.get_wallet_rpc("old")
+        assert_equal(wallet.getaddressinfo(q_address)["ismine"], True)
+        with WalletUnlock(wallet, "pass"):
+            assert_equal(wallet.dumpprivkey(address), private_key)
+        node.unloadwallet("old")
 
     def run_test(self):
+        if not self.options.descriptors:
+            self.test_file_of_legacy_wallet()
+
         passphrase = "WalletPassphrase"
         passphrase2 = "SecondWalletPassphrase"
 

@@ -2533,6 +2533,16 @@ DBErrors CWallet::LoadWallet()
         }
     }
 
+    // If the file still has an old version number, an older version has encrypted this wallet, see
+    // WalletBatch::LoadWallet(). It is rewritten like after encryption, and this sets the new number. If that fails, the
+    // old file stays, and the next start tries it again.
+    int last_client{CLIENT_VERSION};
+    if (nLoadWalletRet == DBErrors::LOAD_OK && IsCrypted() && GetDatabase().Format() == "bdb" &&
+        GetDatabase().MakeBatch()->Read(DBKeys::VERSION, last_client) && last_client != CLIENT_VERSION) {
+        WalletLogPrintf("Rewriting the file of this encrypted wallet once, an older version could leave private keys in it\n");
+        if (GetDatabase().Rewrite()) GetDatabase().ReloadDbEnv();
+    }
+
     if (m_spk_managers.empty()) {
         assert(m_external_spk_managers.empty());
         assert(m_internal_spk_managers.empty());

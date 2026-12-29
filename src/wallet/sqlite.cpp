@@ -289,6 +289,11 @@ void SQLiteDatabase::Open()
         throw std::runtime_error(strprintf("SQLiteDatabase: Unable to end exclusive lock transaction: %s\n", sqlite3_errstr(ret)));
     }
 
+    // The journal (wallet.dat-journal) has the old content of the changed pages. In exclusive locking mode SQLite does not
+    // delete it after a transaction, it only makes the header invalid. After a wallet was encrypted, its private keys and
+    // words would stay there in clear text until the wallet is closed. With this limit the journal is emptied every time.
+    SetPragma(m_db, "journal_size_limit", "0", "Failed to limit the size of the journal");
+
     // Enable fullfsync for the platforms that use it
     SetPragma(m_db, "fullfsync", "true", "Failed to enable fullfsync");
 

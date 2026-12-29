@@ -5,8 +5,10 @@ $(package)_file_name=db5.3_$($(package)_version).orig.tar.xz
 $(package)_sha256_hash=e1f85c8b6ebd0ed3ca72fa0ae97b65006f6d0bd0cd6f4ac24bed103cb5497bf5
 $(package)_build_subdir=build_unix
 
+# --enable-umrw: every byte of a new page gets a fixed value. Without it a new page keeps what was in this memory before,
+# and the file of a wallet that was just encrypted can still have private keys in clear text.
 define $(package)_set_vars
-$(package)_config_opts=--disable-shared --enable-cxx --disable-replication --enable-option-checking
+$(package)_config_opts=--disable-shared --enable-cxx --disable-replication --enable-option-checking --enable-umrw
 $(package)_config_opts_mingw32=--enable-mingw
 $(package)_config_opts_linux=--with-pic
 $(package)_config_opts_freebsd=--with-pic

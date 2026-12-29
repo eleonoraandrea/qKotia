@@ -575,6 +575,15 @@ bool BerkeleyDatabase::Rewrite(const char* pszSkip)
                 bool fSuccess = true;
                 LogPrintf("BerkeleyBatch::Rewrite: Rewriting %s...\n", strFile);
                 std::string strFileRes = strFile + ".rewrite";
+                if (!env->IsMock() && fs::exists(env->Directory() / fs::PathFromString(strFileRes))) {
+                    // An interrupted run left this file. Its old records must not get into the new file. It gets another
+                    // name, because it is all that is left of a wallet if the run was interrupted at its very end.
+                    const std::string strFileOld = strprintf("%s.%d.bak", strFileRes, GetTime());
+                    LogPrintf("BerkeleyBatch::Rewrite: Moving %s of an interrupted run to %s\n", strFileRes, strFileOld);
+                    std::error_code ec;
+                    fs::rename(env->Directory() / fs::PathFromString(strFileRes), env->Directory() / fs::PathFromString(strFileOld), ec);
+                    if (ec) fSuccess = false;
+                }
                 { // surround usage of db with extra {}
                     BerkeleyBatch db(*this, true);
                     std::unique_ptr<Db> pdbCopy = std::make_unique<Db>(env->dbenv.get(), 0);

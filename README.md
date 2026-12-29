@@ -95,7 +95,9 @@ window. Some options: `--without-gui` (no window), `--disable-wallet`,
 `--with-incompatible-bdb` is for every version of Berkeley DB other than 5.3,
 which is the version of qKotia 2.0.27. Wallet files can become unreadable for
 programs that were built with an older version of Berkeley DB, so make a backup
-first.
+first. For legacy wallets that you encrypt, use the Berkeley DB of `depends/` and
+not a package of your system, see
+[doc/build-unix.md](doc/build-unix.md#berkeley-db).
 
 The recipes in [depends/](depends/README.md) build all these libraries in fixed
 versions and link them into the programs. Release builds are made this way. The

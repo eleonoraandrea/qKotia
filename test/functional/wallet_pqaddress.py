@@ -365,6 +365,13 @@ class WalletPQAddressTest(BitcoinTestFramework):
         return [bytes.fromhex(value)[1:1 + size] for name, size in records.items() for key, value in (line.split(",") for line in files[0])
                 if bytes.fromhex(key).startswith(bytes([len(name)]) + name)]
 
+    def check_files(self, secrets):
+        """Not one of the secrets is in clear text in a file of the wallet"""
+        for file in (self.node.chain_path / "q").rglob("*"):
+            if file.is_file():
+                content = file.read_bytes()
+                assert not any(secret[:32] in content for secret in secrets), file
+
     def test_encryption_and_backup(self):
         self.log.info("A backup has all Q addresses that existed then. The words have all later ones, too")
         backup = self.node.datadir_path / "q.bak"
@@ -378,13 +385,11 @@ class WalletPQAddressTest(BitcoinTestFramework):
         assert_equal(len(set(secrets)), expected)
         assert all(len(secret) >= 16 for secret in secrets)
         self.wallet.encryptwallet(PASSPHRASE)
+        # While the wallet is open, there are more files than wallet.dat
+        self.check_files(secrets)
         assert_equal(self.secrets(encrypted=False), [])
         assert_equal(len(self.secrets(encrypted=True)), expected)
-        # Not one of them is left in clear text
-        for file in (self.node.chain_path / "q").rglob("*"):
-            if file.is_file():
-                content = file.read_bytes()
-                assert not any(secret[:32] in content for secret in secrets), file
+        self.check_files(secrets)
         if self.words:
             # Some addresses are prepared
             self.receive(self.new_address(), 1)

@@ -56,14 +56,13 @@ SQLite is required for the descriptor wallet, which every wallet with 12 words i
 
     sudo apt install libsqlite3-dev
 
-Berkeley DB is only required for the legacy wallet, the wallet of all older versions. The distributed executables use
-Berkeley DB 5.3, and so do Ubuntu and Debian:
-
-    sudo apt install libdb5.3++-dev
+Berkeley DB is only required for the legacy wallet, the wallet of all older versions. Build version 5.3
+[yourself](#berkeley-db), like for the distributed executables. The package `libdb5.3++-dev` of Ubuntu and Debian has the
+same version, but use it only for tests: the file of a legacy wallet can still have private keys in clear text after
+encryption.
 
 Wallet files that were opened by a program with a later version of Berkeley DB can become unreadable for programs with
-version 5.3. If you do not care about that, pass `--with-incompatible-bdb` to configure. If there is no package with version
-5.3, you can build Berkeley DB [yourself](#berkeley-db).
+version 5.3. If you do not care about that, pass `--with-incompatible-bdb` to configure.
 
 To build kotia without wallet, see [*Disable-wallet mode*](#disable-wallet-mode)
 
@@ -117,12 +116,10 @@ SQLite is required for the descriptor wallet, which every wallet with 12 words i
 
     sudo dnf install sqlite-devel
 
-Berkeley DB is only required for the legacy wallet, the wallet of all older versions. The distributed executables use
-Berkeley DB 5.3, and so does Fedora:
-
-    sudo dnf install libdb-devel libdb-cxx-devel
-
-If there is no package with version 5.3, you can build Berkeley DB [yourself](#berkeley-db).
+Berkeley DB is only required for the legacy wallet, the wallet of all older versions. Build version 5.3
+[yourself](#berkeley-db), like for the distributed executables. The packages `libdb-devel` and `libdb-cxx-devel` of Fedora
+have the same version, but use them only for tests: the file of a legacy wallet can still have private keys in clear text
+after encryption.
 
 To build kotia without wallet, see [*Disable-wallet mode*](#disable-wallet-mode)
 
@@ -168,8 +165,12 @@ not use the packages of your Linux distribution.
 ### Berkeley DB
 
 The legacy wallet uses Berkeley DB. To ensure backwards compatibility it is
-recommended to use Berkeley DB 5.3. If you have to build it yourself, and don't
-want to use any other libraries built in depends, you can do:
+recommended to use Berkeley DB 5.3. The one in depends is built with
+`--enable-umrw`. Without this option, a new page of a file keeps what was in
+memory before, and that can be private keys in clear text. The packages of Linux
+distributions are built without it, and `wallet_encryption.py --legacy-wallet`
+fails with them. If you don't want to use any other libraries built in depends,
+you can do:
 ```bash
 make -C depends NO_BOOST=1 NO_LIBEVENT=1 NO_OPENSSL=1 NO_QT=1 NO_SQLITE=1 NO_NATPMP=1 NO_UPNP=1 NO_ZMQ=1 NO_USDT=1
 ...

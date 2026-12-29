@@ -1437,7 +1437,10 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
     for (const uint256& hash : upgraded_txs)
         WriteTx(pwallet->mapWallet.at(hash));
 
-    if (!has_last_client || last_client != CLIENT_VERSION) // Update
+    // Versions before 3.0.0 could leave private keys in clear text in unused parts of the file when they encrypted a
+    // wallet. Such a file keeps its old version number until CWallet::LoadWallet() has rewritten it.
+    const bool old_encrypted_file{last_client < 3000000 && pwallet->IsCrypted() && !pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)};
+    if (!old_encrypted_file && (!has_last_client || last_client != CLIENT_VERSION)) // Update
         m_batch->Write(DBKeys::VERSION, CLIENT_VERSION);
 
     if (any_unordered)
