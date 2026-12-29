@@ -124,7 +124,8 @@ public:
         consensus.nLockedInPeriods = 10;
         consensus.vDeployments[Consensus::DEPLOYMENT_NEWADDRESSES].nStartTime = 1798761600; // 2027-01-01 00:00:00 UTC
 
-        consensus.nMinimumChainWork = uint256{"0000000000000000000000000000000000000000000000000000000000100001"};
+        // The work up to block 1567000. It was 685 blocks deep then, nodes do not go back that far (nMaxReorganizationDepth)
+        consensus.nMinimumChainWork = uint256{"0000000000000000000000000000000000000000000002cb1ccd59e68c913f47"};
         consensus.defaultAssumeValid = uint256{};
 
         consensus.nLastPOWBlock = 1000000;
