@@ -2,12 +2,14 @@
 # Copyright (c) 2026 The Kotia developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""The staked blocks decide when the new kinds of addresses start.
+"""The staked blocks decide when SegWit, Taproot and P2MR addresses start.
 
-Nodes without the rules for Q, SegWit and Taproot addresses let anyone take the coins on them. So all of
-these rules start together, and not before most of the stakers have them: at the end of a period, 108 of the
-last 144 blocks (on the main network 750 of 1000) must have the mark of a version that knows the rules.
-Mined blocks do not count. Then there is time to update: one more period (on the main network ten)."""
+Nodes without the rules for these addresses let anyone take the coins on them. So all of these rules start
+together, and not before most of the stakers have them: at the end of a period, 108 of the last 144 blocks
+(on the main network 750 of 1000) must have the mark of a version that knows the rules. Mined blocks do not
+count. Then there is time to update: one more period (on the main network ten).
+
+Addresses that start with Q do not wait. The rule that protects their coins is in force in every block."""
 
 from decimal import Decimal
 
@@ -65,9 +67,9 @@ MINED_VERSION = NEW_VERSION | 1 << 27
 # What every other deployment of the test chain does
 TESTDUMMY = 1 << 28
 
-NOT_YET = f"Quantum Q, SegWit and Taproot addresses can not be used before most of the network protects the coins on them. At least {THRESHOLD} of the last {PERIOD} staked blocks have to come from nodes that do."
-FROM_START = f"Quantum Q, SegWit and Taproot addresses can be used from block {START} on. Before it, anyone could take the coins."
-ONE_OF_THEM = ["segwit", "taproot", "pq"]
+NOT_YET = f"SegWit, Taproot and qkotrt1z... addresses can not be used before most of the network protects the coins on them. At least {THRESHOLD} of the last {PERIOD} staked blocks have to come from nodes that do."
+FROM_START = f"SegWit, Taproot and qkotrt1z... addresses can be used from block {START} on. Before it, anyone could take the coins."
+ONE_OF_THEM = ["segwit", "taproot"]
 Q_ADDRESS_BYTE = 58
 # Nobody has keys for these, and without the rules nobody needs them
 KEY_HASH = bytes(19) + b"\x01"
@@ -88,8 +90,7 @@ class NewAddressesTest(BitcoinTestFramework):
         # As on the main network
         self.rules = ["-vbparams=newaddresses:0:9223372036854775807"]
         self.extra_args = [
-            # At first like qKotia 2.0.27, where Q addresses can be used at once
-            self.rules + ["-testactivationheight=pq@0"],
+            self.rules,
             self.rules + [f"-blockversion={OLD_VERSION}"],
             self.rules + [f"-blockversion={MINED_VERSION}"],
             self.rules,
@@ -131,6 +132,7 @@ class NewAddressesTest(BitcoinTestFramework):
             expected["height"] = height
         for name in ONE_OF_THEM:
             assert_equal(deployments[name], expected)
+        assert_equal(deployments["pq"], {"type": "buried", "active": True, "height": 0})
         assert_equal(self.version(), OLD_VERSION | TESTDUMMY * self.testdummy() | MARK * (status in ["started", "locked_in"]))
 
     def testdummy(self):
@@ -143,11 +145,12 @@ class NewAddressesTest(BitcoinTestFramework):
         """The wallet neither gives such an address out nor pays to one"""
         for address_type in self.address_types:
             assert_raises_rpc_error(-8, reason, self.node.getnewaddress, "", address_type)
-        assert_raises_rpc_error(-8, reason, self.node.getnewpqaddress)
+        assert_raises_rpc_error(-8, reason, self.node.getnewpqaddress, "", "q-segwit")
         for address in self.foreign:
             assert_equal(self.node.validateaddress(address)["isvalid"], True)
             assert_raises_rpc_error(-6, reason, self.node.sendtoaddress, address, 1)
-        assert_equal(self.node.getaddressinfo(self.node.getnewaddress())["ismine"], True)
+        for address in (self.node.getnewaddress(), self.node.getnewaddress("", "q-legacy"), self.node.getnewpqaddress()):
+            assert_equal(self.node.getaddressinfo(address)["ismine"], True)
 
     def spend_q_coin(self):
         """The change of a coin on a Q address goes to a Q address, before the start and after it"""
@@ -172,22 +175,17 @@ class NewAddressesTest(BitcoinTestFramework):
         self.node = self.nodes[0]
         self.words = self.options.descriptors
         self.node.createwallet(wallet_name=self.default_wallet_name, descriptors=self.words, mnemonic=self.words, load_on_startup=True)
-        self.address_types = ["q-legacy", "q-segwit", "bech32", "p2sh-segwit"] + ["bech32m"] * self.words
+        self.address_types = ["q-segwit", "bech32", "p2sh-segwit"] + ["bech32m"] * self.words
 
-        self.log.info("Somebody has coins on Q addresses already")
+        self.log.info("Addresses that start with Q can be used at once")
         self.generatetoaddress(self.node, 20, self.node.getnewaddress(), sync_fun=self.no_op)
         self.make(10)
-        self.foreign_q = self.node.getnewpqaddress()
         self.q_addresses = [self.node.getnewpqaddress() for _ in range(3)]
         for address in self.q_addresses:
             self.node.sendtoaddress(address, 10)
         self.make(1)
-        self.foreign = [self.foreign_q, program_to_witness(0, KEY_HASH), program_to_witness(1, ROOT), program_to_witness(2, ROOT)]
+        self.foreign = [program_to_witness(0, KEY_HASH), program_to_witness(1, ROOT), program_to_witness(2, ROOT)]
         self.foreign_k = self.nodes[1].get_deterministic_priv_key().address
-        self.node.extra_args = self.rules
-        self.restart()
-        self.connect_nodes(1, 0)
-        self.connect_nodes(2, 0)
 
         self.log.info("The first period: nobody asks yet")
         self.check_state("defined")
@@ -239,16 +237,16 @@ class NewAddressesTest(BitcoinTestFramework):
         self.check_state("locked_in", height=START)
         self.test_restart()
 
-        self.log.info("The last block before the start: everything is as it was in older versions")
+        self.log.info("The last block before the start: nobody checks the coins on SegWit addresses yet")
         self.check_closed(FROM_START)
-        self.test_theft_in_mempool(disconnect=False)
+        self.test_theft_in_mempool()
         self.test_thefts(start=False)
         assert_equal(self.node.getblockcount(), START - 1)
 
         self.log.info("The first block with the new rules")
         self.check_state("active", height=START)
         assert_equal([rule for rule in ["pq", "!segwit", "newaddresses"] if rule in self.node.getblocktemplate({"rules": ["segwit"]})["rules"]], ["pq", "!segwit", "newaddresses"])
-        self.test_theft_in_mempool(disconnect=True)
+        self.test_theft_in_mempool()
         self.test_thefts(start=True)
         self.test_wallet_after_start()
         self.test_blocks_for_old_peers()
@@ -264,17 +262,22 @@ class NewAddressesTest(BitcoinTestFramework):
             assert_equal(self.nodes[3].getdeploymentinfo(), self.node.getdeploymentinfo())
 
     def test_change_before_start(self):
-        self.log.info("Until the start, coins on Q addresses still pay with change on Q addresses, and no others do")
+        self.log.info("The change of coins on Q addresses goes to Q addresses, that of others only if somebody wants it")
         q_coin = next(coin for coin in self.node.listunspent() if is_q_address(coin["address"]))
         other_coin = next(coin for coin in self.node.listunspent() if not is_q_address(coin["address"]))
         assert is_q_address(self.change_of(q_coin))
         assert not is_q_address(self.change_of(other_coin))
         q_address = self.q_addresses[0]
         assert_equal(self.change_of(q_coin, changeAddress=q_address), q_address)
-        assert_raises_rpc_error(-4, FROM_START, self.change_of, other_coin, changeAddress=q_address)
+        assert_equal(self.change_of(other_coin, changeAddress=q_address), q_address)
+        for coin in (q_coin, other_coin):
+            assert_raises_rpc_error(-4, FROM_START, self.change_of, coin, changeAddress=self.foreign[0])
         self.restart(extra_args=self.rules + ["-changetype=q-legacy"])
         assert is_q_address(self.change_of(q_coin))
-        assert_raises_rpc_error(-4, FROM_START, self.change_of, other_coin)
+        if self.words:
+            assert is_q_address(self.change_of(other_coin))
+        else:
+            assert_raises_rpc_error(-4, "No q-legacy addresses available", self.change_of, other_coin)
         self.restart()
         self.connect_nodes(1, 0)
         self.connect_nodes(2, 0)
@@ -301,26 +304,27 @@ class NewAddressesTest(BitcoinTestFramework):
         self.check_closed(FROM_START)
 
     def fund_thefts(self):
-        """Coins on the new kinds of addresses that belong to nobody: the first half for before the start"""
-        scripts = [CScript([KEY_HASH, OP_NOP4]), CScript([0, KEY_HASH]), CScript([OP_1, ROOT]), CScript([OP_2, ROOT])]
+        """Coins that belong to nobody: on SegWit addresses, the first half for before the start, and one on a Q address"""
+        scripts = [CScript([0, KEY_HASH]), CScript([OP_1, ROOT]), CScript([OP_2, ROOT])] * 2 + [CScript([KEY_HASH, OP_NOP4])]
         coin = max(self.node.listunspent(), key=lambda coin: coin["amount"])
-        tx = tx_from_hex(self.node.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], {self.node.getnewaddress(): coin["amount"] - 9}))
-        tx.vout += [CTxOut(COIN, script) for script in scripts * 2]
+        tx = tx_from_hex(self.node.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], {self.node.getnewaddress(): coin["amount"] - 8}))
+        tx.vout += [CTxOut(COIN, script) for script in scripts]
         tx = tx_from_hex(self.node.signrawtransactionwithwallet(tx.serialize().hex())["hex"])
         tx.rehash()
         self.generateblock(self.node, output="raw(51)", transactions=[tx.serialize().hex()], sync_fun=lambda: self.sync_all(self.nodes[:3]))
         self.thefts = []
-        for n in range(1, 1 + len(scripts) * 2):
+        for n in range(1, 1 + len(scripts)):
             theft = CTransaction()
             theft.nTime = tx.nTime
             theft.vin = [CTxIn(COutPoint(tx.sha256, n))]
             theft.vout = [CTxOut(COIN // 2, CScript([OP_1]))]
             theft.rehash()
             self.thefts.append(theft)
-        # The coins on SegWit addresses at once, but this time the output is one that the nodes relay
+        self.q_theft = self.thefts.pop()
+        # The second half at once, but this time the output is one that the nodes relay
         self.no_witness = CTransaction()
         self.no_witness.nTime = tx.nTime
-        self.no_witness.vin = [theft.vin[0] for theft in self.thefts[len(scripts) + 1:]]
+        self.no_witness.vin = [theft.vin[0] for theft in self.thefts[len(self.thefts) // 2:]]
         self.no_witness.vout = [CTxOut(2 * COIN, address_to_scriptpubkey(self.foreign_k))]
         self.no_witness.rehash()
         # A coin of the wallet, but the signature is wrong
@@ -337,10 +341,10 @@ class NewAddressesTest(BitcoinTestFramework):
     def generate_with(self, tx):
         return self.generateblock(self.node, output="raw(51)", transactions=[tx.serialize().hex()], sync_fun=lambda: self.sync_all(self.nodes[:3]))
 
-    def test_theft_in_mempool(self, disconnect):
-        self.log.info("A node that passes on what its rules allow is " + ("cut off" if disconnect else "not cut off"))
+    def test_theft_in_mempool(self):
+        self.log.info("A node that passes on a wrong signature of a Q address is cut off")
         # A witness can get lost on the way to us, so a missing one alone is never a reason
-        for tx, cut_off in [(self.wrong_signature, disconnect), (self.no_witness, False)]:
+        for tx, cut_off in [(self.wrong_signature, True), (self.no_witness, False)]:
             result, = self.node.testmempoolaccept([tx.serialize().hex()])
             assert_equal((result["allowed"], result["reject-reason"].split(" (")[0]), (False, "mandatory-script-verify-flag-failed"))
             peer = self.node.add_p2p_connection(P2PDataStore())
@@ -349,9 +353,9 @@ class NewAddressesTest(BitcoinTestFramework):
 
     def test_thefts(self, start):
         half = len(self.thefts) // 2
+        for tx in [self.q_theft, self.wrong_signature] + self.thefts[half:] * start:
+            assert_raises_rpc_error(-25, "testBlockValidity failed", self.generate_with, tx)
         if start:
-            for tx in self.thefts[half:] + [self.wrong_signature]:
-                assert_raises_rpc_error(-25, "testBlockValidity failed", self.generate_with, tx)
             return
         # One block for all of them, for there is only one left
         self.generateblock(self.node, output="raw(51)", transactions=[tx.serialize().hex() for tx in self.thefts[:half]], sync_fun=lambda: self.sync_all(self.nodes[:3]))
@@ -361,7 +365,7 @@ class NewAddressesTest(BitcoinTestFramework):
     def test_wallet_after_start(self):
         self.log.info("The wallet uses all kinds of addresses now")
         self.spend_q_coin()
-        addresses = {self.node.getnewaddress("", address_type): 2 for address_type in self.address_types}
+        addresses = {self.node.getnewaddress("", address_type): 2 for address_type in ["q-legacy"] + self.address_types}
         self.node.sendmany("", addresses)
         for foreign in self.foreign:
             self.node.sendtoaddress(foreign, 1)

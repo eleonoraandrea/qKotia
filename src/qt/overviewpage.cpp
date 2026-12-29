@@ -274,9 +274,6 @@ void OverviewPage::setClientModel(ClientModel *model)
 
         connect(model->getOptionsModel(), &OptionsModel::fontForMoneyChanged, this, &OverviewPage::setMonospacedFont);
         setMonospacedFont(clientModel->getOptionsModel()->getFontForMoney());
-
-        // Every block can bring the start of the Q addresses nearer
-        connect(model, &ClientModel::numBlocksChanged, this, &OverviewPage::updateQuantumStatus);
     }
 }
 
@@ -395,8 +392,7 @@ void OverviewPage::updateQuantumStatus()
         tooltip = tr("Use Receive to create a Q address.");
         if (!walletModel->wallet().hasMnemonic()) tooltip += " " + tr("Back up the wallet file after creating it.");
     } else {
-        tooltip = QString::fromStdString(walletModel->wallet().getWaitingReason(OutputType::PQ_LEGACY).translated);
-        if (tooltip.isEmpty()) tooltip = tr("This wallet cannot create Q addresses.");
+        tooltip = tr("This wallet cannot create Q addresses.");
     }
     ui->quantumStatus->setText(active ? tr("Quantum Q active") : tr("Quantum Q inactive"));
     ui->quantumStatus->setToolTip(tooltip);

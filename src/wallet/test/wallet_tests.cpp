@@ -1063,13 +1063,10 @@ BOOST_AUTO_TEST_CASE(address_purpose_signkey_roundtrip)
 struct SegwitStartSetup : public TestingSetup {
     SegwitStartSetup() : TestingSetup{ChainType::REGTEST, {.extra_args = {"-testactivationheight=segwit@100"}}} {}
 };
-struct NewAddressesStartSetup : public TestingSetup {
-    NewAddressesStartSetup() : TestingSetup{ChainType::REGTEST, {.extra_args = {"-testactivationheight=segwit@100", "-testactivationheight=pq@100"}}} {}
-};
 
-static void CheckAddressesBeforeStart(const TestingSetup& setup, const bool pq_waits_too)
+// Anyone could take the coins that are sent to a SegWit address before the rules of SegWit are in force
+BOOST_FIXTURE_TEST_CASE(addresses_before_segwit, SegwitStartSetup)
 {
-    const auto& m_node{setup.m_node};
     for (const bool words : {false, true}) {
         CWallet wallet{m_node.chain.get(), "", CreateMockableWalletDatabase()};
         if (words) {
@@ -1088,19 +1085,19 @@ static void CheckAddressesBeforeStart(const TestingSetup& setup, const bool pq_w
             wallet.SetLastBlockProcessed(height, uint256{});
             const bool started{height + 1 >= 100};
             for (const OutputType type : {OutputType::LEGACY, OutputType::P2SH_SEGWIT, OutputType::BECH32, OutputType::BECH32M, OutputType::PQ_LEGACY, OutputType::PQ_SEGWIT}) {
-                const bool active{started || type == OutputType::LEGACY || (type == OutputType::PQ_LEGACY && !pq_waits_too)};
+                const bool active{started || type == OutputType::LEGACY || type == OutputType::PQ_LEGACY};
                 BOOST_CHECK_EQUAL(wallet.IsOutputTypeActive(type), active);
                 const auto dest{wallet.GetNewDestination(type, "")};
                 BOOST_CHECK_EQUAL(dest.has_value(), active && (words || type != OutputType::BECH32M));
-                if (!active) BOOST_CHECK_EQUAL(util::ErrorString(dest).original, "Quantum Q, SegWit and Taproot addresses can be used from block 100 on. Before it, anyone could take the coins.");
-                // The change of coins on Q addresses needs new ones at any time, and only wallets with words have some for change
-                const bool has_change{type == OutputType::PQ_LEGACY ? words : active && (words || (type != OutputType::BECH32M && type != OutputType::PQ_SEGWIT))};
+                if (!active) BOOST_CHECK_EQUAL(util::ErrorString(dest).original, "SegWit, Taproot and qkotrt1z... addresses can be used from block 100 on. Before it, anyone could take the coins.");
+                // Only wallets with words have Q addresses for change
+                const bool has_change{active && (words || (type != OutputType::BECH32M && !IsPQOutputType(type)))};
                 BOOST_CHECK_EQUAL(wallet.GetNewChangeDestination(type).has_value(), has_change);
                 // Change goes where it can go
                 wallet.m_default_address_type = type;
                 const OutputType change_type{wallet.TransactionChangeType(/*change_type=*/std::nullopt, {})};
                 BOOST_CHECK(wallet.IsOutputTypeActive(change_type));
-                if (type == OutputType::PQ_SEGWIT) BOOST_CHECK(change_type == (!words ? OutputType::LEGACY : started ? OutputType::PQ_SEGWIT : pq_waits_too ? OutputType::LEGACY : OutputType::PQ_LEGACY));
+                if (type == OutputType::PQ_SEGWIT) BOOST_CHECK(change_type == (!words ? OutputType::LEGACY : started ? OutputType::PQ_SEGWIT : OutputType::PQ_LEGACY));
                 if (!active && type != OutputType::PQ_SEGWIT) BOOST_CHECK(change_type == OutputType::LEGACY);
             }
             wallet.m_default_address_type = OutputType::LEGACY;
@@ -1109,12 +1106,6 @@ static void CheckAddressesBeforeStart(const TestingSetup& setup, const bool pq_w
         BOOST_CHECK_EQUAL(notified, 2);
     }
 }
-
-// Anyone could take the coins that are sent to a SegWit address before the rules of SegWit are in force
-BOOST_FIXTURE_TEST_CASE(addresses_before_segwit, SegwitStartSetup) { CheckAddressesBeforeStart(*this, /*pq_waits_too=*/false); }
-
-// On the main network the same applies to Q addresses, because older nodes do not check their signatures
-BOOST_FIXTURE_TEST_CASE(addresses_before_all_new_rules, NewAddressesStartSetup) { CheckAddressesBeforeStart(*this, /*pq_waits_too=*/true); }
 
 // blackcoin: verify unsupported kernel script types (e.g. P2SH, P2WSH) are
 // excluded from AvailableCoinsForStaking / SelectCoinsForStaking / GetStakeWeight

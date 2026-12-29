@@ -93,7 +93,7 @@ std::string CopyrightHolders(const std::string& strPrefix)
 
 std::string LicenseInfo()
 {
-    const std::string URL_SOURCE_CODE = "<https://github.com/eleonoraandrea/qKotia>";
+    const std::string URL_SOURCE_CODE = "<https://github.com/tbuuol/qKotia>";
 
     return strprintf(_("Copyright (C) 2009-%i The Bitcoin Core Developers").translated, COPYRIGHT_YEAR) +
            "\n" +

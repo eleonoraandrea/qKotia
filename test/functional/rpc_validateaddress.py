@@ -101,10 +101,11 @@ class ValidateAddressMainTest(BitcoinTestFramework):
         for version, program in ((3, bytes([0x42]) * 32), (16, bytes(2))):
             self.check_invalid(encode_segwit_address("kot", version, program), f"Unsupported Bech32 witness version {version} (only v0, v1 and v2 are known)")
 
-        # Nobody can use them yet. The staked blocks decide when that changes.
+        # Nobody can use them yet. The staked blocks decide when that changes. The addresses that start with Q do not wait.
         deployments = self.nodes[0].getdeploymentinfo()["deployments"]
-        for name in ("segwit", "taproot", "pq"):
+        for name in ("segwit", "taproot"):
             assert_equal(deployments[name], {"type": "newaddresses", "active": False})
+        assert_equal(deployments["pq"], {"type": "buried", "active": True, "height": 0})
         start = deployments["newaddresses"]
         assert_equal((start["active"], start["bip9"]["status"], start["bip9"]["start_time"]), (False, "defined", START_TIME))
         assert_equal(start["bip9"]["timeout"], 0x7fffffffffffffff)

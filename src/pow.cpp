@@ -10,6 +10,8 @@
 #include <primitives/block.h>
 #include <uint256.h>
 
+#include <algorithm>
+
 bool IsScryptReactivationEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params)
 {
     return pindexPrev && pindexPrev->nHeight >= params.nLastPOWBlock &&
@@ -21,6 +23,34 @@ bool IsProofOfWorkAllowed(const CBlockIndex* pindexPrev, const Consensus::Params
 {
     return pindexPrev && (pindexPrev->nHeight < params.nLastPOWBlock ||
                           IsScryptReactivationEnabled(pindexPrev, params));
+}
+
+double EstimateNetworkHashPS(const CBlockIndex* pindex, int lookup, const Consensus::Params& params)
+{
+    const bool reactivated{IsScryptReactivationEnabled(pindex, params)};
+    if (!reactivated && pindex->nHeight > params.nLastPOWBlock) pindex = pindex->GetAncestor(params.nLastPOWBlock);
+    const auto last_mined = [&](const CBlockIndex* block) -> const CBlockIndex* {
+        for (; block && (!reactivated || IsScryptReactivationEnabled(block->pprev, params)); block = block->pprev) {
+            if (!block->IsProofOfStake()) return block;
+        }
+        return nullptr;
+    };
+    pindex = last_mined(pindex);
+    if (!pindex) return 0;
+    if (lookup == -1) lookup = pindex->nHeight % params.DifficultyAdjustmentInterval() + 1;
+
+    int64_t min_time{pindex->GetBlockTime()};
+    int64_t max_time{min_time};
+    arith_uint256 work;
+    for (int i = 0; i < lookup; ++i) {
+        const CBlockIndex* previous{last_mined(pindex->pprev)};
+        if (!previous) break;
+        work += GetBlockProof(*pindex);
+        pindex = previous;
+        min_time = std::min(min_time, pindex->GetBlockTime());
+        max_time = std::max(max_time, pindex->GetBlockTime());
+    }
+    return max_time == min_time ? 0 : work.getdouble() / (max_time - min_time);
 }
 
 HeaderProof GetHeaderProof(const CBlockHeader& header, const CBlockIndex* pindexPrev, const Consensus::Params& params)

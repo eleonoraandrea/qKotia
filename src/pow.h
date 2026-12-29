@@ -22,6 +22,13 @@ bool IsScryptReactivationEnabled(const CBlockIndex* pindexPrev, const Consensus:
 /** Whether the block on top of pindexPrev may be a mined one. */
 bool IsProofOfWorkAllowed(const CBlockIndex* pindexPrev, const Consensus::Params& params);
 
+/**
+ * Estimate the hashes per second of all miners from the last mined blocks up to pindex, or from those since the last
+ * difficulty change if lookup is -1. Staked blocks need no hashes. During the proof-of-stake-only era these are the
+ * last blocks before it, and after it only the new ones count: the result is 0 until there are two of them.
+ */
+double EstimateNetworkHashPS(const CBlockIndex* pindex, int lookup, const Consensus::Params& params);
+
 /** What a header says about the proof of its block. */
 enum class HeaderProof {
     UNKNOWN, //!< up to nLastPOWBlock only the transactions of a block tell

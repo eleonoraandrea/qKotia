@@ -50,7 +50,7 @@
 #define HAVE_DECL_SETSID 0
 
 /* Define to the address where bug reports for this package should be sent. */
-#define PACKAGE_BUGREPORT "https://github.com/eleonoraandrea/qKotia/issues"
+#define PACKAGE_BUGREPORT "https://github.com/tbuuol/qKotia/issues"
 
 /* Define to the full name of this package. */
 #define PACKAGE_NAME "kotia"
@@ -59,7 +59,7 @@
 #define PACKAGE_STRING $
 
 /* Define to the home page for this package. */
-#define PACKAGE_URL "https://kotiamore.org/"
+#define PACKAGE_URL "https://kotia.cash/"
 
 /* Define to the version of this package. */
 #define PACKAGE_VERSION $

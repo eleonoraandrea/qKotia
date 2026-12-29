@@ -25,14 +25,14 @@ enum BuriedDeployment : int16_t {
     DEPLOYMENT_CSV = std::numeric_limits<int16_t>::min(),
     DEPLOYMENT_SEGWIT,
     DEPLOYMENT_TAPROOT, // Schnorr/Taproot (BIPs 340-342), on Kotia at the same height as SegWit
-    DEPLOYMENT_PQ, // The check of the signatures for coins on Q... addresses (SCRIPT_VERIFY_CHECKPQ)
+    DEPLOYMENT_PQ, // The check of the signatures for coins on Q... addresses (SCRIPT_VERIFY_CHECKPQ), in all blocks
 };
 constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_PQ; }
 
 enum DeploymentPos : uint16_t {
     DEPLOYMENT_TESTDUMMY,
-    /** Kotia: turns on SegWit, Taproot and the check of the Q... addresses together, whatever their heights are. Nodes
-     *  without these rules let anyone take such coins, so they are only safe if most staked blocks come from others. */
+    /** Kotia: turns on SegWit, Taproot and P2MR (doc/p2mr.md) together, whatever their height is. Nodes without
+     *  these rules let anyone take such coins, so they are only safe if most staked blocks come from others. */
     DEPLOYMENT_NEWADDRESSES,
     // NOTE: Also add new deployments to VersionBitsDeploymentInfo in deploymentinfo.cpp
     MAX_VERSION_BITS_DEPLOYMENTS
@@ -89,7 +89,7 @@ struct Params {
      * BIP147), Taproot (BIPs 340 to 342) and P2MR (doc/p2mr.md). Before it nobody checks the witness of an input.
      * DEPLOYMENT_NEWADDRESSES can turn them on too. */
     int SegwitHeight;
-    /** Block height at which coins on Q... addresses need a valid signature. The same applies. */
+    /** Block height at which coins on Q... addresses need a valid signature */
     int PQHeight;
     /** Don't warn about unknown BIP 9 activations below this height. */
     int MinBIP9WarningHeight;
@@ -154,7 +154,7 @@ struct Params {
     std::vector<uint8_t> signet_challenge;
 
     /** Whether DEPLOYMENT_NEWADDRESSES turns on this deployment too */
-    static constexpr bool IsNewAddressRule(BuriedDeployment dep) { return dep == DEPLOYMENT_SEGWIT || dep == DEPLOYMENT_TAPROOT || dep == DEPLOYMENT_PQ; }
+    static constexpr bool IsNewAddressRule(BuriedDeployment dep) { return dep == DEPLOYMENT_SEGWIT || dep == DEPLOYMENT_TAPROOT; }
 
     /** Whether SegWit is in force on this chain or can still come into force. If not, anyone can spend the coins of a SegWit address for ever. */
     bool HasSegwit() const

@@ -469,7 +469,7 @@ void TestGUI(interfaces::Node& node)
 /** The list of the types of addresses in the receive window, before and after the start of the new ones */
 void TestAddressTypes(interfaces::Node& node, bool words)
 {
-    TestChain100Setup test{ChainType::REGTEST, {.extra_args = {"-testactivationheight=segwit@102", "-testactivationheight=pq@102"}}};
+    TestChain100Setup test{ChainType::REGTEST, {.extra_args = {"-testactivationheight=segwit@102"}}};
     auto wallet_loader = interfaces::MakeWalletLoader(*test.m_node.chain, *Assert(test.m_node.args));
     test.m_node.wallet_loader = wallet_loader.get();
     node.setContext(&test.m_node);
@@ -499,10 +499,12 @@ void TestAddressTypes(interfaces::Node& node, bool words)
         return texts;
     };
     QLabel* hint{dialog.findChild<QLabel*>("addressTypesHint")};
-    QCOMPARE(texts(), QStringList({"Classic (T...)"}));
+    QCOMPARE(texts(), QStringList({"Classic (T...)", "Quantum Q (Q...)"}));
     QCOMPARE(types->currentIndex(), 0);
-    QCOMPARE(hint->text(), QString{"Quantum Q, SegWit and Taproot addresses can be used from block 102 on. Before it, anyone could take the coins."});
+    QCOMPARE(hint->text(), QString{"SegWit, Taproot and qkotrt1z... addresses can be used from block 102 on. Before it, anyone could take the coins."});
     QVERIFY(!hint->isHidden());
+    QCOMPARE(dialog.findChild<QLabel*>("pqStatusTitle")->text(), QString{"Quantum Q active"});
+    QVERIFY(!dialog.findChild<QLabel*>("pqStatus")->isHidden());
     // All of its lines can be read, however small the window is
     page.setWidgetResizable(true);
     page.setWidget(&dialog);

@@ -135,7 +135,8 @@ WalletSetupDialog::WalletSetupDialog(const QStringList& used_names, QWidget* par
     connect(m_restore_edit, &QPlainTextEdit::textChanged, this, &WalletSetupDialog::updateButtons);
     layout->addWidget(m_restore_edit);
     layout->addWidget(m_restore_error = NewErrorLabel());
-    auto* note = new QLabel(tr("The program looks for the coins of all kinds of addresses, also of Q addresses. Labels, imported keys and multisig addresses are not part of the words."));
+    auto* note = new QLabel(tr("The program looks for the coins of all kinds of addresses, also of Q addresses. Labels, imported keys and multisig addresses are not part of the words.") + "<br><br>" +
+                            tr("The words of qKotia 2.0.27 belong to other addresses, so they do not bring back its coins. Open its wallet file (wallet.dat) instead."));
     note->setProperty("walletSupporting", true);
     note->setWordWrap(true);
     layout->addWidget(note);

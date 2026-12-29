@@ -78,10 +78,11 @@ static void SetKotiaRules(Consensus::Params& consensus)
     // BIP68 (relative lock times) and BIP113 (median time) are not part of
     // Kotia. OP_CHECKSEQUENCEVERIFY is, see GetBlockScriptFlags().
     consensus.CSVHeight = std::numeric_limits<int>::max();
-    // SegWit, Taproot, the Q script trees (see doc/p2mr.md) and the check of the Q... addresses start
-    // together. The test networks have them from the beginning, on the main network the stakers decide.
+    // Coins on Q... addresses need a valid signature in every block
+    consensus.PQHeight = 0;
+    // SegWit, Taproot and P2MR (see doc/p2mr.md) start together. The test networks have
+    // them from the beginning, on the main network the stakers decide.
     consensus.SegwitHeight = std::numeric_limits<int>::max();
-    consensus.PQHeight = std::numeric_limits<int>::max();
     consensus.MinBIP9WarningHeight = 0;
     for (auto& deployment : consensus.vDeployments) {
         deployment.nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
@@ -203,7 +204,6 @@ public:
         consensus.fPowNoRetargeting = false;
         consensus.fPoSNoRetargeting = false;
         consensus.SegwitHeight = 1;
-        consensus.PQHeight = 1;
         consensus.nRuleChangeActivationThreshold = 108; // 75% for test chains
         consensus.nMinerConfirmationWindow = 144;
 
@@ -281,7 +281,6 @@ public:
         consensus.fPowNoRetargeting = true;
         consensus.fPoSNoRetargeting = true;
         consensus.SegwitHeight = 0; // Always active unless overridden
-        consensus.PQHeight = 0;
         consensus.nRuleChangeActivationThreshold = 108; // 75% for regtest
         consensus.nMinerConfirmationWindow = 144; // Faster than normal for regtest (144 instead of 2016)
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 0;
@@ -313,7 +312,6 @@ public:
             if (deployment_pos == Consensus::DEPLOYMENT_NEWADDRESSES) {
                 // The blocks decide as on the main network, unless there is a height too
                 consensus.SegwitHeight = std::numeric_limits<int>::max();
-                consensus.PQHeight = std::numeric_limits<int>::max();
             }
         }
 

@@ -172,6 +172,51 @@ BOOST_AUTO_TEST_CASE(mined_blocks_end_and_come_back)
     BOOST_CHECK(GetHeaderProof(work_header, &parent, consensus) == HeaderProof::STAKE);
 }
 
+// Only mined blocks need hashes, and the old ones say nothing about the miners after the pause
+BOOST_AUTO_TEST_CASE(hashes_per_second_of_the_miners)
+{
+    Consensus::Params consensus{Params().GetConsensus()};
+    consensus.nLastPOWBlock = 20;
+    std::vector<CBlockIndex> blocks(60);
+    const auto add = [&](const int height, const int64_t time, const bool staked) {
+        CBlockIndex& block{blocks.at(height)};
+        block.pprev = height ? &blocks[height - 1] : nullptr;
+        block.nHeight = height;
+        block.nTime = time;
+        // A staked block weighs far more
+        block.nBits = staked ? 0x1a00ffff : 0x1e0fffff;
+        if (staked) block.SetProofOfStake();
+    };
+    const auto estimate = [&](const int height, const int lookup) { return EstimateNetworkHashPS(&blocks.at(height), lookup, consensus); };
+    const double work{0x100001}; // of a mined block
+    const int64_t again{consensus.nScryptReactivationTime};
+
+    // Every other block is a mined one, and there is one per minute
+    for (int height = 0; height <= 20; ++height) add(height, again - 1000000 + height * 60, height % 2 == 1);
+    BOOST_CHECK_EQUAL(estimate(0, 120), 0);
+    BOOST_CHECK_EQUAL(estimate(1, 120), 0);
+    BOOST_CHECK_EQUAL(estimate(2, 120), work / 120);
+    BOOST_CHECK_EQUAL(estimate(20, 3), 3 * work / 360);
+    BOOST_CHECK_EQUAL(estimate(19, 3), 3 * work / 360);
+    BOOST_CHECK_EQUAL(estimate(20, 1000), 10 * work / 1200);
+    // Since the last change of the difficulty: 18 % 5 + 1
+    BOOST_CHECK_EQUAL(consensus.DifficultyAdjustmentInterval(), 5);
+    BOOST_CHECK_EQUAL(estimate(19, -1), 4 * work / 480);
+
+    // In the pause nothing changes
+    for (int height = 21; height <= 40; ++height) add(height, again + (height - 41) * 16, true);
+    BOOST_CHECK_EQUAL(estimate(21, 3), 3 * work / 360);
+    BOOST_CHECK_EQUAL(estimate(40, 3), 3 * work / 360);
+
+    // After it only the new blocks count, and there have to be two of them
+    for (int height = 41; height <= 50; ++height) add(height, again + (height - 41) * 16, height != 48 && height != 50);
+    BOOST_CHECK(!IsProofOfWorkAllowed(&blocks[45], consensus));
+    BOOST_CHECK_EQUAL(estimate(45, 3), 3 * work / 360);
+    BOOST_CHECK(IsProofOfWorkAllowed(&blocks[46], consensus));
+    for (const int height : {46, 47, 48, 49}) BOOST_CHECK_EQUAL(estimate(height, 120), 0);
+    for (const int lookup : {-1, 1, 120}) BOOST_CHECK_EQUAL(estimate(50, lookup), work / 32);
+}
+
 // No transaction is newer than its block
 BOOST_AUTO_TEST_CASE(no_transaction_is_newer_than_its_block)
 {
@@ -440,17 +485,19 @@ BOOST_AUTO_TEST_CASE(script_rules_since_the_first_block)
     }
 }
 
-// Anyone can take the coins of the new kinds of addresses as long as the blocks do not have to follow their rules
+// Anyone can take the coins of SegWit, Taproot and P2MR as long as the blocks do not have to follow their rules
 BOOST_AUTO_TEST_CASE(new_addresses_start_together)
 {
     for (const ChainType chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::REGTEST}) {
         const auto params{CreateChainParams(*m_node.args, chain)};
         const Consensus::Params& consensus{params->GetConsensus()};
         const int height{chain == ChainType::MAIN ? std::numeric_limits<int>::max() : chain == ChainType::TESTNET ? 1 : 0};
-        for (const auto dep : {Consensus::DEPLOYMENT_SEGWIT, Consensus::DEPLOYMENT_TAPROOT, Consensus::DEPLOYMENT_PQ}) {
+        for (const auto dep : {Consensus::DEPLOYMENT_SEGWIT, Consensus::DEPLOYMENT_TAPROOT}) {
             BOOST_CHECK_EQUAL(consensus.DeploymentHeight(dep), height);
             BOOST_CHECK(DeploymentEnabled(consensus, dep));
         }
+        // The coins on Q... addresses are protected in every block
+        BOOST_CHECK_EQUAL(consensus.DeploymentHeight(Consensus::DEPLOYMENT_PQ), 0);
         BOOST_CHECK(consensus.HasSegwit());
         BOOST_CHECK(!DeploymentEnabled(consensus, Consensus::DEPLOYMENT_CSV));
         // The stakers of the main network decide
@@ -469,6 +516,7 @@ BOOST_AUTO_TEST_CASE(new_addresses_start_together)
 
     // Until then nothing changes in a block
     BOOST_CHECK(!m_node.chainman->ActivationHeight(Consensus::DEPLOYMENT_SEGWIT));
+    BOOST_CHECK_EQUAL(m_node.chainman->ActivationHeight(Consensus::DEPLOYMENT_PQ).value_or(-1), 0);
     CBlock block{ReadBlock(STAKED_BLOCK)};
     const CBlock before{block};
     m_node.chainman->GenerateCoinbaseCommitment(block, WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Tip()));

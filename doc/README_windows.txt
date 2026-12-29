@@ -19,7 +19,7 @@ entire history of Kotia transactions, which needs about 2 GB of disk space (end 
 synchronization can take a few hours.
 
 See the kotia source code and releases at:
-  https://github.com/eleonoraandrea/qKotia
+  https://github.com/tbuuol/qKotia
 
 Also see the bitcoin wiki at:
   https://en.bitcoin.it/wiki/Main_Page

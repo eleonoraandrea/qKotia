@@ -1002,14 +1002,13 @@ public:
     //! Returns all unique ScriptPubKeyMans
     std::set<ScriptPubKeyMan*> GetAllScriptPubKeyMans() const;
 
-    /** Whether coins sent to addresses of this type with the next block would be protected. The rules for all types but
-     *  the classic one start when most of the stakers have them. Before that, anyone could take the coins. */
+    /** Whether coins sent to addresses of this type with the next block would be protected. The rules for all types with
+     *  SegWit start when most of the stakers have them. Before that, anyone could take the coins. */
     bool IsOutputTypeActive(OutputType type) const;
     //! Says why addresses of this type can not be used yet
     util::Result<void> CheckOutputType(OutputType type) const;
 
     //! Get the ScriptPubKeyMan for the given OutputType and internal/external chain, if its addresses can be used.
-    //! The one for the change of coins on Q addresses always can.
     ScriptPubKeyMan* GetScriptPubKeyMan(const OutputType& type, bool internal) const;
 
     //! Get all the ScriptPubKeyMans for a script

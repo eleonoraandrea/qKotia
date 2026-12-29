@@ -204,21 +204,21 @@ BOOST_FIXTURE_TEST_CASE(paths, BasicTestingSetup)
 
 BOOST_FIXTURE_TEST_CASE(wallet_addresses, TestingSetup)
 {
-    // Main chain: until the start, the wallet gives out only addresses that every node protects
+    // Main chain: until the start, the wallet gives out no addresses with SegWit
     const auto wallet{NewWallet(m_node.chain.get(), /*restored=*/false)};
     BOOST_CHECK(wallet->HaveMnemonic());
     BOOST_CHECK(!wallet->IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET));
     BOOST_CHECK(!wallet->GetMnemonicState().restored && !wallet->GetMnemonicState().scan_needed);
     BOOST_CHECK_EQUAL(wallet->GetAllScriptPubKeyMans().size(), 12U);
     for (unsigned int i = 0; i < 3; ++i) {
-        BOOST_CHECK_EQUAL(NewAddress(*wallet, OutputType::LEGACY), Address(OutputType::LEGACY, 10, false, i));
-        BOOST_CHECK_EQUAL(ChangeAddress(*wallet, OutputType::LEGACY), Address(OutputType::LEGACY, 10, true, i));
-        // The change of coins on Q addresses needs new ones at any time
-        BOOST_CHECK_EQUAL(ChangeAddress(*wallet, OutputType::PQ_LEGACY), Address(OutputType::PQ_LEGACY, 10, true, i));
+        for (const OutputType type : {OutputType::LEGACY, OutputType::PQ_LEGACY}) {
+            BOOST_CHECK_EQUAL(NewAddress(*wallet, type), Address(type, 10, false, i));
+            BOOST_CHECK_EQUAL(ChangeAddress(*wallet, type), Address(type, 10, true, i));
+        }
     }
-    for (const OutputType type : {OutputType::P2SH_SEGWIT, OutputType::BECH32, OutputType::BECH32M, OutputType::PQ_LEGACY, OutputType::PQ_SEGWIT}) {
-        BOOST_CHECK_EQUAL(util::ErrorString(wallet->GetNewDestination(type, "")).original, "Quantum Q, SegWit and Taproot addresses can not be used before most of the network protects the coins on them. At least 750 of the last 1000 staked blocks have to come from nodes that do.");
-        BOOST_CHECK_EQUAL(wallet->GetNewChangeDestination(type).has_value(), type == OutputType::PQ_LEGACY);
+    for (const OutputType type : {OutputType::P2SH_SEGWIT, OutputType::BECH32, OutputType::BECH32M, OutputType::PQ_SEGWIT}) {
+        BOOST_CHECK_EQUAL(util::ErrorString(wallet->GetNewDestination(type, "")).original, "SegWit, Taproot and qkot1z... addresses can not be used before most of the network protects the coins on them. At least 750 of the last 1000 staked blocks have to come from nodes that do.");
+        BOOST_CHECK(!wallet->GetNewChangeDestination(type));
         // It is prepared for them all the same
         LOCK(wallet->cs_wallet);
         for (const bool internal : {false, true}) {

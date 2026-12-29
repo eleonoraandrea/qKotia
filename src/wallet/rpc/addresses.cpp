@@ -80,7 +80,7 @@ RPCHelpMan getnewpqaddress()
                 {
                     {"label", RPCArg::Type::STR, RPCArg::Default{""}, "The label name for the address to be linked to, as in getnewaddress."},
                     {"address_type", RPCArg::Type::STR, RPCArg::Default{"q-legacy"}, "The address type to use. Options are \"q-legacy\" for an address that starts with Q, and\n"
-                                                                                    "\"q-segwit\" for a SegWit address, which needs about a quarter of the space when its coins are spent. Both can only be used once the network protects them, see getdeploymentinfo."},
+                                                                                    "\"q-segwit\" for a SegWit address, which needs about a quarter of the space when its coins are spent. It can only be used once the network protects it, see getdeploymentinfo."},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "address", "The new Q address"

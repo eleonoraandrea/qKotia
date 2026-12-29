@@ -535,7 +535,7 @@ BOOST_AUTO_TEST_CASE(staked_blocks_start_the_new_addresses)
     BOOST_CHECK_EQUAL(state(), "LOCKED_IN");
     BOOST_CHECK_EQUAL(cache.StateSinceHeight(chain.Tip(), params, NEWADDRESSES), 5000);
 
-    // Now everybody has ten periods to update, and nothing can stop it any more
+    // Now everybody has ten periods to update, and nothing can stop it any more. The rule of the Q... addresses does not wait.
     const auto active = [&] {
         std::vector<bool> result;
         for (const auto dep : {Consensus::DEPLOYMENT_SEGWIT, Consensus::DEPLOYMENT_TAPROOT, Consensus::DEPLOYMENT_PQ, Consensus::DEPLOYMENT_CSV}) {
@@ -550,14 +550,14 @@ BOOST_AUTO_TEST_CASE(staked_blocks_start_the_new_addresses)
             BOOST_CHECK_EQUAL(state(), "LOCKED_IN");
             BOOST_CHECK_EQUAL(activation_height(), 15000);
             BOOST_CHECK(signals());
-            BOOST_CHECK(active() == std::vector<bool>(8, false));
+            BOOST_CHECK(active() == std::vector<bool>({false, false, false, false, true, true, false, false}));
         }
     }
     chain.Mine(15000, time, OLD_STAKED);
     BOOST_CHECK_EQUAL(state(), "ACTIVE");
     BOOST_CHECK_EQUAL(activation_height(), 15000);
     BOOST_CHECK(!signals());
-    BOOST_CHECK(active() == std::vector<bool>({true, false, true, false, true, false, false, false}));
+    BOOST_CHECK(active() == std::vector<bool>({true, false, true, false, true, true, false, false}));
     chain.MineMore(1, time, OLD_STAKED);
     BOOST_CHECK(active() == std::vector<bool>({true, true, true, true, true, true, false, false}));
     chain.Mine(20000, time, OLD_STAKED);

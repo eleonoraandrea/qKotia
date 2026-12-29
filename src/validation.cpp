@@ -1067,8 +1067,8 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
             state.Invalid(TxValidationResult::TX_WITNESS_STRIPPED,
                     state.GetRejectReason(), state.GetDebugMessage());
         } else if (state.GetResult() == TxValidationResult::TX_CONSENSUS) {
-            // Kotia: as long as blocks may break the rules of the new kinds of addresses, nodes without these
-            // rules pass on such a transaction in good faith. Do not punish them, or the network falls apart.
+            // Kotia: as long as blocks may break these rules, nodes without them pass on such a
+            // transaction in good faith. Do not punish them, or the network falls apart.
             const CBlockIndex* tip{m_active_chainstate.m_chain.Tip()};
             unsigned int flags{MANDATORY_SCRIPT_VERIFY_FLAGS};
             if (!DeploymentActiveAfter(tip, m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_PQ)) flags &= ~SCRIPT_VERIFY_CHECKPQ;
@@ -2187,9 +2187,7 @@ static unsigned int GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
         flags = it->second;
     }
 
-    // Enforce the signatures of the Q addresses. qKotia 2.0.27 does this in all blocks,
-    // other versions never do. Before most of the stakers have the rule, a block that
-    // breaks it would only split the chain, and the coins would be gone all the same.
+    // Enforce the signatures of the Q addresses, on every network in all blocks
     if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_PQ)) {
         flags |= SCRIPT_VERIFY_CHECKPQ;
     }

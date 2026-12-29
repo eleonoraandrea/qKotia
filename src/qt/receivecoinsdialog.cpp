@@ -156,18 +156,14 @@ void ReceiveCoinsDialog::updateAddressTypes()
 
 void ReceiveCoinsDialog::updateAddressTypesHint()
 {
-    QString reason;
-    for (const OutputType type : {OutputType::PQ_LEGACY, OutputType::BECH32}) {
-        if (reason.isEmpty()) reason = QString::fromStdString(model->wallet().getWaitingReason(type).translated);
-    }
+    // All types that wait start together
+    const QString reason{QString::fromStdString(model->wallet().getWaitingReason(OutputType::BECH32).translated)};
     ui->addressTypesHint->setText(reason);
     ui->addressTypesHint->setVisible(!reason.isEmpty());
 
     const bool active{model->wallet().canGetAddressType(OutputType::PQ_LEGACY)};
     ui->pqStatusTitle->setText(active ? tr("Quantum Q active") : tr("Quantum Q inactive"));
     ui->pqStatus->setText(!active ? tr("This wallet cannot create Q addresses.") : tr("Choose Quantum Q in the list to get an address protected by post-quantum signatures.") + " " + (model->wallet().hasMnemonic() ? tr("Your words restore it.") : tr("Back up the wallet file after creating it.")));
-    // Before the start, the reason says all there is to say
-    ui->pqStatus->setVisible(active || reason.isEmpty());
     for (QWidget* widget : std::initializer_list<QWidget*>{ui->quantumCard, ui->quantumGlyph, ui->pqStatusTitle, ui->pqBadge, ui->pqStatus, ui->addressTypesHint}) {
         GUIUtil::SetStyleProperty(widget, "quantumActive", active);
     }

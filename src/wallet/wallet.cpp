@@ -1576,11 +1576,11 @@ void CWallet::transactionRemovedFromMempool(const CTransactionRef& tx, MemPoolRe
 void CWallet::SetLastBlockProcessed(int block_height, uint256 block_hash)
 {
     AssertLockHeld(cs_wallet);
-    const auto active = [&] { return std::pair{IsOutputTypeActive(OutputType::PQ_LEGACY), IsOutputTypeActive(OutputType::BECH32)}; };
-    const auto active_before{active()};
+    // All types that wait start together
+    const bool active_before{IsOutputTypeActive(OutputType::BECH32)};
     m_last_block_processed_height = block_height;
     m_last_block_processed = block_hash;
-    if (active() != active_before) NotifyCanGetAddressesChanged();
+    if (IsOutputTypeActive(OutputType::BECH32) != active_before) NotifyCanGetAddressesChanged();
 }
 
 void CWallet::blockConnected(ChainstateRole role, const interfaces::BlockInfo& block)
@@ -3876,13 +3876,13 @@ std::set<ScriptPubKeyMan*> CWallet::GetAllScriptPubKeyMans() const
     return spk_mans;
 }
 
-/** The rules that protect the coins on addresses of this type, or nothing if every node has always had them */
+/** The rules that protect the coins on addresses of this type, or nothing if they are in force in every block */
 static std::optional<Consensus::BuriedDeployment> GetRules(const OutputType type)
 {
     switch (type) {
     case OutputType::LEGACY:
+    case OutputType::PQ_LEGACY:
     case OutputType::UNKNOWN: return std::nullopt;
-    case OutputType::PQ_LEGACY: return Consensus::DEPLOYMENT_PQ;
     case OutputType::P2SH_SEGWIT:
     case OutputType::BECH32:
     case OutputType::BECH32M:
@@ -3907,19 +3907,18 @@ util::Result<void> CWallet::CheckOutputType(const OutputType type) const
     if (IsOutputTypeActive(type)) return {};
     if (!IsOutputTypeAvailable(type)) return util::Error{_("SegWit addresses are not in use on this chain")};
     if (const auto height{chain().getActivationHeight(*GetRules(type))}) {
-        return util::Error{strprintf(_("Quantum Q, SegWit and Taproot addresses can be used from block %d on. Before it, anyone could take the coins."), *height)};
+        return util::Error{strprintf(_("SegWit, Taproot and %s1z... addresses can be used from block %d on. Before it, anyone could take the coins."), Params().P2MRHRP(), *height)};
     }
     const Consensus::Params& consensus{Params().GetConsensus()};
-    bilingual_str reason{strprintf(_("Quantum Q, SegWit and Taproot addresses can not be used before most of the network protects the coins on them. At least %d of the last %d staked blocks have to come from nodes that do."), consensus.nRuleChangeActivationThreshold, consensus.nMinerConfirmationWindow)};
+    bilingual_str reason{strprintf(_("SegWit, Taproot and %s1z... addresses can not be used before most of the network protects the coins on them. At least %d of the last %d staked blocks have to come from nodes that do."), Params().P2MRHRP(), consensus.nRuleChangeActivationThreshold, consensus.nMinerConfirmationWindow)};
     if (const auto count{chain().getNewAddressesCount()}) reason += Untranslated(" ") + strprintf(_("Now it is %d."), *count);
     return util::Error{reason};
 }
 
 ScriptPubKeyMan* CWallet::GetScriptPubKeyMan(const OutputType& type, bool internal) const
 {
-    // Wallets are prepared for all types, also before their addresses can be used.
-    // Only the change of coins on Q addresses needs new ones at any time, see CreateTransactionInternal().
-    if (!IsOutputTypeActive(type) && !(internal && type == OutputType::PQ_LEGACY)) return nullptr;
+    // Wallets are prepared for all types, also before their addresses can be used
+    if (!IsOutputTypeActive(type)) return nullptr;
 
     const std::map<OutputType, ScriptPubKeyMan*>& spk_managers = internal ? m_internal_spk_managers : m_external_spk_managers;
     std::map<OutputType, ScriptPubKeyMan*>::const_iterator it = spk_managers.find(type);

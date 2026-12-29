@@ -51,7 +51,7 @@ class WalletStakingTest(BitcoinTestFramework):
         self.num_nodes = 2
         self.noban_tx_relay = True
         # All kinds of addresses can be used at once, and the blocks have the mark for their start all the same
-        rules = ["-vbparams=newaddresses:0:9223372036854775807", "-testactivationheight=segwit@0", "-testactivationheight=pq@0"]
+        rules = ["-vbparams=newaddresses:0:9223372036854775807", "-testactivationheight=segwit@0"]
         self.extra_args = [["-staking=1"] + rules, rules]
         # The wallet that stakes is made below
         self.wallet_names = [False, self.default_wallet_name]
