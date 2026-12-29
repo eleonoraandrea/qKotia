@@ -1,11 +1,11 @@
 # Builds the packages for Linux and Windows from the code in this repository, tests them and signs a proof of where they come from.
-# It starts with every push to kotia-28, and by hand with "Run workflow" on the page Actions.
+# It starts with every push to main, and by hand with "Run workflow" on the page Actions.
 # contrib/release/README.md describes this, and how to check a package.
 name: Packages
 
 on:
   push:
-    branches: [kotia-28]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

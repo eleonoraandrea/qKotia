@@ -20,7 +20,7 @@ With [`gh`](https://cli.github.com/), the command line program of GitHub:
     gh attestation verify qKotia-28.4.0-linux-x86_64.tar.gz --repo tbuuol/qKotia
 
 This has to end with a success, and it has to name the repository `tbuuol/qKotia` and the workflow
-`.github/workflows/build.yml` on the branch `kotia-28`.
+`.github/workflows/build.yml` on the branch `main`. The packages of 28.4.0 come from the branch `kotia-28`.
 
 Without `gh`, get the checksum of your file. On Linux:
 
@@ -47,7 +47,7 @@ The proof tells where a package comes from. It does not tell that the program ha
 6. **Proof.** Only if all of this went well, the files get their checksums and the signed proof.
 
 This also works in a fork of this repository. There Actions is off until the owner switches it on, on the page *Actions* of the
-fork. It builds what is pushed to the branch `kotia-28` after that.
+fork. It builds what is pushed to the branch `main` after that.
 
 The recipes of Bitcoin Core for Guix ([contrib/guix](/contrib/guix)) are still in the source code, but we do not use them.
 
@@ -55,7 +55,7 @@ The recipes of Bitcoin Core for Guix ([contrib/guix](/contrib/guix)) are still i
 
 It needs Linux with Docker and git, 20 GB of free space and some patience.
 
-    git clone -b kotia-28 https://github.com/tbuuol/qKotia
+    git clone -b main https://github.com/tbuuol/qKotia
     cd qKotia
     contrib/release/docker.sh linux
 

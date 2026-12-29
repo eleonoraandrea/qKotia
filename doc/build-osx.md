@@ -72,7 +72,7 @@ Now that all the required dependencies are installed, let's clone the kotia repo
 All build scripts and commands will run from this directory.
 
 ``` bash
-git clone -b kotia-28 https://github.com/tbuuol/qKotia.git
+git clone -b main https://github.com/tbuuol/qKotia.git
 ```
 
 ### 5. Install Optional Dependencies

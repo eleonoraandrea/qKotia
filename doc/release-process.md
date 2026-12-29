@@ -17,7 +17,7 @@ How a new version of qKotia is made. GitHub builds the packages, see
 
 ## The packages
 
-1. Push the commit to the branch `kotia-28` and wait until all steps of the build have ended well.
+1. Push the commit to the branch `main` and wait until all steps of the build have ended well.
 2. Download the file `packages` from the page of the build. It has the packages and `SHA256SUMS`.
 3. [Check them](/contrib/release/README.md#check-a-package) and start the programs once.
 
