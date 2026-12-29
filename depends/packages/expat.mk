@@ -9,10 +9,13 @@ $(package)_patches += cmake_minimum.patch
 # -D_DEFAULT_SOURCE defines __USE_MISC, which exposes additional
 # definitions in endian.h, which are required for a working
 # endianness check in configure when building with -flto.
+#
+# No arc4random for the same reason as in libevent.mk.
 define $(package)_set_vars
   $(package)_config_opts := -DCMAKE_BUILD_TYPE=None -DEXPAT_BUILD_TOOLS=OFF
   $(package)_config_opts += -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF
   $(package)_config_opts += -DBUILD_SHARED_LIBS=OFF
+  $(package)_config_opts_linux=-DHAVE_ARC4RANDOM=OFF -DHAVE_ARC4RANDOM_BUF=OFF
   $(package)_cppflags += -D_DEFAULT_SOURCE
 endef
 

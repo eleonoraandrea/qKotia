@@ -6,8 +6,10 @@ $(package)_sha256_hash=a55ed6db98d43469801262d81dc2572ed124edc3db31059d4e9916eb9
 $(package)_dependencies=xcb_proto libXau
 $(package)_patches = remove_pthread_stubs.patch
 
+# Debian and Ubuntu have libxcb-xinerama in a package of its own, and a new desktop does not have it.
+# kotia-qt would not start there. So this library is linked into the program, the other ones are not.
 define $(package)_set_vars
-$(package)_config_opts=--disable-static --disable-devel-docs --without-doxygen --without-launchd
+$(package)_config_opts=--enable-static --with-pic --disable-devel-docs --without-doxygen --without-launchd
 $(package)_config_opts += --disable-dependency-tracking --enable-option-checking
 # Disable unneeded extensions.
 # More info is available from: https://doc.qt.io/qt-5.15/linux-requirements.html
@@ -37,5 +39,8 @@ define $(package)_stage_cmds
 endef
 
 define $(package)_postprocess_cmds
-  rm -rf share lib/*.la
+  rm -rf share lib/*.la lib/libxcb-xinerama.so* && \
+  mv lib/libxcb-xinerama.a . && \
+  rm -f lib/*.a && \
+  mv libxcb-xinerama.a lib
 endef

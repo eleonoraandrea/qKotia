@@ -54,7 +54,7 @@
       <string>cash.kotia.KotiaPayment</string>
       <key>CFBundleURLSchemes</key>
       <array>
-        <string>bitcoin</string>
+        <string>kotia</string>
       </array>
     </dict>
   </array>

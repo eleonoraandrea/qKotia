@@ -1,0 +1,15 @@
+Keep the own arc4random_buf of libevent apart from the one that glibc has since version 2.36
+
+libevent uses its own function when EVENT__HAVE_ARC4RANDOM is off. It is off for Linux on purpose, see
+libevent.mk.
+
+--- a/evutil_rand.c
++++ b/evutil_rand.c
+@@ -130,6 +130,7 @@
+ #define ARC4RANDOM_NOSTIR
+ #define ARC4RANDOM_NORANDOM
+ #define ARC4RANDOM_NOUNIFORM
++#define arc4random_buf evutil_own_arc4random_buf
+ 
+ #include "./arc4random.c"
+ 

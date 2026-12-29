@@ -97,8 +97,9 @@ which is the version of qKotia 2.0.27. Wallet files can become unreadable for
 programs that were built with an older version of Berkeley DB, so make a backup
 first.
 
-The recipes in `depends/` do not have OpenSSL yet. They can not be used for
-release builds before it is added and verified.
+The recipes in [depends/](depends/README.md) build all these libraries in fixed
+versions and link them into the programs. Release builds are made this way. The
+programs for Windows are built on Linux.
 
 See [doc/build-unix.md](doc/build-unix.md),
 [doc/build-osx.md](doc/build-osx.md) and
@@ -120,4 +121,5 @@ them. This is software for money: a mistake can cost people a lot of it.
 
 kotia is released under the terms of the MIT license, see [COPYING](COPYING).
 Derived from Bitcoin Core and Blackcoin More, with parts from Peercoin,
-NovaCoin and Qtum (all MIT).
+NovaCoin and Qtum (all MIT). The release programs contain OpenSSL, see
+[share/licenses/OpenSSL.txt](share/licenses/OpenSSL.txt).

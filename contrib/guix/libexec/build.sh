@@ -319,7 +319,7 @@ mkdir -p "$DISTSRC"
         # has not been run before buildling, this file will be a stub
         cp "${DISTSRC}/share/examples/kotia.conf" "${DISTNAME}/"
 
-        cp -r "${DISTSRC}/share/rpcauth" "${DISTNAME}/share/"
+        cp -r "${DISTSRC}/share/licenses" "${DISTSRC}/share/rpcauth" "${DISTNAME}/share/"
 
         # Deterministically produce {non-,}debug binary tarballs ready
         # for release
