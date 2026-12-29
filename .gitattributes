@@ -1,1 +1,3 @@
 src/clientversion.cpp export-subst
+# Bash on Windows needs these with the line ends of Linux
+/contrib/release/*.sh text eol=lf

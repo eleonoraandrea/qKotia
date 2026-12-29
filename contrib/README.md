@@ -21,6 +21,9 @@ Utility to generate the pnSeed[] array that is compiled into the client.
 Build Tools and Keys
 ---------------------
 
+### [Packages](/contrib/release) ###
+How GitHub builds the packages for Linux and Windows, how to check one, and how to build one yourself.
+
 ### Packaging ###
 The [Debian](/contrib/debian) subfolder contains the copyright file.
 

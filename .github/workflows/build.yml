@@ -1,0 +1,187 @@
+# Builds the packages for Linux and Windows from the code in this repository, tests them and signs a proof of where they come from.
+# contrib/release/README.md describes this, and how to check a package.
+name: Packages
+
+on:
+  push:
+    branches: [kotia-28]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build for ${{ matrix.system }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [linux, windows]
+    steps:
+      - name: Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # depends/ knows for every library whether it still fits the recipe and the compiler, and builds it again if not
+      - name: Libraries of the last build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            depends/built
+            depends/sources
+          key: libraries-${{ matrix.system }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: libraries-${{ matrix.system }}-
+
+      - name: Libraries
+        run: contrib/release/docker.sh ${{ matrix.system }} libraries
+
+      - name: Keep the libraries for the next build
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            depends/built
+            depends/sources
+          key: libraries-${{ matrix.system }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Programs
+        id: programs
+        run: contrib/release/docker.sh ${{ matrix.system }} programs
+
+      - name: Package
+        id: package
+        run: contrib/release/docker.sh ${{ matrix.system }} package
+
+      - name: Upload the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.system }}
+          path: build/out/*
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload the unit tests for Windows
+        if: matrix.system == 'windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-tests
+          path: build/windows/installed/tests/test_kotia.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      # Every kind of test runs, also if one before it has failed
+      - name: Unit tests
+        if: ${{ !cancelled() && matrix.system == 'linux' && steps.programs.outcome == 'success' }}
+        run: contrib/release/docker.sh linux unit_tests
+
+      - name: Tests of the window
+        if: ${{ !cancelled() && matrix.system == 'linux' && steps.programs.outcome == 'success' }}
+        run: contrib/release/docker.sh linux window_tests
+
+      - name: Functional tests
+        if: ${{ !cancelled() && matrix.system == 'linux' && steps.programs.outcome == 'success' }}
+        run: contrib/release/docker.sh linux functional_tests
+
+      - name: Trial of the package
+        if: ${{ !cancelled() && matrix.system == 'linux' && steps.package.outcome == 'success' }}
+        run: contrib/release/docker.sh linux trial
+
+  windows:
+    name: Try it on Windows
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: build/out
+
+      - name: Unit tests as a program
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-tests
+          path: build/tests
+
+      - name: Unpack
+        shell: pwsh
+        run: Expand-Archive -LiteralPath (Get-Item build/out/*-windows-x86_64.zip).FullName -DestinationPath build/package
+
+      - name: Setup program
+        shell: pwsh
+        run: |
+          function Stop-Here($why) { Write-Output "::error title=Setup program::$why"; exit 1 }
+          $folder = "$env:ProgramFiles\kotia"
+          $setup = Start-Process -FilePath (Get-Item build/out/*-setup.exe).FullName -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { Stop-Here "It ended with $($setup.ExitCode)" }
+          Get-ChildItem -Recurse -File $folder | Format-Table FullName, Length
+          foreach ($program in 'kotia-qt.exe', 'daemon\kotiad.exe', 'daemon\kotia-cli.exe', 'uninstall.exe') {
+            if (-not (Test-Path "$folder\$program")) { Stop-Here "$program is missing" }
+          }
+          & "$folder\daemon\kotiad.exe" --version
+          if ($LASTEXITCODE -ne 0) { Stop-Here "kotiad ended with $LASTEXITCODE" }
+
+      - name: Trial of the package
+        if: ${{ !cancelled() }}
+        run: contrib/release/run.sh windows-trial contrib/release/try.sh build/package/qKotia-*/bin build/chain
+
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: contrib/release/run.sh windows-unit_tests build/tests/test_kotia.exe
+
+  proof:
+    name: Checksums and proof
+    needs: [build, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Package for Linux
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: packages
+
+      - name: Packages for Windows
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: packages
+
+      - name: Checksums
+        run: |
+          cd packages
+          sha256sum qKotia-* > SHA256SUMS
+          echo "::notice title=SHA256SUMS::$(awk '{ printf "%s%%0A", $0 }' SHA256SUMS)"
+
+      - name: Proof
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: packages/*
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: packages/*
+          compression-level: 0
