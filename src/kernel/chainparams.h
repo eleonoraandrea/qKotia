@@ -86,6 +86,7 @@ public:
         SECRET_KEY,
         EXT_PUBLIC_KEY,
         EXT_SECRET_KEY,
+        PQ_ADDRESS,
 
         MAX_BASE58_TYPES
     };
@@ -113,7 +114,10 @@ public:
     /** Return the list of hostnames to look up for DNS seeds */
     const std::vector<std::string>& DNSSeeds() const { return vSeeds; }
     const std::vector<unsigned char>& Base58Prefix(Base58Type type) const { return base58Prefixes[type]; }
+    /** BIP44 coin type of wallets with words */
+    unsigned int BIP44CoinType() const { return m_bip44_coin_type; }
     const std::string& Bech32HRP() const { return bech32_hrp; }
+    const std::string& CashAddrPrefix() const { return m_cashaddr_prefix; }
     const std::vector<uint8_t>& FixedSeeds() const { return vFixedSeeds; }
     const CCheckpointData& Checkpoints() const { return checkpointData; }
 
@@ -127,8 +131,6 @@ public:
     }
 
     const ChainTxData& TxData() const { return chainTxData; }
-    std::string GetDevFundAddress() const;
-    CScript GetDevRewardScript() const;
 
     /**
      * SigNetOptions holds configurations for creating a signet CChainParams.
@@ -153,6 +155,9 @@ public:
     struct RegTestOptions {
         std::unordered_map<Consensus::DeploymentPos, VersionBitsParameters> version_bits_parameters{};
         std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
+        //! Every second hash is good enough for a block. Nodes that differ in this do not agree on a chain.
+        bool low_difficulty{false};
+        std::optional<int> last_pow_block{};
     };
 
     static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);
@@ -170,7 +175,9 @@ protected:
     uint64_t m_assumed_blockchain_size;
     std::vector<std::string> vSeeds;
     std::vector<unsigned char> base58Prefixes[MAX_BASE58_TYPES];
+    unsigned int m_bip44_coin_type{1};
     std::string bech32_hrp;
+    std::string m_cashaddr_prefix;
     ChainType m_chain_type;
     CBlock genesis;
     std::vector<uint8_t> vFixedSeeds;
@@ -179,7 +186,6 @@ protected:
     CCheckpointData checkpointData;
     std::vector<AssumeutxoData> m_assumeutxo_data;
     ChainTxData chainTxData;
-    std::vector<std::string> vDevFundAddress;
 };
 
 std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& pchMessageStart);

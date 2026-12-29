@@ -84,10 +84,10 @@ static constexpr auto MINIMUM_CONNECT_TIME{30s};
 static constexpr uint64_t RANDOMIZER_ID_ADDRESS_RELAY = 0x3cac0035b5866b90ULL;
 /// Age after which a stale block will no longer be served if requested as
 /// protection against fingerprinting.
-/// blackcoin: set to 10 hours, denominated in seconds.
+/// Set to 17 hours, denominated in seconds.
 /// (should be close to nMaxReorganizationDepth * nTargetSpacing)
 /// was STALE_RELAY_AGE_LIMIT = 30 * 24 * 60 * 60
-static constexpr int STALE_RELAY_AGE_LIMIT = 10 * 60 * 60;
+static constexpr int STALE_RELAY_AGE_LIMIT = 17 * 60 * 60;
 /// Age after which a block is considered historical for purposes of rate
 /// limiting block relay. Set to one week, denominated in seconds.
 static constexpr int HISTORICAL_BLOCK_AGE = 7 * 24 * 60 * 60;
@@ -136,20 +136,20 @@ static_assert(MAX_BLOCKTXN_DEPTH <= MIN_BLOCKS_TO_KEEP, "MAX_BLOCKTXN_DEPTH too 
  *  degree of disordering of blocks on disk (which make reindexing and pruning harder). We'll probably
  *  want to make this a per-peer adaptive value at some point. */
 static const unsigned int BLOCK_DOWNLOAD_WINDOW = 1024;
-/** Block download timeout base, expressed in multiples of the block interval (i.e. 256s at 64s block time) */
-// Blackcoin: scaled up for 64s block spacing (Bitcoin default is 1 * 600s = 10 min) so slow/Tor peers aren't prematurely dropped during IBD
+/** Block download timeout base, expressed in multiples of the block interval (i.e. 8 min at 2 min block time) */
+// Blackcoin: scaled up for short block spacing (Bitcoin default is 1 * 600s = 10 min) so slow/Tor peers aren't prematurely dropped during IBD
 static constexpr double BLOCK_DOWNLOAD_TIMEOUT_BASE = 4;
-/** Additional block download timeout per parallel downloading peer (i.e. 128s at 64s block time) */
-// Blackcoin: scaled up for 64s block spacing (Bitcoin default is 0.5 * 600s = 5 min)
+/** Additional block download timeout per parallel downloading peer (i.e. 4 min at 2 min block time) */
+// Blackcoin: scaled up for short block spacing (Bitcoin default is 0.5 * 600s = 5 min)
 static constexpr double BLOCK_DOWNLOAD_TIMEOUT_PER_PEER = 2;
 /** Maximum number of headers to announce when relaying blocks with headers message.*/
 static const unsigned int MAX_BLOCKS_TO_ANNOUNCE = 8;
 /** Minimum blocks required to signal NODE_NETWORK_LIMITED */
-// Blackcoin: change to reflect 2 days at 64s block time
-static const unsigned int NODE_NETWORK_LIMITED_MIN_BLOCKS = 2700;
+// 2 days at 2 min block time
+static const unsigned int NODE_NETWORK_LIMITED_MIN_BLOCKS = 1440;
 /** Window, in blocks, for connecting to NODE_NETWORK_LIMITED peers */
-// Blackcoin: NODE_NETWORK_LIMITED_MIN_BLOCKS/2
-static const unsigned int NODE_NETWORK_LIMITED_ALLOW_CONN_BLOCKS = 1350;
+// NODE_NETWORK_LIMITED_MIN_BLOCKS/2
+static const unsigned int NODE_NETWORK_LIMITED_ALLOW_CONN_BLOCKS = 720;
 /** Average delay between local address broadcasts */
 static constexpr auto AVG_LOCAL_ADDRESS_BROADCAST_INTERVAL{24h};
 /** Average delay between peer address broadcasts */
@@ -1898,23 +1898,23 @@ bool PeerManagerImpl::ProcessNetBlock(const std::shared_ptr<const CBlock> pblock
 {
     PeerRef peer = GetPeerRef(pfrom.GetId());
     bool header_known{false};
+    bool below_snapshot{false};
     bool via_compact_block{false};
     {
         LOCK(cs_main);
 
         const uint256 hash = pblock->GetHash();
-        header_known = (m_chainman.m_blockman.LookupBlockIndex(hash) != nullptr);
+        const CBlockIndex* index = m_chainman.m_blockman.LookupBlockIndex(hash);
+        header_known = (index != nullptr);
+        // A node that has started from a snapshot still loads the old blocks of its own chain
+        if (index && m_chainman.BackgroundSyncInProgress()) {
+            const CBlockIndex* snapshot_base = m_chainman.GetSnapshotBaseBlock();
+            below_snapshot = snapshot_base && snapshot_base->GetAncestor(index->nHeight) == index;
+        }
         if (auto it = mapBlockSource.find(hash); it != mapBlockSource.end()) {
             via_compact_block = !it->second.second;
         }
 
-        // Check that header nFlags matches the block's PoS/PoW transaction structure
-        const bool header_claims_pos = (pblock->nFlags & CBlockIndex::BLOCK_PROOF_OF_STAKE) != 0;
-        if (header_claims_pos != pblock->IsProofOfStake()) {
-            if (peer && !via_compact_block) Misbehaving(*peer, "Block nFlags mismatch with PoS/PoW transaction structure");
-            LogError("%s: block nFlags PoS marker mismatch\n", __func__);
-            return false;
-        }
     }
 
     // Process the header before processing the block (only if not already indexed via HEADERS/CMPCTBLOCK)
@@ -1935,7 +1935,7 @@ bool PeerManagerImpl::ProcessNetBlock(const std::shared_ptr<const CBlock> pblock
 
         // Extra checks to prevent "fill up memory by spamming with bogus blocks"
         CBlockIndex* tip = m_chainman.ActiveChain().Tip();
-        if (tip && pblock->hashPrevBlock != tip->GetBlockHash()) {
+        if (tip && !below_snapshot && pblock->hashPrevBlock != tip->GetBlockHash()) {
             const CBlockIndex* pcheckpoint = m_chainman.m_blockman.AutoSelectSyncCheckpoint(tip);
             if (pcheckpoint && pblock->GetBlockTime() - pcheckpoint->nTime < 0) {
                 if (peer) MisbehavingForHeaderSync(*peer, "Block with timestamp before last checkpoint");
@@ -2119,13 +2119,15 @@ bool PeerManagerImpl::HasAllDesirableServiceFlags(ServiceFlags services) const
 
 ServiceFlags PeerManagerImpl::GetDesirableServiceFlags(ServiceFlags services) const
 {
+    // Without SegWit the blocks of Kotia 1.x and 2.0.x nodes are complete too
+    const ServiceFlags witness{m_chainparams.GetConsensus().HasSegwit() ? NODE_WITNESS : NODE_NONE};
     if (services & NODE_NETWORK_LIMITED) {
         // Limited peers are desirable when we are close to the tip.
         if (ApproximateBestBlockDepth() < NODE_NETWORK_LIMITED_ALLOW_CONN_BLOCKS) {
-            return ServiceFlags(NODE_NETWORK_LIMITED | NODE_WITNESS);
+            return ServiceFlags(NODE_NETWORK_LIMITED | witness);
         }
     }
-    return ServiceFlags(NODE_NETWORK | NODE_WITNESS);
+    return ServiceFlags(NODE_NETWORK | witness);
 }
 
 PeerRef PeerManagerImpl::GetPeerRef(NodeId id) const
@@ -2349,7 +2351,7 @@ std::optional<std::string> PeerManagerImpl::FetchBlock(NodeId peer_id, const CBl
     if (peer == nullptr) return "Peer does not exist";
 
     // Ignore pre-segwit peers
-    if (!CanServeWitnesses(*peer)) return "Pre-SegWit peer";
+    if (m_chainparams.GetConsensus().HasSegwit() && !CanServeWitnesses(*peer)) return "Pre-SegWit peer";
 
     LOCK(cs_main);
 
@@ -2361,7 +2363,7 @@ std::optional<std::string> PeerManagerImpl::FetchBlock(NodeId peer_id, const CBl
 
     // Construct message to request the block
     const uint256& hash{block_index.GetBlockHash()};
-    std::vector<CInv> invs{CInv(MSG_BLOCK | MSG_WITNESS_FLAG, hash)};
+    std::vector<CInv> invs{CInv(MSG_BLOCK | GetFetchFlags(*peer), hash)};
 
     // Send block request message to the peer
     bool success = m_connman.ForNode(peer_id, [this, &invs](CNode* node) {
@@ -2839,24 +2841,17 @@ void PeerManagerImpl::ProcessGetBlockData(CNode& pfrom, Peer& peer, const CInv& 
     std::shared_ptr<const CBlock> pblock;
     if (a_recent_block && a_recent_block->GetHash() == pindex->GetBlockHash()) {
         pblock = a_recent_block;
-    /*
-    // Blackcoin: disk format omits nFlags (under SER_GETHASH) while wire includes it (under SER_POSMARKER), so raw bytes differ
-    } else if (inv.IsMsgWitnessBlk()) {
+    } else if (inv.IsMsgWitnessBlk() || (inv.IsMsgBlk() && !m_chainparams.GetConsensus().HasSegwit())) {
         // Fast-path: in this case it is possible to serve the block directly from disk,
         // as the network format matches the format on disk
         std::vector<uint8_t> block_data;
         if (!m_chainman.m_blockman.ReadRawBlockFromDisk(block_data, block_pos)) {
-            if (WITH_LOCK(m_chainman.GetMutex(), return m_chainman.m_blockman.IsBlockPruned(*pindex))) {
-                LogPrint(BCLog::NET, "Block was pruned before it could be read, disconnect peer=%s\n", pfrom.GetId());
-            } else {
-                LogError("Cannot load block from disk, disconnect peer=%d\n", pfrom.GetId());
-            }
+            LogError("Cannot load block from disk, disconnect peer=%d\n", pfrom.GetId());
             pfrom.fDisconnect = true;
             return;
         }
         MakeAndPushMessage(pfrom, NetMsgType::BLOCK, Span{block_data});
         // Don't set pblock as we've sent the block
-    */
     } else {
         // Send block from disk
         std::shared_ptr<CBlock> pblockRead = std::make_shared<CBlock>();
@@ -4099,9 +4094,6 @@ void PeerManagerImpl::ProcessMessage(CNode& pfrom, const std::string& msg_type, 
 
     PeerRef peer = GetPeerRef(pfrom.GetId());
     if (peer == nullptr) return;
-
-    // peercoin: set deserialization mode to read PoS flag in headers
-    vRecv.SetType(vRecv.GetType() | SER_POSMARKER);
 
     if (msg_type == NetMsgType::VERSION) {
         if (pfrom.nVersion != 0) {
@@ -6189,7 +6181,6 @@ void PeerManagerImpl::MaybeSendSendHeaders(CNode& node, Peer& peer)
     }
 }
 
-// blackcoin: use fixed fee calculation
 void PeerManagerImpl::MaybeSendFeefilter(CNode& pto, Peer& peer, std::chrono::microseconds current_time)
 {
     if (m_opts.ignore_incoming_txs) return;
@@ -6200,19 +6191,24 @@ void PeerManagerImpl::MaybeSendFeefilter(CNode& pto, Peer& peer, std::chrono::mi
     // transactions to us, regardless of feefilter state.
     if (pto.IsBlockOnlyConn()) return;
 
-    // Blackcoin: feefilter can never be lower than TX_FEE_PER_KB
-    CAmount currentFilter = std::max<CAmount>(m_mempool.m_opts.min_relay_feerate.GetFeePerK(), TX_FEE_PER_KB);
+    CAmount currentFilter = m_mempool.GetMinFee().GetFeePerK();
 
     if (m_chainman.IsInitialBlockDownload()) {
         // Received tx-inv messages are discarded when the active
         // chainstate is in IBD, so tell the peer to not send them.
         currentFilter = MAX_MONEY;
-    } else if (peer.m_fee_filter_sent == MAX_MONEY) {
-        // Send the normal fixed filter immediately after exiting IBD.
-        peer.m_next_send_feefilter = 0us;
+    } else {
+        static const CAmount MAX_FILTER{m_fee_filter_rounder.round(MAX_MONEY)};
+        if (peer.m_fee_filter_sent == MAX_FILTER) {
+            // Send the current filter if we sent MAX_FILTER previously
+            // and made it out of IBD.
+            peer.m_next_send_feefilter = 0us;
+        }
     }
     if (current_time > peer.m_next_send_feefilter) {
-        CAmount filterToSend = currentFilter;
+        CAmount filterToSend = m_fee_filter_rounder.round(currentFilter);
+        // We always have a fee filter of at least the min relay fee
+        filterToSend = std::max({filterToSend, m_mempool.m_opts.min_relay_feerate.GetFeePerK(), CAmount{TX_FEE_PER_KB}});
         if (filterToSend != peer.m_fee_filter_sent) {
             MakeAndPushMessage(pto, NetMsgType::FEEFILTER, filterToSend);
             peer.m_fee_filter_sent = filterToSend;

@@ -1,5 +1,5 @@
 {
-  "name": "blackcoin-more",
+  "name": "kotia-more",
   "version-string": "1",
   "dependencies": [
     "berkeleydb",

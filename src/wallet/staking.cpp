@@ -15,7 +15,7 @@
 
 namespace wallet {
 
-static int64_t GetStakeCombineThreshold() { return 250 * COIN; }
+static int64_t GetStakeCombineThreshold() { return 500 * COIN; }
 static int64_t GetStakeSplitThreshold() { return 2 * GetStakeCombineThreshold(); }
 
 void StakeCoins(CWallet& wallet, bool fStake) {
@@ -69,6 +69,7 @@ bool IsStakingSupportedKernelType(TxoutType whichType)
     // blackcoin: single source of truth for PoS kernel script types supported by CreateCoinStake()
     return whichType == TxoutType::PUBKEY ||
            whichType == TxoutType::PUBKEYHASH ||
+           whichType == TxoutType::PQKEYHASH ||
            whichType == TxoutType::WITNESS_V0_KEYHASH ||
            whichType == TxoutType::WITNESS_V1_TAPROOT;
 }
@@ -82,9 +83,9 @@ bool IsStakingSupportedScript(const CScript& scriptPubKey)
 util::Result<CTxDestination> GetOrCreateSignKey(CWallet& wallet)
 {
     AssertLockHeld(wallet.cs_wallet);
-    // blackcoin: shared SignKey lookup/creation for PoSMiner and checkkernel.
-    // CreateCoinStake() requires a legacy PKHash SignKey; untag any stale non-PKHash
-    // SIGNKEY entries back to RECEIVE instead of reusing or leaving them behind.
+    // The key that a program which uses the block template of checkkernel can sign the block with.
+    // It has to be a legacy PKHash; untag any stale non-PKHash SIGNKEY entries back to
+    // RECEIVE instead of reusing or leaving them behind.
     const std::string label = "SignKey";
     CTxDestination dest;
     bool found = false;
@@ -308,7 +309,7 @@ bool SelectCoinsForStaking(const CWallet& wallet, CAmount& nTargetValue, std::se
 
 // peercoin: create coin stake transaction
 typedef std::vector<unsigned char> valtype;
-bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterval, CMutableTransaction& txNew, CAmount& nFees, CTxDestination destination)
+bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterval, CMutableTransaction& txNew, CAmount& nFees, CKey& block_key)
 {
     bool fAllowWatchOnly = wallet.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS);
     arith_uint256 bnTargetPerCoinDay;
@@ -356,9 +357,7 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
 
     CAmount nCredit = 0;
     bool fKernelFound = false;
-    CScript scriptPubKeyKernel, scriptPubKeyOut, scriptCarrier;
-    CPubKey minterPubKey;
-    TxoutType whichType = TxoutType::NONSTANDARD;
+    CScript scriptPubKeyKernel, scriptPubKeyOut;
 
     if (!wallet.stakeCache.empty()) {
         LogPrint(BCLog::COINSTAKE, "[%s] CheckKernel: cache active, size=%zu\n", wallet.GetName(), wallet.stakeCache.size());
@@ -382,7 +381,7 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                 LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: kernel found\n", wallet.GetName());
                 std::vector<valtype> vSolutions;
                 scriptPubKeyKernel = pcoin.first->tx->vout[pcoin.second].scriptPubKey;
-                whichType = Solver(scriptPubKeyKernel, vSolutions);
+                const TxoutType whichType{Solver(scriptPubKeyKernel, vSolutions)};
 
                 if (!IsStakingSupportedKernelType(whichType))
                 {
@@ -390,32 +389,22 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                     break;  // only support pay to public key and pay to address and pay to witness keyhash
                 }
 
-                // Look up the SignKey pubkey for the OP_RETURN carrier
-                {
-                    CScript scriptPubKeyTmp = GetScriptForDestination(destination);
-                    std::vector<valtype> vSolutionsTmp;
-                    TxoutType whichTypeTmp = Solver(scriptPubKeyTmp, vSolutionsTmp);
-                    if (whichTypeTmp != TxoutType::PUBKEYHASH || vSolutionsTmp.empty()) {
-                        LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: SignKey destination is not P2PKH (type=%s)\n", wallet.GetName(), GetTxnOutputType(whichTypeTmp));
+                CScript block_key_script;
+                if (wallet.IsLegacy() && (whichType == TxoutType::PUBKEY || whichType == TxoutType::PUBKEYHASH)) {
+                    // The coins go to the public key of their address. The same key signs the block.
+                    const CKeyID keyid{whichType == TxoutType::PUBKEY ? CPubKey(vSolutions[0]).GetID() : CKeyID(uint160(vSolutions[0]))};
+                    if (!wallet.GetLegacyScriptPubKeyMan()->GetKey(keyid, block_key)) {
+                        LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: failed to get key for kernel type=%s\n", wallet.GetName(), GetTxnOutputType(whichType));
                         break;
                     }
-                    std::unique_ptr<SigningProvider> provider = wallet.GetSolvingProvider(scriptPubKeyTmp);
-                    if (!provider) {
-                        LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: failed to get signing provider for minter key\n", wallet.GetName());
-                        break;
-                    }
-                    CKeyID ckey = CKeyID(uint160(vSolutionsTmp[0]));
-                    if (!provider.get()->GetPubKey(ckey, minterPubKey)) {
-                        LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: failed to get minter pubkey\n", wallet.GetName());
-                        break;
-                    }
-                }
-                scriptCarrier = CScript() << OP_RETURN << ToByteVector(minterPubKey);
-
-                // Automatically upgrade legacy P2PK kernels to P2PKH rewards
-                if (whichType == TxoutType::PUBKEY) {
-                    scriptPubKeyOut = GetScriptForDestination(PKHash(CPubKey(vSolutions[0])));
+                    scriptPubKeyOut = GetScriptForRawPubKey(block_key.GetPubKey());
                 } else {
+                    // Blocks have an ECDSA signature, a Q key can not make one. So sign the block
+                    // with a new key that is only used once and name it in an output that can not
+                    // be spent. The signature of the coinstake covers this output too: nobody can
+                    // put in another key, and the coins stay in their address.
+                    block_key.MakeNewKey(/*fCompressed=*/true);
+                    block_key_script = CScript() << OP_RETURN << ToByteVector(block_key.GetPubKey());
                     scriptPubKeyOut = scriptPubKeyKernel;
                 }
 
@@ -423,19 +412,7 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
                 txNew.vin.push_back(CTxIn(pcoin.first->GetHash(), pcoin.second));
                 nCredit += pcoin.first->tx->vout[pcoin.second].nValue;
                 vwtxPrev.push_back(pcoin.first->tx);
-
-                // Append timestamp to OP_RETURN carrier
-                uint32_t nTime = txNew.nTime;
-                unsigned char timeBytes[4] = {
-                    static_cast<unsigned char>(nTime & 0xff),
-                    static_cast<unsigned char>((nTime >> 8) & 0xff),
-                    static_cast<unsigned char>((nTime >> 16) & 0xff),
-                    static_cast<unsigned char>((nTime >> 24) & 0xff)
-                };
-                scriptCarrier << std::vector<unsigned char>(timeBytes, timeBytes + 4);
-
-                // OP_RETURN carrier in vout[1], reward in vout[2]
-                txNew.vout.push_back(CTxOut(0, scriptCarrier));
+                if (!block_key_script.empty()) txNew.vout.push_back(CTxOut(0, block_key_script));
                 txNew.vout.push_back(CTxOut(0, scriptPubKeyOut));
                 LogPrint(BCLog::COINSTAKE, "[%s] CreateCoinStake: added kernel type=%d\n", wallet.GetName(), (int)whichType);
                 fKernelFound = true;
@@ -456,51 +433,28 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
     if (nCredit == 0 || nCredit > nAllowedBalance)
         return false;
 
-    // Allow bidirectional combining between a P2PKH kernel and legacy P2PK
-    // rewards belonging to the SAME key (not the OP_RETURN SignKey), so old
-    // P2PK dust for that address is swept into the P2PKH reward output.
-    CScript scriptPubKeyAlt;
-    bool combineAlt = false;
-    if (whichType == TxoutType::PUBKEYHASH) {
-        std::vector<valtype> vKernelSolutions;
-        if (Solver(scriptPubKeyKernel, vKernelSolutions) == TxoutType::PUBKEYHASH && !vKernelSolutions.empty()) {
-            std::unique_ptr<SigningProvider> kernelProvider = wallet.GetSolvingProvider(scriptPubKeyKernel);
-            CPubKey kernelPubKey;
-            if (kernelProvider && kernelProvider->GetPubKey(CKeyID(uint160(vKernelSolutions[0])), kernelPubKey)) {
-                scriptPubKeyAlt = CScript() << ToByteVector(kernelPubKey) << OP_CHECKSIG;
-                combineAlt = true;
-            }
-        }
-    } else if (whichType == TxoutType::PUBKEY) {
-        scriptPubKeyAlt = scriptPubKeyOut; // upgraded P2PKH for the same key
-        combineAlt = true;
-    }
+    // The first output that gets coins
+    const size_t out{txNew.vout.size() - 1};
 
     for (const std::pair<const CWalletTx*, unsigned int> &pcoin : setCoins)
     {
-        // Attempt to add more inputs. Only add coins whose script matches the
-        // current kernel script (same-type combining), or for P2PK/P2PKH
-        // kernels additionally match the counterpart legacy script of the same key.
-        if (txNew.vout.size() == 3 && (pcoin.first->tx->vout[pcoin.second].scriptPubKey == scriptPubKeyKernel
-            || (combineAlt && pcoin.first->tx->vout[pcoin.second].scriptPubKey == scriptPubKeyAlt))
+        // Attempt to add more inputs
+        // Only add coins of the same key/address as kernel
+        const CTxOut& coin{pcoin.first->tx->vout[pcoin.second]};
+        if ((coin.scriptPubKey == scriptPubKeyKernel || coin.scriptPubKey == scriptPubKeyOut)
             && COutPoint(pcoin.first->GetHash(), pcoin.second) != txNew.vin[0].prevout)
         {
             // Stop adding more inputs if already too many inputs
-            if (txNew.vin.size() >= 10)
-                break;
-            // Stop adding more inputs if value is already pretty significant
-            if (nCredit >= GetStakeCombineThreshold())
+            if (txNew.vin.size() >= MAX_COINSTAKE_INPUTS)
                 break;
             // Stop adding inputs if reached reserve limit
-            if (nCredit + pcoin.first->tx->vout[pcoin.second].nValue > nBalance - wallet.m_reserve_balance)
+            if (nCredit + coin.nValue > nAllowedBalance)
                 break;
             // Do not add additional significant input
-            if (pcoin.first->tx->vout[pcoin.second].nValue >= GetStakeCombineThreshold())
+            if (coin.nValue >= GetStakeCombineThreshold())
                 continue;
-            // Do not add input with timestamp later than coinstake (bad-txns-time-earlier-than-input).
-            // Use nTimeSmart (block time for confirmed txs) instead of tx->nTime, which is 0 for v2+
-            // transactions (see transaction.h:233-236; AddCoins also normalizes coin.nTime to 0 for v2+).
-            if (pcoin.first->nTimeSmart > txNew.nTime)
+            // Do not add input with timestamp later than coinstake (bad-txns-time-earlier-than-input)
+            if (pcoin.first->tx->nTime > txNew.nTime)
                 continue;
 
             txNew.vin.push_back(CTxIn(pcoin.first->GetHash(), pcoin.second));
@@ -514,41 +468,18 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
     if (nReward < 0)
         return false;
 
-    bool isDevFundEnabled = (wallet.m_donation_percentage > 0 && !Params().GetDevFundAddress().empty()) ? true : false;
-    CAmount nDevCredit = 0;
-    CAmount nMinerCredit = 0;
-
-    if (isDevFundEnabled)
-    {
-        nDevCredit = (GetProofOfStakeSubsidy() * wallet.m_donation_percentage) / 100;
-        nMinerCredit = nReward - nDevCredit;
-        nCredit += nMinerCredit;
-    }
-    else
-    {
-        nCredit += nReward;
-    }
+    nCredit += nReward;
 
     // Split stake
     if (nCredit >= GetStakeSplitThreshold())
         txNew.vout.push_back(CTxOut(0, scriptPubKeyOut));
 
-    if (isDevFundEnabled)
-        txNew.vout.push_back(CTxOut(0, Params().GetDevRewardScript()));
-
     // Set output amount
-    // Reward is always at vout[2] (vout[0]=marker, vout[1]=OP_RETURN carrier)
-    if (txNew.vout.size() == (isDevFundEnabled ? 5u : 4u)) {
-        txNew.vout[2].nValue = (nCredit / 2 / CENT) * CENT;
-        txNew.vout[3].nValue = nCredit - txNew.vout[2].nValue;
-        if (isDevFundEnabled)
-            txNew.vout[4].nValue = nDevCredit;
-    }
-    else
-    {
-        txNew.vout[2].nValue = nCredit;
-        if (isDevFundEnabled)
-            txNew.vout[3].nValue = nDevCredit;
+    if (txNew.vout.size() == out + 2) {
+        txNew.vout[out].nValue = (nCredit / 2 / CENT) * CENT;
+        txNew.vout[out + 1].nValue = nCredit - txNew.vout[out].nValue;
+    } else {
+        txNew.vout[out].nValue = nCredit;
     }
 
     // Sign
@@ -573,14 +504,12 @@ bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterva
         wallet.chain().findCoins(coins);
         // Script verification errors
         std::map<int, bilingual_str> input_errors;
-        int nTime = txNew.nTime;
         if (!wallet.SignTransaction(txNew, coins, SIGHASH_ALL, input_errors)) {
             for (const auto& [idx, err] : input_errors) {
                 LogError("%s: failed to sign coinstake input %d: %s\n", __func__, idx, err.original);
             }
             return false;
         }
-        txNew.nTime = nTime;
     }
 
     // Limit size

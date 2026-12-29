@@ -12,9 +12,12 @@ from test_framework.blocktools import (
     create_tx_with_script,
     get_legacy_sigopcount_block,
     MAX_BLOCK_SIGOPS,
+    MAX_FUTURE_BLOCK_TIME,
+    SUBSIDY,
 )
 from test_framework.messages import (
     CBlock,
+    CBlockHeader,
     COIN,
     COutPoint,
     CTransaction,
@@ -22,6 +25,8 @@ from test_framework.messages import (
     CTxOut,
     MAX_BLOCK_WEIGHT,
     SEQUENCE_FINAL,
+    ser_string,
+    set_tx_time,
     uint256_from_compact,
     uint256_from_str,
 )
@@ -51,6 +56,7 @@ from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
     assert_greater_than,
+    assert_raises_rpc_error,
 )
 from test_framework.wallet_util import generate_keypair
 from data import invalid_txs
@@ -72,13 +78,14 @@ class CBrokenBlock(CBlock):
                 r += tx.serialize_with_witness()
             else:
                 r += tx.serialize_without_witness()
+        r += ser_string(self.vchBlockSig)
         return r
 
     def normal_serialize(self):
         return super().serialize()
 
 
-DUPLICATE_COINBASE_SCRIPT_SIG = b'\x01\x78'  # Valid for block at height 120
+MAX_REORG_DEPTH = 50  # of regtest
 
 
 class FullBlockTest(BitcoinTestFramework):
@@ -102,14 +109,10 @@ class FullBlockTest(BitcoinTestFramework):
         self.block_heights[self.genesis_hash] = 0
         self.spendable_outputs = []
 
-        # Create a new block
-        b_dup_cb = self.next_block('dup_cb')
-        b_dup_cb.vtx[0].vin[0].scriptSig = DUPLICATE_COINBASE_SCRIPT_SIG
-        b_dup_cb.vtx[0].rehash()
-        duplicate_tx = b_dup_cb.vtx[0]
-        b_dup_cb = self.update_block('dup_cb', [])
-        self.send_blocks([b_dup_cb])
+        # The first block may create more than the others, so leave it out
+        self.send_blocks([self.next_block('first')])
 
+        # Create a new block
         b0 = self.next_block(0)
         self.save_spendable_output()
         self.send_blocks([b0])
@@ -288,27 +291,7 @@ class FullBlockTest(BitcoinTestFramework):
         b19 = self.next_block(19, spend=out[6])
         self.send_blocks([b19], success=False, reject_reason='bad-txns-inputs-missingorspent', reconnect=True)
 
-        # Attempt to spend a coinbase at depth too low
-        #     genesis -> b1 (0) -> b2 (1) -> b5 (2) -> b6  (3)
-        #                                          \-> b12 (3) -> b13 (4) -> b15 (5) -> b20 (7)
-        #                      \-> b3 (1) -> b4 (2)
-        self.log.info("Reject a block spending an immature coinbase.")
-        self.move_tip(15)
-        b20 = self.next_block(20, spend=out[7])
-        self.send_blocks([b20], success=False, reject_reason='bad-txns-premature-spend-of-coinbase', reconnect=True)
-
-        # Attempt to spend a coinbase at depth too low (on a fork this time)
-        #     genesis -> b1 (0) -> b2 (1) -> b5 (2) -> b6  (3)
-        #                                          \-> b12 (3) -> b13 (4) -> b15 (5)
-        #                                                                \-> b21 (6) -> b22 (5)
-        #                      \-> b3 (1) -> b4 (2)
-        self.log.info("Reject a block spending an immature coinbase (on a forked chain)")
-        self.move_tip(13)
-        b21 = self.next_block(21, spend=out[6])
-        self.send_blocks([b21], False)
-
-        b22 = self.next_block(22, spend=out[5])
-        self.send_blocks([b22], success=False, reject_reason='bad-txns-premature-spend-of-coinbase', reconnect=True)
+        # A block may spend an immature coinbase, see the last blocks of this test
 
         # Create a block on either side of MAX_BLOCK_WEIGHT and make sure its accepted/rejected
         #     genesis -> b1 (0) -> b2 (1) -> b5 (2) -> b6  (3)
@@ -319,7 +302,7 @@ class FullBlockTest(BitcoinTestFramework):
         self.move_tip(15)
         b23 = self.next_block(23, spend=out[6])
         tx = CTransaction()
-        script_length = (MAX_BLOCK_WEIGHT - b23.get_weight() - 276) // 4
+        script_length = (MAX_BLOCK_WEIGHT - b23.get_weight() - 292) // 4
         script_output = CScript([b'\x00' * script_length])
         tx.vout.append(CTxOut(0, script_output))
         tx.vin.append(CTxIn(COutPoint(b23.vtx[1].sha256, 0)))
@@ -332,7 +315,7 @@ class FullBlockTest(BitcoinTestFramework):
         self.log.info("Reject a block of weight MAX_BLOCK_WEIGHT + 4")
         self.move_tip(15)
         b24 = self.next_block(24, spend=out[6])
-        script_length = (MAX_BLOCK_WEIGHT - b24.get_weight() - 276) // 4
+        script_length = (MAX_BLOCK_WEIGHT - b24.get_weight() - 292) // 4
         script_output = CScript([b'\x00' * (script_length + 1)])
         tx.vout = [CTxOut(0, script_output)]
         b24 = self.update_block(24, [tx])
@@ -633,16 +616,20 @@ class FullBlockTest(BitcoinTestFramework):
         self.move_tip(44)
         b47 = self.next_block(47)
         target = uint256_from_compact(b47.nBits)
-        while b47.sha256 <= target:
+        while b47.calc_pow_hash() <= target:
             # Rehash nonces until an invalid too-high-hash block is found.
             b47.nNonce += 1
             b47.rehash()
         self.send_blocks([b47], False, force_send=True, reject_reason='high-hash', reconnect=True)
 
-        self.log.info("Reject a block with a timestamp >2 hours in the future")
+        self.log.info("Reject a block with a timestamp too far in the future")
         self.move_tip(44)
         b48 = self.next_block(48)
-        b48.nTime = int(time.time()) + 60 * 60 * 3
+        b48.nTime = int(time.time()) + MAX_FUTURE_BLOCK_TIME + 60 * 60
+        # The coinbase may not be much older than its block
+        b48.vtx[0].nTime = b48.nTime
+        b48.vtx[0].rehash()
+        b48.hashMerkleRoot = b48.calc_merkle_root()
         # Header timestamp has changed. Re-solve the block.
         b48.solve()
         self.send_blocks([b48], False, force_send=True, reject_reason='time-too-new')
@@ -685,22 +672,21 @@ class FullBlockTest(BitcoinTestFramework):
         self.send_blocks([b53], False)
         self.save_spendable_output()
 
-        self.log.info("Reject a block with timestamp before MedianTimePast")
+        self.log.info("Reject a block that is not younger than the one before")
         b54 = self.next_block(54, spend=out[15])
-        b54.nTime = b35.nTime - 1
+        b54.nTime = b53.nTime
         b54.solve()
         self.send_blocks([b54], False, force_send=True, reject_reason='time-too-old', reconnect=True)
 
         # valid timestamp
         self.move_tip(53)
         b55 = self.next_block(55, spend=out[15])
-        b55.nTime = b35.nTime
-        self.update_block(55, [])
+        assert_equal(b55.nTime, b53.nTime + 1)
         self.send_blocks([b55], True)
         self.save_spendable_output()
 
-        # The block which was previously rejected because of being "too far(3 hours)" must be accepted 2 hours later.
-        # The new block is only 1 hour into future now and we must reorg onto to the new longer chain.
+        # The block which was previously rejected because of being too far in the future must be accepted 2 hours later.
+        # We must reorg onto to the new longer chain then.
         # The new bestblock b48p is invalidated manually.
         #  -> b31 (8) -> b33 (9) -> b35 (10) -> b39 (11) -> b42 (12) -> b43 (13) -> b53 (14) -> b55 (15)
         #                                                                                   \-> b54 (15)
@@ -798,7 +784,7 @@ class FullBlockTest(BitcoinTestFramework):
         tx = CTransaction()
         assert len(out[17].vout) < 42
         tx.vin.append(CTxIn(COutPoint(out[17].sha256, 42), CScript([OP_TRUE]), SEQUENCE_FINAL))
-        tx.vout.append(CTxOut(0, b""))
+        tx.vout.append(CTxOut(0, CScript([OP_TRUE])))
         tx.calc_sha256()
         b58 = self.update_block(58, [tx])
         self.send_blocks([b58], success=False, reject_reason='bad-txns-inputs-missingorspent', reconnect=True)
@@ -807,7 +793,7 @@ class FullBlockTest(BitcoinTestFramework):
         self.log.info("Reject a block with a transaction with outputs > inputs")
         self.move_tip(57)
         self.next_block(59)
-        tx = self.create_and_sign_transaction(out[17], 51 * COIN)
+        tx = self.create_and_sign_transaction(out[17], out[17].vout[0].nValue + 1)
         b59 = self.update_block(59, [tx])
         self.send_blocks([b59], success=False, reject_reason='bad-txns-in-belowout', reconnect=True)
 
@@ -817,56 +803,26 @@ class FullBlockTest(BitcoinTestFramework):
         self.send_blocks([b60], True)
         self.save_spendable_output()
 
-        # Test BIP30 (reject duplicate)
+        # A coinbase starts with the height of its block, so that no two of them are the same (BIP30, BIP34)
         #
         # -> b39 (11) -> b42 (12) -> b43 (13) -> b53 (14) -> b55 (15) -> b57 (16) -> b60 ()
         #                                                                                  \-> b61 ()
         #
-        # Blocks are not allowed to contain a transaction whose id matches that of an earlier,
-        # not-fully-spent transaction in the same chain. To test, make identical coinbases;
-        # the second one should be rejected. See also CVE-2012-1909.
-        #
-        self.log.info("Reject a block with a transaction with a duplicate hash of a previous transaction (BIP30)")
+        self.log.info("Reject a block with the coinbase of an earlier block")
         self.move_tip(60)
         b61 = self.next_block(61)
-        b61.vtx[0].vin[0].scriptSig = DUPLICATE_COINBASE_SCRIPT_SIG
-        b61.vtx[0].rehash()
+        b61.vtx[0] = copy.deepcopy(b60.vtx[0])
         b61 = self.update_block(61, [])
-        assert_equal(duplicate_tx.serialize(), b61.vtx[0].serialize())
-        # BIP30 is always checked on regtest, regardless of the BIP34 activation height
-        self.send_blocks([b61], success=False, reject_reason='bad-txns-BIP30', reconnect=True)
-
-        # Test BIP30 (allow duplicate if spent)
-        #
-        # -> b57 (16) -> b60 ()
-        #            \-> b_spend_dup_cb (b_dup_cb) -> b_dup_2 ()
-        #
-        self.move_tip(57)
-        self.next_block('spend_dup_cb')
-        tx = CTransaction()
-        tx.vin.append(CTxIn(COutPoint(duplicate_tx.sha256, 0)))
-        tx.vout.append(CTxOut(0, CScript([OP_TRUE])))
-        self.sign_tx(tx, duplicate_tx)
-        tx.rehash()
-        b_spend_dup_cb = self.update_block('spend_dup_cb', [tx])
-
-        b_dup_2 = self.next_block('dup_2')
-        b_dup_2.vtx[0].vin[0].scriptSig = DUPLICATE_COINBASE_SCRIPT_SIG
-        b_dup_2.vtx[0].rehash()
-        b_dup_2 = self.update_block('dup_2', [])
-        assert_equal(duplicate_tx.serialize(), b_dup_2.vtx[0].serialize())
-        assert_equal(self.nodes[0].gettxout(txid=duplicate_tx.hash, n=0)['confirmations'], 119)
-        self.send_blocks([b_spend_dup_cb, b_dup_2], success=True)
-        # The duplicate has less confirmations
-        assert_equal(self.nodes[0].gettxout(txid=duplicate_tx.hash, n=0)['confirmations'], 1)
+        assert_equal(b61.vtx[0].hash, b60.vtx[0].hash)
+        self.send_blocks([b61], success=False, reject_reason='bad-cb-height', reconnect=True)
 
         # Test tx.isFinal is properly rejected (not an exhaustive tx.isFinal test, that should be in data-driven transaction tests)
         #
-        # -> b_spend_dup_cb (b_dup_cb) -> b_dup_2 ()
-        #                                           \-> b62 (18)
+        # -> b57 (16) -> b60 ()
+        #                      \-> b62 (18)
         #
         self.log.info("Reject a block with a transaction with a nonfinal locktime")
-        self.move_tip('dup_2')
+        self.move_tip(60)
         self.next_block(62)
         tx = CTransaction()
         tx.nLockTime = 0xffffffff  # this locktime is non-final
@@ -879,11 +835,11 @@ class FullBlockTest(BitcoinTestFramework):
 
         # Test a non-final coinbase is also rejected
         #
-        # -> b_spend_dup_cb (b_dup_cb) -> b_dup_2 ()
-        #                                           \-> b63 (-)
+        # -> b57 (16) -> b60 ()
+        #                      \-> b63 (-)
         #
         self.log.info("Reject a block with a coinbase transaction with a nonfinal locktime")
-        self.move_tip('dup_2')
+        self.move_tip(60)
         b63 = self.next_block(63)
         b63.vtx[0].nLockTime = 0xffffffff
         b63.vtx[0].vin[0].nSequence = 0xDEADBEEF
@@ -899,14 +855,14 @@ class FullBlockTest(BitcoinTestFramework):
         #  What matters is that the receiving node should not reject the bloated block, and then reject the canonical
         #  block on the basis that it's the same as an already-rejected block (which would be a consensus failure.)
         #
-        #  -> b_spend_dup_cb (b_dup_cb) -> b_dup_2 () -> b64 (18)
-        #                                              \
-        #                                               b64a (18)
+        #  -> b57 (16) -> b60 () -> b64 (18)
+        #                        \
+        #                         b64a (18)
         #  b64a is a bloated block (non-canonical varint)
         #  b64 is a good block (same as b64 but w/ canonical varint)
         #
         self.log.info("Accept a valid block even if a bloated version of the block has previously been sent")
-        self.move_tip('dup_2')
+        self.move_tip(60)
         regular_block = self.next_block("64a", spend=out[18])
 
         # make it a "broken_block," with non-canonical serialization
@@ -917,7 +873,7 @@ class FullBlockTest(BitcoinTestFramework):
         tx = CTransaction()
 
         # use canonical serialization to calculate size
-        script_length = (MAX_BLOCK_WEIGHT - 4 * len(b64a.normal_serialize()) - 276) // 4
+        script_length = (MAX_BLOCK_WEIGHT - 4 * len(b64a.normal_serialize()) - 292) // 4
         script_output = CScript([b'\x00' * script_length])
         tx.vout.append(CTxOut(0, script_output))
         tx.vin.append(CTxIn(COutPoint(b64a.vtx[1].sha256, 0)))
@@ -932,7 +888,7 @@ class FullBlockTest(BitcoinTestFramework):
         node.disconnect_p2ps()
         self.reconnect_p2p()
 
-        self.move_tip('dup_2')
+        self.move_tip(60)
         b64 = CBlock(b64a)
         b64.vtx = copy.deepcopy(b64a.vtx)
         assert_equal(b64.hash, b64a.hash)
@@ -944,7 +900,7 @@ class FullBlockTest(BitcoinTestFramework):
 
         # Spend an output created in the block itself
         #
-        # -> b_dup_2 () -> b64 (18) -> b65 (19)
+        # -> b60 () -> b64 (18) -> b65 (19)
         #
         self.log.info("Accept a block with a transaction spending an output created in the same block")
         self.move_tip(64)
@@ -1265,16 +1221,16 @@ class FullBlockTest(BitcoinTestFramework):
         if self.options.v2transport:
             self.nodes[0].disconnect_p2ps()
             self.helper_peer = self.nodes[0].add_p2p_connection(P2PDataStore(), supports_v2_p2p=False)
-        self.log.info("Test a re-org of one week's worth of blocks (1088 blocks)")
+        self.log.info("Test the largest re-org that is allowed (50 blocks)")
 
         self.move_tip(88)
-        LARGE_REORG_SIZE = 1088
+        LARGE_REORG_SIZE = MAX_REORG_DEPTH
         blocks = []
         spend = out[32]
         for i in range(89, LARGE_REORG_SIZE + 89):
             b = self.next_block(i, spend)
             tx = CTransaction()
-            script_length = (MAX_BLOCK_WEIGHT - b.get_weight() - 276) // 4
+            script_length = (MAX_BLOCK_WEIGHT - b.get_weight() - 292) // 4
             script_output = CScript([b'\x00' * script_length])
             tx.vout.append(CTxOut(0, script_output))
             tx.vin.append(CTxIn(COutPoint(b.vtx[1].sha256, 0)))
@@ -1305,11 +1261,48 @@ class FullBlockTest(BitcoinTestFramework):
         block = self.next_block(chain1_tip + 2)
         self.send_blocks([block], True, timeout=2440)
 
-        self.log.info("Reject a block with an invalid block header version")
-        b_v1 = self.next_block('b_v1', version=1)
-        self.send_blocks([b_v1], success=False, force_send=True, reject_reason='bad-version(0x00000001)', reconnect=True)
+        self.log.info("Reject a block that starts a fork deeper than the largest re-org")
+        self.move_tip(88)
+        b_deep = self.next_block('b_deep', additional_coinbase_value=-1)  # not the same as alt89
+        assert_raises_rpc_error(-25, 'older-than-maxreorg-depth', node.submitheader, CBlockHeader(b_deep).serialize().hex())
+        self.send_blocks([b_deep], success=False, force_send=True, reject_reason='older-than-maxreorg-depth', reconnect=True)
 
+        self.log.info("Accept a block that spends the coinbase of the block before")
         self.move_tip(chain1_tip + 2)
+        b_fresh = self.next_block('b_fresh', spend=self.tip.vtx[0])
+        self.send_blocks([b_fresh], True)
+
+        self.log.info("Reject a block that is much younger than its coinbase")
+        b_cb_time = self.next_block('b_cb_time')
+        b_cb_time.vtx[0].nTime = b_cb_time.nTime - MAX_FUTURE_BLOCK_TIME - 1
+        b_cb_time.vtx[0].rehash()
+        self.update_block('b_cb_time', [])
+        self.send_blocks([b_cb_time], success=False, reject_reason='bad-cb-time', reconnect=True)
+
+        self.move_tip('b_fresh')
+        self.log.info("Reject a block with a transaction younger than the block")
+        b_young = self.next_block('b_young')
+        tx = self.create_tx(b_fresh.vtx[0], 0, 1)
+        tx.nTime = b_young.nTime + 1
+        self.sign_tx(tx, b_fresh.vtx[0])
+        self.update_block('b_young', [tx])
+        self.send_blocks([b_young], success=False, reject_reason='bad-tx-time', reconnect=True)
+
+        self.log.info("Reject a block with a transaction older than the coin it spends")
+        self.move_tip('b_fresh')
+        b_old = self.next_block('b_old')
+        tx = self.create_tx(b_fresh.vtx[0], 0, 1)
+        tx.nTime = b_fresh.nTime - 1
+        self.sign_tx(tx, b_fresh.vtx[0])
+        self.update_block('b_old', [tx])
+        self.send_blocks([b_old], success=False, reject_reason='bad-txns-time-earlier-than-input', reconnect=True)
+
+        self.log.info("Reject a block with an invalid block header version")
+        self.move_tip('b_fresh')
+        b_v6 = self.next_block('b_v6', version=6)
+        self.send_blocks([b_v6], success=False, force_send=True, reject_reason='bad-version', reconnect=True)
+
+        self.move_tip('b_fresh')
         b_cb34 = self.next_block('b_cb34')
         b_cb34.vtx[0].vin[0].scriptSig = b_cb34.vtx[0].vin[0].scriptSig[:-1]
         b_cb34.vtx[0].rehash()
@@ -1347,7 +1340,7 @@ class FullBlockTest(BitcoinTestFramework):
         tx.rehash()
         return tx
 
-    def next_block(self, number, spend=None, additional_coinbase_value=0, *, script=None, version=4):
+    def next_block(self, number, spend=None, additional_coinbase_value=0, *, script=None, version=None):
         if script is None:
             script = CScript([OP_TRUE])
         if self.tip is None:
@@ -1358,8 +1351,10 @@ class FullBlockTest(BitcoinTestFramework):
             block_time = self.tip.nTime + 1
         # First create the coinbase
         height = self.block_heights[base_block_hash] + 1
-        coinbase = create_coinbase(height, self.coinbase_pubkey)
+        coinbase = create_coinbase(height, self.coinbase_pubkey, nValue=SUBSIDY)
         coinbase.vout[0].nValue += additional_coinbase_value
+        # No transaction may be younger than its block or older than its coins
+        set_tx_time(block_time)
         coinbase.rehash()
         if spend is None:
             block = create_block(base_block_hash, coinbase, block_time, version=version)

@@ -292,11 +292,6 @@ std::shared_ptr<CWallet> LoadWalletInternal(WalletContext& context, const std::s
             return nullptr;
         }
 
-        // Legacy wallets are being deprecated, warn if the loaded wallet is legacy
-        if (!wallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
-            warnings.push_back(_("Wallet loaded successfully. The legacy wallet type is being deprecated and support for creating and opening legacy wallets will be removed in the future. Legacy wallets can be migrated to a descriptor wallet with migratewallet."));
-        }
-
         NotifyWalletLoaded(context, wallet);
         AddWallet(context, wallet);
         wallet->postInitProcess();
@@ -399,8 +394,15 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
     // Indicate that the wallet is actually supposed to be blank and not just blank to make it encrypted
     bool create_blank = (wallet_creation_flags & WALLET_FLAG_BLANK_WALLET);
 
-    // Born encrypted wallets need to be created blank first.
-    if (!passphrase.empty()) {
+    const bool use_mnemonic{!options.create_mnemonic.empty()};
+    if (use_mnemonic && (wallet_creation_flags & (WALLET_FLAG_DESCRIPTORS | WALLET_FLAG_DISABLE_PRIVATE_KEYS | WALLET_FLAG_BLANK_WALLET))) {
+        error = Untranslated("Only a legacy wallet with private keys can have words, and it can not be blank");
+        status = DatabaseStatus::FAILED_CREATE;
+        return nullptr;
+    }
+
+    // Born encrypted wallets need to be created blank first, and so do wallets with words.
+    if (!passphrase.empty() || use_mnemonic) {
         wallet_creation_flags |= WALLET_FLAG_BLANK_WALLET;
     }
 
@@ -442,6 +444,15 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
         return nullptr;
     }
 
+    const auto set_mnemonic{[&] {
+        LegacyScriptPubKeyMan* spk_man{wallet->GetLegacyScriptPubKeyMan()};
+        if (spk_man && spk_man->SetMnemonic(options.create_mnemonic, options.restore_mnemonic)) return true;
+        error = Untranslated("Error: The words could not be stored in the wallet");
+        status = DatabaseStatus::FAILED_CREATE;
+        return false;
+    }};
+    if (use_mnemonic && passphrase.empty() && !set_mnemonic()) return nullptr;
+
     // Encrypt the wallet
     if (!passphrase.empty() && !(wallet_creation_flags & WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
         if (!wallet->EncryptWallet(passphrase)) {
@@ -458,7 +469,9 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
             }
 
             // Set a seed for the wallet
-            {
+            if (use_mnemonic) {
+                if (!set_mnemonic()) return nullptr;
+            } else {
                 LOCK(wallet->cs_wallet);
                 if (wallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
                     wallet->SetupDescriptorScriptPubKeyMans();
@@ -473,8 +486,8 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
                 }
             }
 
-            // Relock the wallet
-            wallet->Lock();
+            // Relock the wallet, but not before the scan for the coins of its words
+            if (!options.restore_mnemonic) wallet->Lock();
         }
     }
 
@@ -485,9 +498,12 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
     // Write the wallet settings
     UpdateWalletSetting(*context.chain, name, load_on_start, warnings);
 
-    // Legacy wallets are being deprecated, warn if a newly created wallet is legacy
-    if (!(wallet_creation_flags & WALLET_FLAG_DESCRIPTORS)) {
-        warnings.push_back(_("Wallet created successfully. The legacy wallet type is being deprecated and support for creating and opening legacy wallets will be removed in the future."));
+    if (use_mnemonic && options.restore_mnemonic) {
+        // The scan starts again when the wallet is loaded the next time if it is not completed here.
+        if (!wallet->ScanForMnemonic()) {
+            warnings.push_back(_("The block chain was not scanned completely. Load the wallet again to repeat the scan."));
+        }
+        wallet->Lock();
     }
 
     status = DatabaseStatus::SUCCESS;
@@ -1105,13 +1121,6 @@ CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const TxState& state, const 
         wtx.m_it_wtxOrdered = wtxOrdered.insert(std::make_pair(wtx.nOrderPos, &wtx));
         wtx.nTimeSmart = ComputeTimeSmart(wtx, rescanning_old_block);
 
-        // Recover nTime for v2 coinstakes loaded from disk or competing threads
-        if (wtx.tx->IsCoinStake() && wtx.tx->nTime == 0 && wtx.tx->version == 2) {
-            CMutableTransaction mtx(*wtx.tx);
-            mtx.nTime = wtx.nTimeSmart ? wtx.nTimeSmart : wtx.nTimeReceived;
-            wtx.tx = MakeTransactionRef(std::move(mtx));
-        }
-
         AddToSpends(wtx, &batch);
 
         // Update birth time when tx time is older than it.
@@ -1230,14 +1239,6 @@ bool CWallet::LoadToWallet(const uint256& hash, const UpdateWalletTxFn& fill_wtx
       wtx.updateState(chain());
     }
 
-    // Recover nTime for v2 coinstakes loaded from disk (which don't serialize nTime)
-    if (wtx.tx->IsCoinStake() && wtx.tx->nTime == 0 && wtx.tx->version == 2) {
-        if (int64_t tx_time = wtx.GetTxTime(); tx_time > 0) {
-            CMutableTransaction mtx(*wtx.tx);
-            mtx.nTime = tx_time;
-            wtx.tx = MakeTransactionRef(std::move(mtx));
-        }
-    }
     if (/* insertion took place */ ins.second) {
         wtx.m_it_wtxOrdered = wtxOrdered.insert(std::make_pair(wtx.nOrderPos, &wtx));
     }
@@ -1291,6 +1292,7 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, const SyncTxS
              */
 
             // loop though all outputs
+            std::optional<WalletBatch> batch; // One for all addresses, they can be thousands and every batch waits for the disk at its end
             for (const CTxOut& txout: tx.vout) {
                 for (const auto& spk_man : GetScriptPubKeyMans(txout.scriptPubKey)) {
                     for (auto &dest : spk_man->MarkUnusedAddresses(txout.scriptPubKey)) {
@@ -1306,11 +1308,14 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, const SyncTxS
                         // (e.g. it wasn't generated on this node or we're restoring from backup)
                         // add it to the address book for proper transaction accounting
                         if (!*dest.internal && !FindAddressBookEntry(dest.dest, /* allow_change= */ false)) {
-                            SetAddressBook(dest.dest, "", AddressPurpose::RECEIVE);
+                            if (!batch) batch.emplace(GetDatabase());
+                            SetAddressBookWithDB(*batch, dest.dest, "", AddressPurpose::RECEIVE);
                         }
                     }
                 }
             }
+
+            batch.reset();
 
             // Block disconnection override an abandoned tx as unconfirmed
             // which means user may have to call abandontransaction again
@@ -1736,9 +1741,10 @@ CAmount CWallet::GetDebit(const CTransaction& tx, const isminefilter& filter) co
     CAmount nDebit = 0;
     for (const CTxIn& txin : tx.vin)
     {
-        nDebit += GetDebit(txin, filter);
-        if (!MoneyRange(nDebit))
+        const CAmount debit{GetDebit(txin, filter)};
+        if (debit > MAX_MONEY - nDebit)
             throw std::runtime_error(std::string(__func__) + ": value out of range");
+        nDebit += debit;
     }
     return nDebit;
 }
@@ -2349,19 +2355,6 @@ SigningResult CWallet::SignMessage(const std::string& message, const PKHash& pkh
     return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
 }
 
-SigningResult CWallet::SignBlockHash(const uint256 &hash, const PKHash& pkhash, std::vector<unsigned char>& vchSig) const
-{
-    SignatureData sigdata;
-    CScript script_pub_key = GetScriptForDestination(pkhash);
-    for (const auto& spk_man_pair : m_spk_managers) {
-        if (spk_man_pair.second->CanProvide(script_pub_key, sigdata)) {
-            LOCK(cs_wallet);  // DescriptorScriptPubKeyMan calls IsLocked which can lock cs_wallet in a deadlocking order
-            return spk_man_pair.second->SignBlockHash(hash, pkhash, vchSig);
-        }
-    }
-    return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
-}
-
 OutputType CWallet::TransactionChangeType(const std::optional<OutputType>& change_type, const std::vector<CRecipient>& vecSend) const
 {
     // If -changetype is specified, always use that change type.
@@ -2696,6 +2689,21 @@ util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, c
         SetAddressBook(*op_dest, label, AddressPurpose::RECEIVE);
     }
 
+    return op_dest;
+}
+
+util::Result<CTxDestination> CWallet::GetNewPQDestination(const std::string& label)
+{
+    LOCK(cs_wallet);
+    LegacyScriptPubKeyMan* spk_man = GetLegacyScriptPubKeyMan();
+    if (!spk_man) {
+        return util::Error{_("Error: Q addresses need a legacy wallet")};
+    }
+
+    auto op_dest = spk_man->GetNewPQDestination();
+    if (op_dest) {
+        SetAddressBook(*op_dest, label, AddressPurpose::RECEIVE);
+    }
     return op_dest;
 }
 
@@ -3217,6 +3225,10 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
             error = strprintf(_("Unknown address type '%s'"), args.GetArg("-addresstype", ""));
             return nullptr;
         }
+        if (!IsOutputTypeAvailable(*parsed)) {
+            error = strprintf(_("Addresses of type '%s' are not in use on this chain"), args.GetArg("-addresstype", ""));
+            return nullptr;
+        }
         walletInstance->m_default_address_type = parsed.value();
     }
 
@@ -3224,6 +3236,10 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
         std::optional<OutputType> parsed = ParseOutputType(args.GetArg("-changetype", ""));
         if (!parsed) {
             error = strprintf(_("Unknown change type '%s'"), args.GetArg("-changetype", ""));
+            return nullptr;
+        }
+        if (!IsOutputTypeAvailable(*parsed)) {
+            error = strprintf(_("Addresses of type '%s' are not in use on this chain"), args.GetArg("-changetype", ""));
             return nullptr;
         }
         walletInstance->m_default_change_type = parsed.value();
@@ -3316,15 +3332,19 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
     std::optional<CAmount> reserve_balance = ParseMoney(args.GetArg("-reservebalance", FormatMoney(DEFAULT_RESERVE_BALANCE)));
     walletInstance->m_reserve_balance = reserve_balance.value_or(DEFAULT_RESERVE_BALANCE);
 
-    const int64_t donation_percentage{
-        args.GetIntArg("-donatetodevfund", static_cast<int64_t>(DEFAULT_DONATION_PERCENTAGE))};
-    walletInstance->m_donation_percentage = static_cast<unsigned int>(
-        std::clamp<int64_t>(donation_percentage, MIN_DONATION_PERCENTAGE, MAX_DONATION_PERCENTAGE));
-
     walletInstance->WalletLogPrintf("Wallet completed loading in %15dms\n", Ticks<std::chrono::milliseconds>(SteadyClock::now() - start));
 
     // Try to top up keypool. No-op if the wallet is locked.
     walletInstance->TopUpKeyPool();
+
+    LegacyScriptPubKeyMan* const mnemonic_spk_man{walletInstance->GetLegacyScriptPubKeyMan()};
+    bool mnemonic_scan{false};
+    if (mnemonic_spk_man && mnemonic_spk_man->HaveMnemonic()) {
+        // Salvaging a wallet drops the version of the file
+        walletInstance->SetMinVersion(FEATURE_MNEMONIC);
+        mnemonic_scan = chain && mnemonic_spk_man->MnemonicScanNeeded() && mnemonic_spk_man->MnemonicScanPossible();
+        rescan_required |= mnemonic_scan;
+    }
 
     // Cache the first key time
     std::optional<int64_t> time_first_key;
@@ -3337,6 +3357,10 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
     if (chain && !AttachChain(walletInstance, *chain, rescan_required, error, warnings)) {
         walletInstance->m_chain_notifications_handler.reset(); // Reset this pointer so that the wallet will actually be unloaded
         return nullptr;
+    }
+    if (mnemonic_scan) mnemonic_spk_man->MnemonicScanDone();
+    if (mnemonic_spk_man && mnemonic_spk_man->MnemonicScanNeeded()) {
+        warnings.push_back(_("Almost all prepared addresses of this wallet are used. Unlock the wallet once and then load it again, so that no payment is missed."));
     }
 
     {
@@ -3365,7 +3389,7 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
             // Wallet is assumed to be from another chain, if genesis block in the active
             // chain differs from the genesis block known to the wallet.
             if (chain.getBlockHash(0) != locator.vHave.back()) {
-                error = Untranslated("Wallet files should not be reused across chains. Restart blackmored with -walletcrosschain to override.");
+                error = Untranslated("Wallet files should not be reused across chains. Restart kotiad with -walletcrosschain to override.");
                 return false;
             }
         }
@@ -3422,11 +3446,8 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
             }
         }
 
-        /* blackcoin: no pruning
-        // Technically we could execute the code below in any case, but performing the
-        // `while` loop below can make startup very slow, so only check blocks on disk
-        // if necessary.
-        if (chain.havePruned() || chain.hasAssumedValidChain()) {
+        // Without pruning, blocks are only missing while a node still loads the ones below a snapshot
+        if (chain.hasAssumedValidChain()) {
             int block_height = *tip_height;
             while (block_height > 0 && chain.haveBlockOnDisk(block_height - 1) && rescan_height != block_height) {
                 --block_height;
@@ -3434,26 +3455,15 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
 
             if (rescan_height != block_height) {
                 // We can't rescan beyond blocks we don't have data for, stop and throw an error.
-                // This might happen if a user uses an old wallet within a pruned node
-                // or if they ran -disablewallet for a longer time, then decided to re-enable
-                // Exit early and print an error.
-                // It also may happen if an assumed-valid chain is in use and therefore not
-                // all block data is available.
-                // If a block is pruned after this check, we will load the wallet,
-                // but fail the rescan with a generic error.
-
-                error = chain.havePruned() ?
-                     _("Prune: last wallet synchronisation goes beyond pruned data. You need to -reindex (download the whole blockchain again in case of pruned node)") :
-                     strprintf(_(
-                        "Error loading wallet. Wallet requires blocks to be downloaded, "
-                        "and software does not currently support loading wallets while "
-                        "blocks are being downloaded out of order when using assumeutxo "
-                        "snapshots. Wallet should be able to load successfully after "
-                        "node sync reaches height %s"), block_height);
+                error = strprintf(_(
+                    "Error loading wallet. Wallet requires blocks to be downloaded, "
+                    "and software does not currently support loading wallets while "
+                    "blocks are being downloaded out of order when using assumeutxo "
+                    "snapshots. Wallet should be able to load successfully after "
+                    "node sync reaches height %s"), block_height);
                 return false;
             }
         }
-        */
 
         chain.initMessage(_("Rescanning…").translated);
         walletInstance->WalletLogPrintf("Rescanning last %i blocks (from block %i)...\n", *tip_height - rescan_height, rescan_height);
@@ -3482,6 +3492,19 @@ const CAddressBookData* CWallet::FindAddressBookEntry(const CTxDestination& dest
         return nullptr;
     }
     return &address_book_it->second;
+}
+
+bool CWallet::ScanForMnemonic()
+{
+    LegacyScriptPubKeyMan* spk_man{GetLegacyScriptPubKeyMan()};
+    WalletRescanReserver reserver(*this);
+    if (!spk_man || !reserver.reserve(/*with_passphrase=*/true)) return false;
+    const std::optional<uint256> genesis{WITH_LOCK(cs_wallet, return m_last_block_processed_height < 0 ? std::nullopt : std::optional{chain().getBlockHash(0)})};
+    if (genesis && ScanForWalletTransactions(*genesis, /*start_height=*/0, /*max_height=*/{}, reserver, /*fUpdate=*/true, /*save_progress=*/false).status != ScanResult::SUCCESS) {
+        return false;
+    }
+    spk_man->MnemonicScanDone();
+    return !spk_man->MnemonicScanNeeded();
 }
 
 bool CWallet::UpgradeWallet(int version, bilingual_str& error)
@@ -3824,6 +3847,7 @@ void CWallet::SetupLegacyScriptPubKeyMan()
         std::make_unique<LegacyScriptPubKeyMan>(*this, m_keypool_size);
 
     for (const auto& type : LEGACY_OUTPUT_TYPES) {
+        if (!IsOutputTypeAvailable(type)) continue;
         m_internal_spk_managers[type] = spk_manager.get();
         m_external_spk_managers[type] = spk_manager.get();
     }
@@ -3848,6 +3872,8 @@ void CWallet::ConnectScriptPubKeyManNotifiers()
         spk_man->NotifyWatchonlyChanged.connect(NotifyWatchonlyChanged);
         spk_man->NotifyCanGetAddressesChanged.connect(NotifyCanGetAddressesChanged);
         spk_man->NotifyFirstKeyTimeChanged.connect(std::bind(&CWallet::MaybeUpdateBirthTime, this, std::placeholders::_2));
+        // A new encrypted wallet has made its keys before this. Without their age it would ignore all blocks.
+        MaybeUpdateBirthTime(spk_man->GetTimeFirstKey());
     }
 }
 
@@ -3893,6 +3919,7 @@ void CWallet::SetupDescriptorScriptPubKeyMans(const CExtKey& master_key)
 
     for (bool internal : {false, true}) {
         for (OutputType t : OUTPUT_TYPES) {
+            if (!IsOutputTypeAvailable(t)) continue;
             SetupDescriptorScriptPubKeyMan(batch, master_key, t, internal);
         }
     }
@@ -4542,6 +4569,19 @@ bool DoMigration(CWallet& wallet, WalletContext& context, bilingual_str& error, 
     return true;
 }
 
+/** Descriptor wallets can not hold words and the keys of Q addresses: they would be lost. */
+static std::optional<bilingual_str> ReasonAgainstMigration(const CWallet& wallet)
+{
+    const LegacyDataSPKM* spkm{wallet.GetLegacyDataSPKM()};
+    if (spkm && spkm->HaveMnemonic()) {
+        return _("Error: A descriptor wallet can not hold the words of this wallet, so the wallet stays as it is");
+    }
+    if (spkm && !spkm->GetPQKeys().empty()) {
+        return _("Error: This wallet has Q addresses. A descriptor wallet can not hold their keys, so the wallet stays as it is");
+    }
+    return std::nullopt;
+}
+
 util::Result<MigrationResult> MigrateLegacyToDescriptor(const std::string& wallet_name, const SecureString& passphrase, WalletContext& context)
 {
     MigrationResult res;
@@ -4554,6 +4594,7 @@ util::Result<MigrationResult> MigrateLegacyToDescriptor(const std::string& walle
         if (wallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
             return util::Error{_("Error: This wallet is already a descriptor wallet")};
         }
+        if (const auto reason{ReasonAgainstMigration(*wallet)}) return util::Error{*reason};
 
         if (!RemoveWallet(context, wallet, /*load_on_start=*/std::nullopt, warnings)) {
             return util::Error{_("Unable to unload the wallet before migrating")};
@@ -4580,13 +4621,25 @@ util::Result<MigrationResult> MigrateLegacyToDescriptor(const std::string& walle
     options.require_format = DatabaseFormat::BERKELEY_RO;
     DatabaseStatus status;
     std::unique_ptr<WalletDatabase> database = MakeWalletDatabase(wallet_name, options, status, error);
+    // Helper to get the wallet back when nothing has been changed yet
+    const auto& load_again = [&] {
+        if (!was_loaded) return;
+        DatabaseOptions load_options;
+        load_options.require_existing = true;
+        bilingual_str load_error;
+        if (!LoadWallet(context, wallet_name, /*load_on_start=*/std::nullopt, load_options, status, load_error, warnings)) {
+            LogError("Failed to load wallet '%s' again: %s\n", wallet_name, load_error.original);
+        }
+    };
     if (!database) {
+        load_again();
         return util::Error{Untranslated("Wallet file verification failed.") + Untranslated(" ") + error};
     }
 
     // Make the local wallet
     std::shared_ptr<CWallet> local_wallet = CWallet::Create(empty_context, wallet_name, std::move(database), options.create_flags, error, warnings);
     if (!local_wallet) {
+        load_again();
         return util::Error{Untranslated("Wallet loading failed.") + Untranslated(" ") + error};
     }
 
@@ -4612,6 +4665,13 @@ util::Result<MigrationResult> MigrateLegacyToDescriptor(const std::string& walle
             reload_wallet(local_wallet);
         }
         return util::Error{_("Error: This wallet is already a descriptor wallet")};
+    }
+
+    if (const auto reason{ReasonAgainstMigration(*local_wallet)}) {
+        if (was_loaded) {
+            reload_wallet(local_wallet);
+        }
+        return util::Error{*reason};
     }
 
     // Make a backup of the DB

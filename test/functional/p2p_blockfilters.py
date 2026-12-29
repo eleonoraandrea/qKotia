@@ -65,8 +65,9 @@ class CompactFiltersTest(BitcoinTestFramework):
         self.nodes[0].syncwithvalidationinterfacequeue()
         assert_equal(self.nodes[0].getblockcount(), 1000)
 
-        self.generate(self.nodes[1], 1001, sync_fun=self.no_op)
-        assert_equal(self.nodes[1].getblockcount(), 2000)
+        # Nodes send no blocks and filters of a side chain that is more than 17 hours of work behind
+        self.generate(self.nodes[1], 501, sync_fun=self.no_op)
+        assert_equal(self.nodes[1].getblockcount(), 1500)
 
         # Check that nodes have signalled NODE_COMPACT_FILTERS correctly.
         assert peer_0.nServices & NODE_COMPACT_FILTERS != 0
@@ -94,24 +95,7 @@ class CompactFiltersTest(BitcoinTestFramework):
 
         main_block_hash = self.nodes[0].getblockhash(1000)
         assert main_block_hash != stale_block_hash, "node 0 chain did not reorganize"
-
-        self.log.info("Check that peers can fetch cfcheckpt on active chain.")
-        tip_hash = self.nodes[0].getbestblockhash()
-        request = msg_getcfcheckpt(
-            filter_type=FILTER_TYPE_BASIC,
-            stop_hash=int(tip_hash, 16),
-        )
-        peer_0.send_and_ping(request)
-        response = peer_0.last_message['cfcheckpt']
-        assert_equal(response.filter_type, request.filter_type)
-        assert_equal(response.stop_hash, request.stop_hash)
-
         main_cfcheckpt = self.nodes[0].getblockfilter(main_block_hash, 'basic')['header']
-        tip_cfcheckpt = self.nodes[0].getblockfilter(tip_hash, 'basic')['header']
-        assert_equal(
-            response.headers,
-            [int(header, 16) for header in (main_cfcheckpt, tip_cfcheckpt)],
-        )
 
         self.log.info("Check that peers can fetch cfcheckpt on stale chain.")
         request = msg_getcfcheckpt(
@@ -192,6 +176,27 @@ class CompactFiltersTest(BitcoinTestFramework):
         computed_cfhash = uint256_from_str(hash256(cfilter.filter_data))
         assert_equal(computed_cfhash, stale_cfhashes[999])
 
+        self.generate(self.nodes[1], 500)
+        self.nodes[0].syncwithvalidationinterfacequeue()
+        assert_equal(self.nodes[0].getblockcount(), 2000)
+
+        self.log.info("Check that peers can fetch cfcheckpt on active chain.")
+        tip_hash = self.nodes[0].getbestblockhash()
+        request = msg_getcfcheckpt(
+            filter_type=FILTER_TYPE_BASIC,
+            stop_hash=int(tip_hash, 16),
+        )
+        peer_0.send_and_ping(request)
+        response = peer_0.last_message['cfcheckpt']
+        assert_equal(response.filter_type, request.filter_type)
+        assert_equal(response.stop_hash, request.stop_hash)
+
+        tip_cfcheckpt = self.nodes[0].getblockfilter(tip_hash, 'basic')['header']
+        assert_equal(
+            response.headers,
+            [int(header, 16) for header in (main_cfcheckpt, tip_cfcheckpt)],
+        )
+
         self.log.info("Requests to node 1 without NODE_COMPACT_FILTERS results in disconnection.")
         requests = [
             msg_getcfcheckpt(
@@ -239,6 +244,13 @@ class CompactFiltersTest(BitcoinTestFramework):
                     filter_type=255,
                     stop_hash=int(main_block_hash, 16),
                 ), "requested unsupported block filter type"
+            ),
+            # Requesting a block of a side chain that is too far behind results in disconnection.
+            (
+                msg_getcfcheckpt(
+                    filter_type=FILTER_TYPE_BASIC,
+                    stop_hash=int(stale_block_hash, 16),
+                ), "requested invalid block hash"
             ),
             # Requesting unknown hash results in disconnection.
             (

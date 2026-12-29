@@ -34,6 +34,7 @@
 #include <util/fs.h>
 #include <util/hasher.h>
 #include <util/result.h>
+#include <util/time.h>
 #include <util/translation.h>
 #include <versionbits.h>
 #include <wallet/wallet.h>
@@ -77,7 +78,7 @@ class SignalInterrupt;
 /** Minimum fee for transactions */
 static const unsigned int MIN_TX_FEE = 10000;
 /** Minimum fee per kB */
-static constexpr unsigned int TX_FEE_PER_KB = 100000;
+static constexpr unsigned int TX_FEE_PER_KB = 10000;
 static_assert(DEFAULT_MIN_RELAY_TX_FEE == TX_FEE_PER_KB, "DEFAULT_MIN_RELAY_TX_FEE must match TX_FEE_PER_KB");
 // blackcoin: probably not needed, no pruning allowed
 /** Block files containing a block-height within MIN_BLOCKS_TO_KEEP of ActiveChain().Tip() will not be pruned. */
@@ -110,7 +111,7 @@ extern uint256 g_best_block;
 extern const std::vector<std::string> CHECKLEVEL_DOC;
 
 CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams, bool fProofOfStake = false);
-CAmount GetProofOfWorkSubsidy();
+CAmount GetProofOfWorkSubsidy(int nHeight);
 CAmount GetProofOfStakeSubsidy();
 
 bool FatalError(kernel::Notifications& notifications, BlockValidationState& state, const bilingual_str& message);
@@ -951,12 +952,15 @@ private:
      * Caller must set min_pow_checked=true in order to add a new header to the
      * block index (permanent memory storage), indicating that the header is
      * known to be part of a sufficiently high-work chain (anti-dos check).
+     * If the transactions of the block are there too, body_is_stake says whether they
+     * make it a staked one. Many headers do not tell.
      */
     bool AcceptBlockHeader(
         const CBlockHeader& block,
         BlockValidationState& state,
         CBlockIndex** ppindex,
-        bool min_pow_checked) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+        bool min_pow_checked,
+        std::optional<bool> body_is_stake = std::nullopt) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     friend Chainstate;
 
     /** Most recent headers presync progress update, for rate-limiting. */
@@ -1044,6 +1048,9 @@ public:
      * const, which latches this for caching purposes.
      */
     mutable std::atomic<bool> m_cached_finished_ibd{false};
+
+    /** When the active chain got its present tip, or when this program started. */
+    std::atomic<NodeClock::time_point> m_last_tip_change{NodeClock::now()};
 
     /**
      * Every received block is assigned a unique and increasing identifier, so we
@@ -1175,6 +1182,15 @@ public:
 
     /** Check whether we are doing an initial block download (synchronizing from disk or network) */
     bool IsInitialBlockDownload() const;
+
+    /**
+     * Whether this node is still behind the network, so that nobody should make a block on top of its tip.
+     *
+     * An old tip alone does not mean that. If the whole network stood still for a day, the tip of every node is old,
+     * and somebody has to make the next block (qKotia never cared for the age of the tip). A node that is really
+     * behind gets new blocks all the time. So it is enough to wait until no block has come for ten minutes.
+     */
+    bool IsCatchingUp() const;
 
     /**
      * Import blocks from an external file

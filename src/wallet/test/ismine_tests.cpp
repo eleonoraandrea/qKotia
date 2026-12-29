@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chainparams.h>
 #include <key.h>
 #include <key_io.h>
 #include <node/context.h>
@@ -40,6 +41,8 @@ wallet::ScriptPubKeyMan* CreateDescriptor(CWallet& keystore, const std::string& 
 
 BOOST_AUTO_TEST_CASE(ismine_standard)
 {
+    // Without SegWit anyone can spend the coins of a witness program, so the wallet does not count them
+    const isminetype segwit_mine{Params().GetConsensus().HasSegwit() ? ISMINE_SPENDABLE : ISMINE_NO};
     CKey keys[2];
     CPubKey pubkeys[2];
     for (int i = 0; i < 2; i++) {
@@ -340,8 +343,8 @@ BOOST_AUTO_TEST_CASE(ismine_standard)
         // Keystore implicitly has key and P2SH redeemScript
         BOOST_CHECK(keystore.GetLegacyScriptPubKeyMan()->AddCScript(scriptPubKey));
         result = keystore.GetLegacyScriptPubKeyMan()->IsMine(scriptPubKey);
-        BOOST_CHECK_EQUAL(result, ISMINE_SPENDABLE);
-        BOOST_CHECK(keystore.GetLegacyScriptPubKeyMan()->GetScriptPubKeys().count(scriptPubKey) == 1);
+        BOOST_CHECK_EQUAL(result, segwit_mine);
+        BOOST_CHECK_EQUAL(keystore.GetLegacyScriptPubKeyMan()->GetScriptPubKeys().count(scriptPubKey), segwit_mine == ISMINE_SPENDABLE ? 1U : 0U);
     }
 
     // P2WPKH compressed - Descriptor
@@ -495,8 +498,8 @@ BOOST_AUTO_TEST_CASE(ismine_standard)
         // Keystore has keys, witnessScript, P2SH redeemScript
         BOOST_CHECK(keystore.GetLegacyScriptPubKeyMan()->AddCScript(scriptPubKey));
         result = keystore.GetLegacyScriptPubKeyMan()->IsMine(scriptPubKey);
-        BOOST_CHECK_EQUAL(result, ISMINE_SPENDABLE);
-        BOOST_CHECK(keystore.GetLegacyScriptPubKeyMan()->GetScriptPubKeys().count(scriptPubKey) == 1);
+        BOOST_CHECK_EQUAL(result, segwit_mine);
+        BOOST_CHECK_EQUAL(keystore.GetLegacyScriptPubKeyMan()->GetScriptPubKeys().count(scriptPubKey), segwit_mine == ISMINE_SPENDABLE ? 1U : 0U);
     }
 
     // P2WSH multisig with compressed keys - Descriptor
@@ -578,8 +581,8 @@ BOOST_AUTO_TEST_CASE(ismine_standard)
         BOOST_CHECK(keystore.GetLegacyScriptPubKeyMan()->AddKey(keys[0]));
         BOOST_CHECK(keystore.GetLegacyScriptPubKeyMan()->AddKey(keys[1]));
         result = keystore.GetLegacyScriptPubKeyMan()->IsMine(scriptPubKey);
-        BOOST_CHECK_EQUAL(result, ISMINE_SPENDABLE);
-        BOOST_CHECK(keystore.GetLegacyScriptPubKeyMan()->GetScriptPubKeys().count(scriptPubKey) == 1);
+        BOOST_CHECK_EQUAL(result, segwit_mine);
+        BOOST_CHECK_EQUAL(keystore.GetLegacyScriptPubKeyMan()->GetScriptPubKeys().count(scriptPubKey), segwit_mine == ISMINE_SPENDABLE ? 1U : 0U);
     }
 
     // P2WSH multisig wrapped in P2SH - Descriptor
@@ -619,16 +622,16 @@ BOOST_AUTO_TEST_CASE(ismine_standard)
         result = spk_manager->IsMine(scriptPubKey);
         BOOST_CHECK_EQUAL(result, ISMINE_NO);
 
-        // Test P2WPKH
+        // Test P2WPKH (a key has no such address on a chain without SegWit)
         scriptPubKey = GetScriptForDestination(WitnessV0KeyHash(pubkeys[0]));
         result = spk_manager->IsMine(scriptPubKey);
-        BOOST_CHECK_EQUAL(result, ISMINE_SPENDABLE);
+        BOOST_CHECK_EQUAL(result, ISMINE_NO);
 
         // P2SH-P2WPKH output
         redeemScript = GetScriptForDestination(WitnessV0KeyHash(pubkeys[0]));
         scriptPubKey = GetScriptForDestination(ScriptHash(redeemScript));
         result = spk_manager->IsMine(scriptPubKey);
-        BOOST_CHECK_EQUAL(result, ISMINE_SPENDABLE);
+        BOOST_CHECK_EQUAL(result, ISMINE_NO);
 
         // Test P2TR (combo descriptor does not describe P2TR)
         XOnlyPubKey xpk(pubkeys[0]);

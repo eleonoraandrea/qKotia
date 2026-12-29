@@ -158,6 +158,10 @@ int64_t GetTransactionSigOpCost(const CTransaction& tx, const CCoinsViewCache& i
         assert(!coin.IsSpent());
         const CTxOut &prevout = coin.out;
         nSigOps += CountWitnessSigOps(tx.vin[i].scriptSig, prevout.scriptPubKey, &tx.vin[i].scriptWitness, flags);
+        // An ML-DSA signature takes longer to check than an ECDSA one
+        if ((flags & SCRIPT_VERIFY_CHECKPQ) && prevout.scriptPubKey.IsPayToPQKeyHash()) {
+            nSigOps += PQ_SIGOP_COST * WITNESS_SCALE_FACTOR;
+        }
     }
     return nSigOps;
 }
@@ -170,18 +174,12 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
                          strprintf("%s: inputs missing/spent", __func__));
     }
 
-    // Blackcoin: v2+ transactions do not serialize nTime. Use the caller-provided
-    // deterministic block timestamp when available (Protocol V3.2+) instead of local
-    // wall-clock time so block validation cannot diverge due to clock skew.
-    // (Signed version check preserves 26.2 compatibility for high-bit versions.)
-    int64_t nTimeTx = tx.nTime;
-    if (!nTimeTx && static_cast<int32_t>(tx.version) >= 2)
-        nTimeTx = nBlockTime ? nBlockTime : GetAdjustedTimeSeconds();
-
+    const int64_t nTimeTx = tx.nTime;
     const Consensus::Params& consensus = ::Params().GetConsensus();
     const bool is_v3_2 = nBlockTime && consensus.IsProtocolV3_2(nBlockTime);
     const int64_t nRuleTime = is_v3_2 ? nBlockTime : nTimeTx;
-    // Pre-V3.1 blocks historically had 0 maturity (preserved for IBD replay).
+    // Kotia never enforced a maturity here, a block may spend a fresh reward. The
+    // wallet waits for nCoinbaseMaturity blocks, and so must the coins of a stake.
     const int nMaturity = (is_v3_2 || consensus.IsProtocolV3_1(nTimeTx))
         ? consensus.nCoinbaseMaturity
         : 0;
@@ -199,7 +197,6 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
         }
 
         // Check transaction timestamp
-        // blackcoin: todo remove or change dead code.
         if (coin.nTime > nTimeTx)
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-time-earlier-than-input");
 

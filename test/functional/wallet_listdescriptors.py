@@ -63,8 +63,8 @@ class ListDescriptorsTest(BitcoinTestFramework):
         assert_equal(descriptor_strings, sorted(descriptor_strings))
 
         self.log.info('Test descriptors with hardened derivations are listed in importable form.')
-        xprv = 'tprv8ZgxMBicQKsPeuVhWwi6wuMQGfPKi9Li5GtX35jVNknACgqe3CY4g5xgkfDDJcmtF7o1QnxWDRYw4H5P26PXq7sbcUkEqeR4fg3Kxp2tigg'
-        xpub_acc = 'tpubDCMVLhErorrAGfApiJSJzEKwqeaf2z3NrkVMxgYQjZLzMjXMBeRw2muGNYbvaekAE8rUFLftyEar4LdrG2wXyyTJQZ26zptmeTEjPTaATts'
+        xprv = 'xprv9s21ZrQH143K46GArNrbnFjQxXy7UdJhjiyQAfK2tnHgR66Z3qCKALbEqV3ZJFPZsgGEQhLk44y8bRXdtt3b24c15qXwBHh1kaHuXByA16G'
+        xpub_acc = 'xpub6ByrpTRB6athzryyG7TDnJzaWXV13bYKK7u4c8VGPeb6cSre7RaqtLES8WX949nvSEKZdmA2S8koNA9EsB6J6Y11LxGoKJEY4VeKdPNGFg2'
         hardened_path = '/84h/1h/0h'
         wallet = node.get_wallet_rpc('w2')
         wallet.importdescriptors([{

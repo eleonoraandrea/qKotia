@@ -21,6 +21,7 @@
 #include <span.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -56,6 +57,8 @@ CAmount GetDustThreshold(const CTxOut& txout, const CFeeRate& dustRelayFeeIn)
         // sum the sizes of the parts of a transaction input
         // with 75% segwit discount applied to the script size.
         nSize += (32 + 4 + 1 + (107 / WITNESS_SCALE_FACTOR) + 4);
+    } else if (txout.scriptPubKey.IsPayToPQKeyHash()) {
+        nSize += PQ_INPUT_SIZE;
     } else {
         nSize += (32 + 4 + 1 + 107 + 4); // the 148 mentioned above
     }
@@ -122,7 +125,8 @@ bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_dat
         // some minor future-proofing. That's also enough to spend a
         // 20-of-20 CHECKMULTISIG scriptPubKey, though such a scriptPubKey
         // is not considered standard.
-        if (txin.scriptSig.size() > MAX_STANDARD_SCRIPTSIG_SIZE) {
+        // Only the coins of a Q address need more. AreInputsStandard() knows which those are.
+        if (txin.scriptSig.size() > MAX_STANDARD_PQ_SCRIPTSIG_SIZE) {
             reason = "scriptsig-size";
             return false;
         }
@@ -196,7 +200,22 @@ bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
             // this type of NONSTANDARD transaction earlier in transaction
             // validation.
             return false;
-        } else if (whichType == TxoutType::SCRIPTHASH) {
+        } else if (whichType == TxoutType::PQKEYHASH) {
+            // The public key in three pieces and the signature in five
+            static constexpr std::array<size_t, 8> PARTS{520, 520, 272, 520, 520, 520, 520, 340};
+            std::vector<std::vector<unsigned char>> stack;
+            if (!EvalScript(stack, tx.vin[i].scriptSig, SCRIPT_VERIFY_NONE, BaseSignatureChecker(), SigVersion::BASE)) {
+                return false;
+            }
+            if (!std::equal(stack.begin(), stack.end(), PARTS.begin(), PARTS.end(), [](const auto& item, size_t size) { return item.size() == size; })) {
+                return false;
+            }
+            continue;
+        }
+        if (tx.vin[i].scriptSig.size() > MAX_STANDARD_SCRIPTSIG_SIZE) {
+            return false;
+        }
+        if (whichType == TxoutType::SCRIPTHASH) {
             std::vector<std::vector<unsigned char> > stack;
             // convert the scriptSig into a stack, so we can inspect the redeemScript
             if (!EvalScript(stack, tx.vin[i].scriptSig, SCRIPT_VERIFY_NONE, BaseSignatureChecker(), SigVersion::BASE))

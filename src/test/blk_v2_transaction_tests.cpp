@@ -78,21 +78,6 @@ BOOST_AUTO_TEST_CASE(IsStandard_test)
     t.version = 3;
     t.nTime = 0;
     CheckIsNotStandard(t, "version");
-
-    // Check transaction version after V3_1 fork
-    // Allowed version, after-fork nTime
-    t.version = 1;
-    t.nTime = Params().GetConsensus().nProtocolV3_1Time + 1;
-    CheckIsStandard(t);
-
-    t.version = 2;
-    t.nTime = Params().GetConsensus().nProtocolV3_1Time + 1;
-    CheckIsStandard(t);
-
-    // Disallowed version, after-fork nTime
-    t.version = 3;
-    t.nTime = Params().GetConsensus().nProtocolV3_1Time + 1;
-    CheckIsNotStandard(t, "version");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

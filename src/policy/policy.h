@@ -8,6 +8,7 @@
 
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
+#include <pqkey.h>
 #include <primitives/transaction.h>
 #include <script/interpreter.h>
 #include <script/solver.h>
@@ -22,7 +23,7 @@ class CScript;
 /** Default for -blockmaxweight, which controls the range of block weights the mining code will create **/
 static constexpr unsigned int DEFAULT_BLOCK_MAX_WEIGHT{MAX_BLOCK_WEIGHT - 4000};
 /** Default for -blockmintxfee, which sets the minimum feerate for a transaction in blocks created by mining code **/
-static constexpr unsigned int DEFAULT_BLOCK_MIN_TX_FEE{100000};
+static constexpr unsigned int DEFAULT_BLOCK_MIN_TX_FEE{10000};
 /** The maximum weight for transactions we're willing to relay/mine */
 static constexpr int32_t MAX_STANDARD_TX_WEIGHT{400000};
 /** The minimum non-witness size for transactions we're willing to relay/mine: one larger than 64  */
@@ -45,18 +46,23 @@ static constexpr unsigned int MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE{80};
 static constexpr unsigned int MAX_STANDARD_P2WSH_SCRIPT_SIZE{3600};
 /** The maximum size of a standard ScriptSig */
 static constexpr unsigned int MAX_STANDARD_SCRIPTSIG_SIZE{1650};
+/** The maximum size of a standard ScriptSig that spends from a Q address, with its public key and its signature */
+static constexpr unsigned int MAX_STANDARD_PQ_SCRIPTSIG_SIZE{4000};
+/** What it takes to spend from a Q address: outpoint, length of the scriptSig, scriptSig, sequence */
+static constexpr unsigned int PQ_INPUT_SIZE{36 + 3 + PQ_SCRIPTSIG_SIZE + 4};
 /** The maximum size in bytes of witness input stack items - REMOVED TO MATCH BITCOIN CORE */
 // static const unsigned int MAX_STANDARD_WITNESS_SIZE{100000};
 /** Min feerate for defining dust.
  * Changing the dust limit changes which transactions are
  * standard and should be done with care and ideally rarely. It makes sense to
  * only increase the dust limit after prior releases were already not creating
- * outputs below the new threshold */
-static constexpr unsigned int DUST_RELAY_TX_FEE{100000};
+ * outputs below the new threshold.
+ * Three times the minimum relay fee, as in Kotia 1 and 2 */
+static constexpr unsigned int DUST_RELAY_TX_FEE{30000};
 /** Default for -minrelaytxfee, minimum relay fee for transactions */
-static constexpr unsigned int DEFAULT_MIN_RELAY_TX_FEE{100000};
+static constexpr unsigned int DEFAULT_MIN_RELAY_TX_FEE{10000};
 /** Default for -incrementalrelayfee, minimum feerate increase for mempool limiting or replacement **/
-static constexpr unsigned int DEFAULT_INCREMENTAL_RELAY_FEE{100000};
+static constexpr unsigned int DEFAULT_INCREMENTAL_RELAY_FEE{10000};
 /** Default for -limitancestorcount, max number of in-mempool ancestors */
 static constexpr unsigned int DEFAULT_ANCESTOR_LIMIT{25};
 /** Default for -limitancestorsize, maximum kilobytes of tx + all in-mempool ancestors */
@@ -68,10 +74,9 @@ static constexpr unsigned int DEFAULT_DESCENDANT_SIZE_LIMIT_KVB{101};
 /** Default for -datacarrier */
 static const bool DEFAULT_ACCEPT_DATACARRIER = true;
 /**
- * Default setting for -datacarriersize. 220 bytes of data, +1 for OP_RETURN,
- * +2 for the pushdata opcodes.
+ * Default setting for -datacarriersize, including OP_RETURN and the pushdata opcodes.
  */
-static const unsigned int MAX_OP_RETURN_RELAY = 223;
+static const unsigned int MAX_OP_RETURN_RELAY = 15000;
 /**
  * An extra transaction can be added to a package, as long as it only has one
  * ancestor and is no larger than this. Not really any reason to make this
@@ -94,6 +99,8 @@ static constexpr unsigned int MANDATORY_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY_P2SH |
                                                              SCRIPT_VERIFY_NULLDUMMY |
                                                              SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY |
                                                              SCRIPT_VERIFY_CHECKSEQUENCEVERIFY |
+                                                             SCRIPT_VERIFY_DERKEY |
+                                                             SCRIPT_VERIFY_CHECKPQ |
                                                              SCRIPT_VERIFY_WITNESS};
 
 /**

@@ -11,6 +11,7 @@ from test_framework.messages import (
 )
 from test_framework.script import (
     CScript,
+    OP_NOP4,
     OP_RETURN,
     OP_TRUE,
 )
@@ -34,7 +35,7 @@ from test_framework.wallet import MiniWallet
 from test_framework.wallet_util import generate_keypair
 
 
-DUST_RELAY_TX_FEE = 3000  # default setting [sat/kvB]
+DUST_RELAY_TX_FEE = 30000  # default setting [sat/kvB]
 
 
 class DustRelayFeeTest(BitcoinTestFramework):
@@ -49,7 +50,10 @@ class DustRelayFeeTest(BitcoinTestFramework):
             dust_threshold = 0
         else:
             tx_size = len(CTxOut(nValue=0, scriptPubKey=output_script).serialize())
-            tx_size += 67 if output_script.IsWitnessProgram() else 148
+            if type_desc == "Q address":
+                tx_size += 3799  # public key and signature of ML-DSA-44 in the scriptSig
+            else:
+                tx_size += 67 if output_script.IsWitnessProgram() else 148
             dust_threshold = int(get_fee(tx_size, dust_relay_fee) * COIN)
         self.log.info(f"-> Test {type_desc} output (size {len(output_script)}, limit {dust_threshold})")
 
@@ -83,6 +87,7 @@ class DustRelayFeeTest(BitcoinTestFramework):
             (key_to_p2pk_script(pubkey),                       "P2PK (compressed)"),
             (key_to_p2pkh_script(pubkey),                      "P2PKH"),
             (script_to_p2sh_script(CScript([OP_TRUE])),        "P2SH"),
+            (CScript([b'\x44' * 20, OP_NOP4]),                 "Q address"),
             (key_to_p2wpkh_script(pubkey),                     "P2WPKH"),
             (script_to_p2wsh_script(CScript([OP_TRUE])),       "P2WSH"),
             (output_key_to_p2tr_script(pubkey[1:]),            "P2TR"),
@@ -93,6 +98,10 @@ class DustRelayFeeTest(BitcoinTestFramework):
             (keys_to_multisig_script([uncompressed_pubkey]*3), "bare multisig (m-of-3)"),
             (CScript([OP_RETURN, b'superimportanthash']),      "null data (OP_RETURN)"),
         )
+
+        # outputs with a witness program are standard only with segwit
+        if "segwit" not in self.nodes[0].getdeploymentinfo()["deployments"]:
+            output_scripts = tuple(o for o in output_scripts if not o[0].IsWitnessProgram())
 
         # test default (no parameter), disabled (=0) and a bunch of arbitrary dust fee rates [sat/kvB]
         for dustfee_sat_kvb in (DUST_RELAY_TX_FEE, 0, 1, 66, 500, 1337, 12345, 21212, 333333):

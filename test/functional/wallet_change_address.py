@@ -23,8 +23,8 @@ class WalletChangeAddressTest(BitcoinTestFramework):
         # discardfee is used to make change outputs less likely in the change_pos test
         self.extra_args = [
             [],
-            ["-discardfee=1"],
-            ["-avoidpartialspends", "-discardfee=1"]
+            ["-discardfee=0.5"],
+            ["-avoidpartialspends", "-discardfee=0.5"]
         ]
 
     def skip_test_if_missing_module(self):

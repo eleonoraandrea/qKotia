@@ -190,7 +190,7 @@ class DecodeScriptTest(BitcoinTestFramework):
         assert_equal('1 ' + xonly_public_key, rpc_result['asm'])
         assert 'segwit' not in rpc_result
 
-        self.log.info("- OP_1 <4e73> (P2A disabled in Blackcoin, decoded as witness_unknown)")
+        self.log.info("- OP_1 <4e73> (P2A disabled in Kotia, decoded as witness_unknown)")
         # 1 <4e73>
         witprog_hex = '4e73'
         rpc_result = self.nodes[0].decodescript('5102' + witprog_hex)
@@ -206,8 +206,8 @@ class DecodeScriptTest(BitcoinTestFramework):
 
         This test is in with the "decodescript" tests because they are testing the same "asm" script decodes.
         """
-        def make_blackcoin_tx(script_sig_hex, outputs):
-            """Build a native Blackcoin v2 transaction for script decoding tests."""
+        def make_tx(script_sig_hex, outputs):
+            """Build a native Kotia v2 transaction for script decoding tests."""
             tx = CTransaction()
             tx.version = 2
             tx.nTime = 0
@@ -217,9 +217,9 @@ class DecodeScriptTest(BitcoinTestFramework):
             return tx
 
 
-        self.log.info("- Blackcoin-native transactions for script decoding")
+        self.log.info("- Kotia-native transactions for script decoding")
         # this test case uses a mainnet transaction that has a P2SH input and both P2PKH and P2SH outputs.
-        tx = make_blackcoin_tx(
+        tx = make_tx(
             "47304402207174775824bec6c2700023309a168231ec80b82c6069282f5133e6f11cbb04460220570edc55c7c5da2ca687ebd0372d3546ebc3f810516a002350cac72dfe192dfb014104d3f898e6487787910a690410b7a917ef198905c27fb9d3b0a42da12aceae0544fc7088d239d9a48f2828a15a09e84043001f27cc80d162cb95404e1210161536",
             [
                 (100000000, "76a914eb6c6e0cdb2d256a32d97b8df1fc75d1920d9bca88ac"),
@@ -230,7 +230,7 @@ class DecodeScriptTest(BitcoinTestFramework):
         assert_equal('304402207174775824bec6c2700023309a168231ec80b82c6069282f5133e6f11cbb04460220570edc55c7c5da2ca687ebd0372d3546ebc3f810516a002350cac72dfe192dfb[ALL] 04d3f898e6487787910a690410b7a917ef198905c27fb9d3b0a42da12aceae0544fc7088d239d9a48f2828a15a09e84043001f27cc80d162cb95404e1210161536', rpc_result['vin'][0]['scriptSig']['asm'])
 
         # P2PKH input and P2PKH/P2SH outputs; verify scriptPubKey decoding is unchanged.
-        tx = make_blackcoin_tx(
+        tx = make_tx(
             "00483045022100ae3b4e589dfc9d48cb82d41008dc5fa6a86f94d5c54f9935531924602730ab8002202f88cf464414c4ed9fa11b773c5ee944f66e9b05cc1e51d97abc22ce098937ea01483045022100b44883be035600e9328a01b66c7d8439b74db64187e76b99a68f7893b701d5380220225bf286493e4c4adcf928c40f785422572eb232f84a0b83b0dea823c3a19c75014c695221020743d44be989540d27b1b4bbbcfd17721c337cb6bc9af20eb8a32520b393532f2102c0120a1dda9e51a938d39ddd9fe0ebc45ea97e1d27a7cbd671d5431416d3dd87210213820eb3d5f509d7438c9eeecb4157b2f595105e7cd564b3cdbb9ead3da41eed53ae",
             [
                 (7777, "76a914dc863734a218bfe83ef770ee9d41a27f824a6e5688ac"),
@@ -246,7 +246,7 @@ class DecodeScriptTest(BitcoinTestFramework):
 
         self.log.info("- tx not passing DER signature checks")
         # make sure that a specifically crafted op_return value will not pass all the IsDERSignature checks and then get decoded as a sighash type
-        tx = make_blackcoin_tx(
+        tx = make_tx(
             "48304502204c10d4064885c42638cbff3585915b322de33762598321145ba033fc796971e2022100bb153ad3baa8b757e30a2175bd32852d2e1cb9080f84d7e32fcdfd667934ef1b012103163c0ff73511ea1743fb5b98384a2ff09dd06949488028fd819f4d83f56264ef",
             [
                 (0, "6a09300602010002010001"),
@@ -259,7 +259,7 @@ class DecodeScriptTest(BitcoinTestFramework):
 
         self.log.info("- tx passing DER signature checks")
         # verify that we have not altered scriptPubKey processing even of a specially crafted P2PKH pubkeyhash and P2SH redeem script hash that is made to pass the der signature checks
-        tx = make_blackcoin_tx(
+        tx = make_tx(
             "00483045022100ae3b4e589dfc9d48cb82d41008dc5fa6a86f94d5c54f9935531924602730ab8002202f88cf464414c4ed9fa11b773c5ee944f66e9b05cc1e51d97abc22ce098937ea01483045022100b44883be035600e9328a01b66c7d8439b74db64187e76b99a68f7893b701d5380220225bf286493e4c4adcf928c40f785422572eb232f84a0b83b0dea823c3a19c75014c695221020743d44be989540d27b1b4bbbcfd17721c337cb6bc9af20eb8a32520b393532f2102c0120a1dda9e51a938d39ddd9fe0ebc45ea97e1d27a7cbd671d5431416d3dd87210213820eb3d5f509d7438c9eeecb4157b2f595105e7cd564b3cdbb9ead3da41eed53ae",
             [
                 (7777, "76a914301102070101010101010102060101010101010188ac"),

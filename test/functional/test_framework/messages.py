@@ -37,7 +37,7 @@ MAX_BLOCK_WEIGHT = 4000000
 MAX_BLOOM_FILTER_SIZE = 36000
 MAX_BLOOM_HASH_FUNCS = 50
 
-COIN = 100000000  # 1 BLK in satoshis
+COIN = 100000000  # 1 KOT in satoshis
 MAX_MONEY = sys.maxsize
 
 MAX_BIP125_RBF_SEQUENCE = 0xfffffffd  # Sequence number that is rbf-opt-in (BIP 125) and csv-opt-out (BIP 68)
@@ -71,18 +71,28 @@ WITNESS_SCALE_FACTOR = 4
 DEFAULT_ANCESTOR_LIMIT = 25    # default max number of in-mempool ancestors
 DEFAULT_DESCENDANT_LIMIT = 25  # default max number of in-mempool descendants
 
-# Default setting for -datacarriersize. 220 bytes of data, +1 for OP_RETURN, +2 for the pushdata opcodes.
-MAX_OP_RETURN_RELAY = 223
+# Default setting for -datacarriersize.
+MAX_OP_RETURN_RELAY = 15000
 
-DEFAULT_MEMPOOL_EXPIRY_HOURS = 336  # hours
+DEFAULT_MEMPOOL_EXPIRY_HOURS = 72  # hours
 
 MAGIC_BYTES = {
-    "mainnet": b"\x70\x35\x22\x05",   # mainnet
-    "testnet3": b"\xcd\xf2\xc0\xef",  # testnet3
-    "testnet4": b"\x2d\x27\x4d\x39",  # testnet4
-    "regtest": b"\x70\x35\x22\x06",   # regtest
-    "signet": b"\x0a\x03\xcf\x40",    # signet
+    "mainnet": b"\x3d\xb5\x80\x00",   # mainnet
+    "testnet3": b"\x42\x56\x41\xb1",  # testnet3
+    "regtest": b"\x3d\xb5\x80\x06",   # regtest
 }
+
+# Every Kotia transaction has a time. It must not be older than the coins it
+# spends and not younger than its block. The test framework keeps the time of
+# the chain tip here, which suits both.
+_tx_time = None
+
+def set_tx_time(timestamp):
+    global _tx_time
+    _tx_time = timestamp
+
+def get_tx_time():
+    return int(time.time()) if _tx_time is None else _tx_time
 
 def sha256(s):
     return hashlib.sha256(s).digest()
@@ -166,13 +176,8 @@ def deser_vector(f, c, deser_function_name=None):
 # entries in the vector (we use this for serializing the vector of transactions
 # for a witness block).
 def ser_vector(l, ser_function_name=None):
-    r = ser_compact_size(len(l))
-    for i in l:
-        if ser_function_name:
-            r += getattr(i, ser_function_name)()
-        else:
-            r += i.serialize()
-    return r
+    # Joined at the end: to add each part to all before it takes minutes for a big message
+    return ser_compact_size(len(l)) + b"".join(getattr(i, ser_function_name or "serialize")() for i in l)
 
 
 def deser_uint256_vector(f):
@@ -568,7 +573,7 @@ class CTransaction:
     def __init__(self, tx=None):
         if tx is None:
             self.version = 2
-            self.nTime = int(time.time())
+            self.nTime = get_tx_time()
             self.vin = []
             self.vout = []
             self.wit = CTxWitness()
@@ -585,14 +590,9 @@ class CTransaction:
             self.hash = tx.hash
             self.wit = copy.deepcopy(tx.wit)
 
-    def _has_legacy_time(self):
-        # Match C++ static_cast<int32_t>(tx.version) < 2 (includes high-bit versions 0x80000000-0xffffffff)
-        return self.version < 2 or self.version >= 0x80000000
-
     def deserialize(self, f):
         self.version = int.from_bytes(f.read(4), "little")
-        if self._has_legacy_time():
-            self.nTime = int.from_bytes(f.read(4), "little")
+        self.nTime = int.from_bytes(f.read(4), "little")
         self.vin = deser_vector(f, CTxIn)
         flags = 0
         if len(self.vin) == 0:
@@ -616,8 +616,7 @@ class CTransaction:
     def serialize_without_witness(self):
         r = b""
         r += self.version.to_bytes(4, "little")
-        if self._has_legacy_time():
-            r += self.nTime.to_bytes(4, "little")
+        r += self.nTime.to_bytes(4, "little")
         r += ser_vector(self.vin)
         r += ser_vector(self.vout)
         r += self.nLockTime.to_bytes(4, "little")
@@ -630,8 +629,7 @@ class CTransaction:
             flags |= 1
         r = b""
         r += self.version.to_bytes(4, "little")
-        if self._has_legacy_time():
-            r += self.nTime.to_bytes(4, "little")
+        r += self.nTime.to_bytes(4, "little")
         if flags:
             dummy = []
             r += ser_vector(dummy)
@@ -676,7 +674,7 @@ class CTransaction:
     def is_valid(self):
         self.calc_sha256()
         for tout in self.vout:
-            if tout.nValue < 0 or tout.nValue > 21000000 * COIN:
+            if tout.nValue < 0 or tout.nValue > MAX_MONEY:
                 return False
         return True
 
@@ -696,7 +694,7 @@ class CTransaction:
 
 
 class CBlockHeader:
-    __slots__ = ("hash", "hashMerkleRoot", "hashPrevBlock", "nBits", "nNonce", "nFlags",
+    __slots__ = ("hash", "hashMerkleRoot", "hashPrevBlock", "nBits", "nNonce",
                  "nTime", "nVersion", "sha256")
 
     def __init__(self, header=None):
@@ -709,19 +707,17 @@ class CBlockHeader:
             self.nTime = header.nTime
             self.nBits = header.nBits
             self.nNonce = header.nNonce
-            self.nFlags = header.nFlags
             self.sha256 = header.sha256
             self.hash = header.hash
             self.calc_sha256()
 
     def set_null(self):
-        self.nVersion = 4
+        self.nVersion = 0x20000000
         self.hashPrevBlock = 0
         self.hashMerkleRoot = 0
         self.nTime = 0
         self.nBits = 0
         self.nNonce = 0
-        self.nFlags = 0
         self.sha256 = None
         self.hash = None
 
@@ -732,11 +728,10 @@ class CBlockHeader:
         self.nTime = int.from_bytes(f.read(4), "little")
         self.nBits = int.from_bytes(f.read(4), "little")
         self.nNonce = int.from_bytes(f.read(4), "little")
-        self.nFlags = int.from_bytes(f.read(4), "little")
         self.sha256 = None
         self.hash = None
 
-    def serialize(self, with_posmarker=True):
+    def serialize(self):
         r = b""
         r += self.nVersion.to_bytes(4, "little", signed=True)
         r += ser_uint256(self.hashPrevBlock)
@@ -744,21 +739,21 @@ class CBlockHeader:
         r += self.nTime.to_bytes(4, "little")
         r += self.nBits.to_bytes(4, "little")
         r += self.nNonce.to_bytes(4, "little")
-        if with_posmarker:
-            r += self.nFlags.to_bytes(4, "little")
         return r
 
+    def calc_pow_hash(self):
+        """The proof of work is always scrypt(1024, 1, 1) of the 80-byte header"""
+        header = CBlockHeader.serialize(self)
+        return uint256_from_str(hashlib.scrypt(header, salt=header, n=1024, r=1, p=1, dklen=32))
+
     def calc_sha256(self):
+        """The block id is sha256d of the header, and scrypt up to version 6"""
         if self.sha256 is None:
-            r = b""
-            r += self.nVersion.to_bytes(4, "little", signed=True)
-            r += ser_uint256(self.hashPrevBlock)
-            r += ser_uint256(self.hashMerkleRoot)
-            r += self.nTime.to_bytes(4, "little")
-            r += self.nBits.to_bytes(4, "little")
-            r += self.nNonce.to_bytes(4, "little")
-            self.sha256 = uint256_from_str(hash256(r))
-            self.hash = hash256(r)[::-1].hex()
+            if self.nVersion > 6:
+                self.sha256 = uint256_from_str(hash256(CBlockHeader.serialize(self)))
+            else:
+                self.sha256 = self.calc_pow_hash()
+            self.hash = ser_uint256(self.sha256)[::-1].hex()
 
     def rehash(self):
         self.sha256 = None
@@ -766,12 +761,12 @@ class CBlockHeader:
         return self.sha256
 
     def __repr__(self):
-        return "CBlockHeader(nVersion=%i hashPrevBlock=%064x hashMerkleRoot=%064x nTime=%s nBits=%08x nNonce=%08x nFlags=%08x)" \
+        return "CBlockHeader(nVersion=%i hashPrevBlock=%064x hashMerkleRoot=%064x nTime=%s nBits=%08x nNonce=%08x)" \
             % (self.nVersion, self.hashPrevBlock, self.hashMerkleRoot,
-               time.ctime(self.nTime), self.nBits, self.nNonce, self.nFlags)
+               time.ctime(self.nTime), self.nBits, self.nNonce)
 
 BLOCK_HEADER_SIZE = len(CBlockHeader().serialize())
-assert_equal(BLOCK_HEADER_SIZE, 84)
+assert_equal(BLOCK_HEADER_SIZE, 80)
 
 class CBlock(CBlockHeader):
     __slots__ = ("vtx", "vchBlockSig",)
@@ -786,9 +781,9 @@ class CBlock(CBlockHeader):
         self.vtx = deser_vector(f, CTransaction)
         self.vchBlockSig = deser_string(f)
 
-    def serialize(self, with_witness=True, with_posmarker=True):
+    def serialize(self, with_witness=True):
         r = b""
-        r += super().serialize(with_posmarker=with_posmarker)
+        r += super().serialize()
         if with_witness:
             r += ser_vector(self.vtx, "serialize_with_witness")
         else:
@@ -828,7 +823,7 @@ class CBlock(CBlockHeader):
     def is_valid(self):
         self.calc_sha256()
         target = uint256_from_compact(self.nBits)
-        if self.sha256 > target:
+        if self.calc_pow_hash() > target:
             return False
         for tx in self.vtx:
             if not tx.is_valid():
@@ -836,11 +831,6 @@ class CBlock(CBlockHeader):
         if self.calc_merkle_root() != self.hashMerkleRoot:
             return False
         return True
-
-    def calc_pow_hash(self):
-        # blackcoin: GetPoWHash() always uses scrypt(1024, 1, 1) over the 80-byte block header
-        header80 = CBlockHeader.serialize(self, with_posmarker=False)
-        return uint256_from_str(hashlib.scrypt(header80, salt=header80, n=1024, r=1, p=1, dklen=32))
 
     def solve(self):
         self.rehash()
@@ -857,9 +847,9 @@ class CBlock(CBlockHeader):
         return (WITNESS_SCALE_FACTOR - 1) * without_witness_size + with_witness_size
 
     def __repr__(self):
-        return "CBlock(nVersion=%i hashPrevBlock=%064x hashMerkleRoot=%064x nTime=%s nBits=%08x nNonce=%08x nFlags=%08x vtx=%s vchBlockSig=%s)" \
+        return "CBlock(nVersion=%i hashPrevBlock=%064x hashMerkleRoot=%064x nTime=%s nBits=%08x nNonce=%08x vtx=%s vchBlockSig=%s)" \
             % (self.nVersion, self.hashPrevBlock, self.hashMerkleRoot,
-               time.ctime(self.nTime), self.nBits, self.nNonce, self.nFlags, repr(self.vtx), repr(self.vchBlockSig))
+               time.ctime(self.nTime), self.nBits, self.nNonce, repr(self.vtx), repr(self.vchBlockSig))
 
 
 class PrefilledTransaction:
@@ -1008,7 +998,7 @@ class HeaderAndShortIDs:
             prefill_list = [0]
         self.header = CBlockHeader(block)
         self.nonce = nonce
-        self.vchBlockSig = vchBlockSig
+        self.vchBlockSig = block.vchBlockSig
         self.prefilled_txn = [ PrefilledTransaction(i, block.vtx[i]) for i in prefill_list ]
         self.shortids = []
         self.use_witness = use_witness

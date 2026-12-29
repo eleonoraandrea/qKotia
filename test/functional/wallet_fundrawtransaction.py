@@ -307,7 +307,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         dec_tx  = self.nodes[2].decoderawtransaction(rawtx)
         assert_equal(utx['txid'], dec_tx['vin'][0]['txid'])
 
-        assert_raises_rpc_error(-5, "Change address must be a valid blackcoin address", self.nodes[2].fundrawtransaction, rawtx, changeAddress='foobar')
+        assert_raises_rpc_error(-5, "Change address must be a valid kotia address", self.nodes[2].fundrawtransaction, rawtx, changeAddress='foobar')
 
     def test_valid_change_address(self):
         self.log.info("Test fundrawtxn with a provided change address")
@@ -614,12 +614,12 @@ class RawTransactionsTest(BitcoinTestFramework):
         if self.options.descriptors:
             with WalletUnlock(wallet, "test"):
                 wallet.importdescriptors([{
-                    'desc': descsum_create('wpkh(tprv8ZgxMBicQKsPdYeeZbPSKd2KYLmeVKtcFA7kqCxDvDR13MQ6us8HopUR2wLcS2ZKPhLyKsqpDL2FtL73LMHcgoCL7DXsciA8eX8nbjCR2eG/0h/*h)'),
+                    'desc': descsum_create('wpkh(xprv9s21ZrQH143K2jR7u2Xw9yQLEDMSForbucCdxnXmSEvXFkf1vVnYJ56y7mAxRfB12FpCKnE43ySTRUZJD8wfsjvjaaKZxMS5jRPNA5Uo7Gi/0h/*h)'),
                     'timestamp': 'now',
                     'active': True
                 },
                 {
-                    'desc': descsum_create('wpkh(tprv8ZgxMBicQKsPdYeeZbPSKd2KYLmeVKtcFA7kqCxDvDR13MQ6us8HopUR2wLcS2ZKPhLyKsqpDL2FtL73LMHcgoCL7DXsciA8eX8nbjCR2eG/1h/*h)'),
+                    'desc': descsum_create('wpkh(xprv9s21ZrQH143K2jR7u2Xw9yQLEDMSForbucCdxnXmSEvXFkf1vVnYJ56y7mAxRfB12FpCKnE43ySTRUZJD8wfsjvjaaKZxMS5jRPNA5Uo7Gi/1h/*h)'),
                     'timestamp': 'now',
                     'active': True,
                     'internal': True
@@ -752,7 +752,7 @@ class RawTransactionsTest(BitcoinTestFramework):
         wwatch = self.nodes[3].get_wallet_rpc('wwatch')
         # Setup change addresses for the watchonly wallet
         desc_import = [{
-            "desc": descsum_create("wpkh(tpubD6NzVbkrYhZ4YNXVQbNhMK1WqguFsUXceaVJKbmno2aZ3B6QfbMeraaYvnBSGpV3vxLyTTK9DYT1yoEck4XUScMzXoQ2U2oSmE2JyMedq3H/1/*)"),
+            "desc": descsum_create("wpkh(xpub661MyMwAqRbcGaLdxQPc9Pg9WZobt62Z6wtzy3ieT7pfHtRhbNWZi8uigk6ekKXp93p4qsoGgScyHck1MCgEZAuhUCeinW9DBGRuDK1g1ns/1/*)"),
             "timestamp": "now",
             "internal": True,
             "active": True,

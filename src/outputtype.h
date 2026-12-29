@@ -30,6 +30,8 @@ static constexpr auto OUTPUT_TYPES = std::array{
 };
 
 std::optional<OutputType> ParseOutputType(const std::string& str);
+/** Whether the rules of the chain protect the coins of addresses of this type */
+bool IsOutputTypeAvailable(OutputType type);
 const std::string& FormatOutputType(OutputType type);
 
 /**

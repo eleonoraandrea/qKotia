@@ -22,7 +22,7 @@ To run:
 
 #### locale/
 
-- Contains translations. They are periodically updated and an effort is made to support as many languages as possible. The process of contributing translations is described in [doc/translation_process.md](/doc/translation_process.md).
+- Contains translations. They come from Bitcoin Core and Blackcoin More, see [doc/translation_process.md](/doc/translation_process.md).
 
 #### res/
 

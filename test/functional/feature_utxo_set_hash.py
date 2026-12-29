@@ -56,7 +56,7 @@ class UTXOSetHashTest(BitcoinTestFramework):
                         continue
 
                     data = COutPoint(int(tx.rehash(), 16), n).serialize()
-                    data += (height * 2 + coinbase).to_bytes(4, "little")
+                    data += (height * 4 + coinbase).to_bytes(4, "little")
                     data += tx_out.serialize()
 
                     muhash.insert(data)
@@ -67,8 +67,8 @@ class UTXOSetHashTest(BitcoinTestFramework):
         assert_equal(finalized[::-1].hex(), node_muhash)
 
         self.log.info("Test deterministic UTXO set hash results")
-        assert_equal(node.gettxoutsetinfo()['hash_serialized_3'], "d1c7fec1c0623f6793839878cbe2a531eb968b50b27edd6e2a57077a5aed6094")
-        assert_equal(node.gettxoutsetinfo("muhash")['muhash'], "d1725b2fe3ef43e55aa4907480aea98d406fc9e0bf8f60169e2305f1fbf5961b")
+        assert_equal(node.gettxoutsetinfo()['hash_serialized_3'], "d837b6f42dd35a8f84f8bd169ecdedf5d0f474c4645f1fd97d2e12d7964bba4d")
+        assert_equal(node.gettxoutsetinfo("muhash")['muhash'], "b3985beaead50d4b0db73497b08fd0a3290fd6ece98967faa1848d729b2c1454")
 
     def run_test(self):
         self.test_muhash_implementation()

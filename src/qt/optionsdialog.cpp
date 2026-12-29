@@ -20,7 +20,6 @@
 #include <txdb.h>
 #include <util/strencodings.h>
 #include <validation.h>
-#include <wallet/wallet.h> // for MIN_DONATION_PERCENTAGE and MAX_DONATION_PERCENTAGE
 
 #include <chrono>
 
@@ -103,8 +102,6 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
     ui->threadsScriptVerif->setMinimum(-GetNumCores());
     ui->threadsScriptVerif->setMaximum(MAX_SCRIPTCHECK_THREADS);
     ui->reserveBalance->SetMaxValue(9999999999LL * COIN); // match ParseMoney 10-digit whole-part limit
-    ui->donationPercentage->setMinimum(wallet::MIN_DONATION_PERCENTAGE);
-    ui->donationPercentage->setMaximum(wallet::MAX_DONATION_PERCENTAGE);
 
     /* Network elements init */
 #ifndef USE_UPNP
@@ -147,8 +144,6 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
         ui->thirdPartyTxUrls->setVisible(false);
         ui->reserveBalanceLabel->setVisible(false);
         ui->reserveBalance->setVisible(false);
-        ui->donationPercentageLabel->setVisible(false);
-        ui->donationPercentage->setVisible(false);
     }
 
 #ifdef ENABLE_EXTERNAL_SIGNER
@@ -184,9 +179,9 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
             ui->lang->addItem(locale.nativeLanguageName() + QString(" (") + langStr + QString(")"), QVariant(langStr));
         }
     }
-    // ui->unit->setModel(new BitcoinUnits(this)); // blackcoin: single-unit BLK, show label instead
+    // ui->unit->setModel(new BitcoinUnits(this)); // blackcoin: single-unit KOT, show label instead
     ui->unit->hide();
-    QLabel *unitLabel = new QLabel(QString("BLK"), this);
+    QLabel *unitLabel = new QLabel(QString("KOT"), this);
     ui->horizontalLayout_2_Display->addWidget(unitLabel);
 
     /* Widget-to-option mapper */
@@ -260,7 +255,6 @@ void OptionsDialog::setModel(OptionsModel *_model)
     connect(ui->externalSignerPath, &QLineEdit::textChanged, [this]{ showRestartWarning(); });
     connect(ui->threadsScriptVerif, qOverload<int>(&QSpinBox::valueChanged), this, &OptionsDialog::showRestartWarning);
     connect(ui->reserveBalance, SIGNAL(valueChanged()), this, SLOT(showRestartWarning()));
-    connect(ui->donationPercentage, qOverload<int>(&QSpinBox::valueChanged), this, &OptionsDialog::showRestartWarning);
     /* Wallet */
     connect(ui->spendZeroConfChange, &QCheckBox::clicked, this, &OptionsDialog::showRestartWarning);
     /* Network */
@@ -289,7 +283,6 @@ void OptionsDialog::setMapper()
     mapper->addMapping(ui->bitcoinAtStartup, OptionsModel::StartAtStartup);
     mapper->addMapping(ui->threadsScriptVerif, OptionsModel::ThreadsScriptVerif);
     mapper->addMapping(ui->reserveBalance, OptionsModel::ReserveBalance);
-    mapper->addMapping(ui->donationPercentage, OptionsModel::DonationPercentage);
     mapper->addMapping(ui->databaseCache, OptionsModel::DatabaseCache);
 
     /* Wallet */
@@ -324,7 +317,7 @@ void OptionsDialog::setMapper()
 
     /* Display */
     mapper->addMapping(ui->lang, OptionsModel::Language);
-    // mapper->addMapping(ui->unit, OptionsModel::DisplayUnit); // blackcoin: single-unit BLK, label shown instead
+    // mapper->addMapping(ui->unit, OptionsModel::DisplayUnit); // blackcoin: single-unit KOT, label shown instead
     mapper->addMapping(ui->thirdPartyTxUrls, OptionsModel::ThirdPartyTxUrls);
 }
 

@@ -14,8 +14,8 @@ static const int PROTOCOL_VERSION = 70016;
 //! initial proto version, to be increased after version/verack negotiation
 static const int INIT_PROTO_VERSION = 209;
 
-//! disconnect from peers older than this proto version
-static const int MIN_PEER_PROTO_VERSION = 70016;
+//! disconnect from peers older than this proto version (the limit of Kotia 1.x and 2.0.x, which speak 70013)
+static const int MIN_PEER_PROTO_VERSION = 60016;
 
 //! BIP 0031, pong message, is enabled for all versions AFTER this one
 static const int BIP0031_VERSION = 60000;

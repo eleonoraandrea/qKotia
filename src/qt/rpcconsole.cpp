@@ -72,6 +72,7 @@ namespace {
 const QStringList historyFilter = QStringList()
     << "importprivkey"
     << "importmulti"
+    << "restoremnemonic"
     << "sethdseed"
     << "signmessagewithprivkey"
     << "signrawtransactionwithkey"

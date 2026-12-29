@@ -14,6 +14,7 @@ import unittest
 from .script import (
     CScript,
     OP_0,
+    OP_DROP,
     OP_TRUE,
     hash160,
     hash256,
@@ -32,10 +33,11 @@ from test_framework.segwit_addr import (
 )
 
 
-ADDRESS_BCRT1_UNSPENDABLE = 'blrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdjqgr2'
-ADDRESS_BCRT1_UNSPENDABLE_DESCRIPTOR = 'addr(blrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqdjqgr2)#679zaju2'
-# Coins sent to this address can be spent with a witness stack of just OP_TRUE
-ADDRESS_BCRT1_P2WSH_OP_TRUE = 'blrt1qft5p2uhsdcdc3l2ua4ap5qqfg4pjaqlp250x7us7a8qqhrxrxfsqvdpfqv'
+# Kotia has no SegWit yet, so these are P2SH addresses
+ADDRESS_BCRT1_UNSPENDABLE = 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'  # hash 0
+ADDRESS_BCRT1_UNSPENDABLE_DESCRIPTOR = 'addr(T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb)#hu89288v'
+# Coins sent to this address can be spent by everyone who shows the script OP_TRUE
+ADDRESS_BCRT1_P2SH_OP_TRUE = 'TVrNBvP7eZsPUxQPB3uMFk2CB5Ew9EYhon'
 
 
 class AddressType(enum.Enum):
@@ -58,9 +60,21 @@ def create_deterministic_address_bcrt1_p2tr_op_true(explicit_internal_key=None):
     internal_key = explicit_internal_key or (1).to_bytes(32, 'big')
     taproot_info = taproot_construct(internal_key, [("only-path", CScript([OP_TRUE]))])
     address = output_key_to_p2tr(taproot_info.output_pubkey)
-    if explicit_internal_key is None:
-        assert_equal(address, 'blrt1p9yfmy5h72durp7zrhlw9lf7jpwjgvwdg0jr0lqmmjtgg83266lqs9zp339')
     return (address, taproot_info)
+
+
+def create_deterministic_address_p2sh_op_true(tag=None):
+    """
+    Generates a deterministic P2SH address that everyone can spend who shows
+    its script. Different tags give different addresses.
+
+    Returns a tuple with the generated address and the script.
+    """
+    redeem_script = CScript([OP_TRUE]) if tag is None else CScript([tag, OP_DROP, OP_TRUE])
+    address = script_to_p2sh(redeem_script)
+    if tag is None:
+        assert_equal(address, ADDRESS_BCRT1_P2SH_OP_TRUE)
+    return (address, redeem_script)
 
 
 def byte_to_base58(b, version):
@@ -109,12 +123,12 @@ def base58_to_byte(s):
 
 def keyhash_to_p2pkh(hash, main=False):
     assert len(hash) == 20
-    version = 0 if main else 111
+    version = 46 if main else 66
     return byte_to_base58(hash, version)
 
 def scripthash_to_p2sh(hash, main=False):
     assert len(hash) == 20
-    version = 5 if main else 196
+    version = 45 if main else 65
     return byte_to_base58(hash, version)
 
 def key_to_p2pkh(key, main=False):
@@ -136,7 +150,7 @@ def program_to_witness(version, program, main=False):
     assert 0 <= version <= 16
     assert 2 <= len(program) <= 40
     assert version > 0 or len(program) in [20, 32]
-    return encode_segwit_address("blk" if main else "blrt", version, program)
+    return encode_segwit_address("kot" if main else "kotrt", version, program)
 
 def script_to_p2wsh(script, main=False):
     script = check_script(script)
@@ -175,7 +189,7 @@ def check_script(script):
 
 def bech32_to_bytes(address):
     hrp = address.split('1')[0]
-    if hrp not in ['blk', 'tblk', 'qtb', 'blrt']:
+    if hrp not in ['kot', 'tkot', 'kotrt']:
         return (None, None)
     version, payload = decode_segwit_address(hrp, address)
     if version is None:
@@ -189,9 +203,9 @@ def address_to_scriptpubkey(address):
     if version is not None:
         return program_to_witness_script(version, payload) # testnet segwit scriptpubkey
     payload, version = base58_to_byte(address)
-    if version == 111:  # testnet pubkey hash
+    if version == 66:  # regtest pubkey hash
         return keyhash_to_p2pkh_script(payload)
-    elif version == 196:  # testnet script hash
+    elif version == 65:  # regtest script hash
         return scripthash_to_p2sh_script(payload)
     # TODO: also support other address formats
     else:
@@ -219,7 +233,7 @@ class TestFrameworkScript(unittest.TestCase):
 
     def test_bech32_decode(self):
         def check_bech32_decode(payload, version):
-            hrp = "tblk"
+            hrp = "tkot"
             self.assertEqual(bech32_to_bytes(encode_segwit_address(hrp, version, payload)), (version, payload))
 
         check_bech32_decode(bytes.fromhex('36e3e2a33f328de12e4b43c515a75fba2632ecc3'), 0)

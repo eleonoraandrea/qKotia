@@ -304,6 +304,9 @@ void BaseIndex::BlockConnected(ChainstateRole role, const std::shared_ptr<const 
             return;
         }
     } else {
+        // Kotia: when the initial sync was faster than this notification, the genesis block is already
+        // in the index, and there is no block before it that the index could go back to.
+        if (pindex->nHeight == 0) return;
         // Ensure block connects to an ancestor of the current best block. This should be the case
         // most of the time, but may not be immediately after the sync thread catches up and sets
         // m_synced. Consider the case where there is a reorg and the blocks on the stale branch are

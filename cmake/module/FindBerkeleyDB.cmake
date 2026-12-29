@@ -1,6 +1,6 @@
 # FindBerkeleyDB.cmake
 #
-# Find BerkeleyDB 6.2 headers and libraries.
+# Find BerkeleyDB 5.3 headers and libraries.
 #
 # This module defines:
 #  BerkeleyDB_INCLUDE_DIRS, where to find db_cxx.h
@@ -25,11 +25,11 @@ set(BerkeleyDB_HEADER_SEARCH_PATHS
 find_path(BerkeleyDB_INCLUDE_DIR
     NAMES db_cxx.h
     PATHS ${BerkeleyDB_HEADER_SEARCH_PATHS}
-    PATH_SUFFIXES db62 db6.2 libdb62 libdb6.2 db6 db5.3 db4.8
+    PATH_SUFFIXES db5.3 db53 libdb5.3 libdb53 db5 db6.2 db4.8
 )
 
 if(BerkeleyDB_INCLUDE_DIR)
-    # Extract version from db_cxx.h (similar to BITCOIN_FIND_BDB62)
+    # Extract version from db_cxx.h (similar to BITCOIN_FIND_BDB53)
     file(READ "${BerkeleyDB_INCLUDE_DIR}/db_cxx.h" _BDB_HEADER_CONTENT)
     
     string(REGEX MATCH "#define[ \t]+DB_VERSION_MAJOR[ \t]+([0-9]+)" _BDB_MAJOR_MATCH "${_BDB_HEADER_CONTENT}")
@@ -40,9 +40,9 @@ if(BerkeleyDB_INCLUDE_DIR)
     
     set(BerkeleyDB_VERSION "${BerkeleyDB_VERSION_MAJOR}.${BerkeleyDB_VERSION_MINOR}")
 
-    # Blackcoin More REQUIREMENT: BDB 6.2
-    if(NOT "${BerkeleyDB_VERSION}" VERSION_EQUAL "6.2")
-        message(WARNING "Found BerkeleyDB ${BerkeleyDB_VERSION} at ${BerkeleyDB_INCLUDE_DIR}, but Blackcoin More requires 6.2 for portable wallet support.")
+    # kotia REQUIREMENT: BDB 5.3
+    if(NOT "${BerkeleyDB_VERSION}" VERSION_EQUAL "5.3")
+        message(WARNING "Found BerkeleyDB ${BerkeleyDB_VERSION} at ${BerkeleyDB_INCLUDE_DIR}, but kotia requires 5.3 for portable wallet support.")
         if(NOT BerkeleyDB_FIND_QUIETLY)
             message(STATUS "If this is intended, use -DWITH_INCOMPATIBLE_BDB=ON")
         endif()
@@ -59,7 +59,7 @@ endif()
 
 if(BerkeleyDB_FOUND)
     # Search for the library
-    set(BerkeleyDB_LIBRARY_SEARCH_NAMES db_cxx-6.2 db_cxx db6_cxx)
+    set(BerkeleyDB_LIBRARY_SEARCH_NAMES db_cxx-5.3 db_cxx db5_cxx)
     
     find_library(BerkeleyDB_LIBRARY
         NAMES ${BerkeleyDB_LIBRARY_SEARCH_NAMES}

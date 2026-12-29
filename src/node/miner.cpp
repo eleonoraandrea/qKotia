@@ -96,9 +96,7 @@ int64_t GetMaxTransactionTime(CBlock* pblock)
 {
     int64_t maxTransactionTime = 0;
     for (std::vector<CTransactionRef>::const_iterator it(pblock->vtx.begin()); it != pblock->vtx.end(); ++it) {
-        if (static_cast<int32_t>(it->get()->version) < 2) {
-            maxTransactionTime = std::max(maxTransactionTime, (int64_t)it->get()->nTime);
-        }
+        maxTransactionTime = std::max(maxTransactionTime, (int64_t)it->get()->nTime);
     }
     return maxTransactionTime;
 }
@@ -106,7 +104,10 @@ int64_t GetMaxTransactionTime(CBlock* pblock)
 void RegenerateCommitments(CBlock& block, ChainstateManager& chainman)
 {
     CMutableTransaction tx{*block.vtx.at(0)};
-    tx.vout.erase(tx.vout.begin() + GetWitnessCommitmentIndex(block));
+    // Without SegWit there is no commitment
+    if (const int index{GetWitnessCommitmentIndex(block)}; index != NO_WITNESS_COMMITMENT) {
+        tx.vout.erase(tx.vout.begin() + index);
+    }
     block.vtx.at(0) = MakeTransactionRef(tx);
 
     const CBlockIndex* prev_block = WITH_LOCK(::cs_main, return chainman.m_blockman.LookupBlockIndex(block.hashPrevBlock));
@@ -156,7 +157,7 @@ void BlockAssembler::resetBlock()
     nFees = 0;
 }
 
-std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, CWallet* pwallet, bool* pfPoSCancel, int64_t* pFees, CTxDestination destination)
+std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn, CWallet* pwallet, bool* pfPoSCancel, int64_t* pFees)
 {
     const auto time_start{SteadyClock::now()};
 
@@ -180,6 +181,9 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     nHeight = pindexPrev->nHeight + 1;
 
     pblock->nVersion = m_chainstate.m_chainman.m_versionbitscache.ComputeBlockVersion(pindexPrev, chainparams.GetConsensus());
+    if (!pwallet && !m_options.pos_block_time && IsScryptReactivationEnabled(pindexPrev, chainparams.GetConsensus())) {
+        pblock->nVersion |= SCRYPT_POW_VERSION_BIT;
+    }
     // -regtest only: allow overriding block.nVersion with
     // -blockversion=N to test forking scenarios
     if (chainparams.MineBlocksOnDemand()) {
@@ -191,8 +195,10 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
         // Mask PoS block time before selecting mempool txs so v1 txs with
         // nTime > masked block time cannot be included and fail CheckBlock (bad-tx-time).
         pblock->nTime &= ~chainparams.GetConsensus().nStakeTimestampMask;
-        // Reserve extra block weight headroom for the coinstake tx added after addPackageTxs().
-        nBlockWeight += 12000;
+        // Reserve room for the coinstake tx added after addPackageTxs(). Its inputs may be
+        // Q coins, and those take much more space and count as many signature checks.
+        nBlockWeight += COINSTAKE_RESERVED_WEIGHT;
+        nBlockSigOpsCost += COINSTAKE_RESERVED_SIGOPS_COST;
     }
     m_lock_time_cutoff = pindexPrev->GetMedianTimePast();
 
@@ -221,12 +227,11 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
         coinbaseTx.vout[0].nValue = nFees + GetBlockSubsidy(nHeight, chainparams.GetConsensus());
     } else if (!pwallet && m_options.pos_block_time) {
         // blackcoin: external PoS template (e.g. checkkernel): set PoS nBits, empty PoS
-        // coinbase output, masked nTime, and BLOCK_PROOF_OF_STAKE flag so callers receive
+        // coinbase output and masked nTime so callers receive
         // a PoS-shaped template rather than a PoW coinbase/difficulty skeleton.
         pblock->nBits = GetNextTargetRequired(pindexPrev, chainparams.GetConsensus(), true);
         coinbaseTx.vout[0].SetEmpty();
         coinbaseTx.nTime = pblock->nTime;
-        pblock->nFlags = CBlockIndex::BLOCK_PROOF_OF_STAKE;
     }
 
     // Proof-of-stake block
@@ -268,7 +273,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
                          nSearchTime - pindexPrev->GetMedianTimePast());
             }
 
-            if (wallet::CreateCoinStake(*pwallet, pblock->nBits, 1, txCoinStake, nFees, destination)) {
+            if (wallet::CreateCoinStake(*pwallet, pblock->nBits, 1, txCoinStake, nFees, pblocktemplate->block_key)) {
                 if (txCoinStake.nTime >= pindexPrev->GetMedianTimePast()+1) {
                     // Make the coinbase tx empty in case of proof of stake
                     coinbaseTx.vout[0].SetEmpty();
@@ -299,7 +304,6 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
         if (*pfPoSCancel) {
             return nullptr; // peercoin: there is no point to continue if we failed to create coinstake
         } // blackcoin: safety bump
-        pblock->nFlags = CBlockIndex::BLOCK_PROOF_OF_STAKE;
     }
 #endif
 
@@ -317,8 +321,13 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
     if (!pblock->IsProofOfStake() && !m_options.pos_block_time)
         pblock->nTime = std::max(pindexPrev->GetMedianTimePast()+1, GetMaxTransactionTime(pblock));
-    if (!pblock->IsProofOfStake() && !m_options.pos_block_time)
+    if (!pblock->IsProofOfStake() && !m_options.pos_block_time) {
         UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
+        // Kotia: the time of the coinbase may only be a few seconds behind the block
+        CMutableTransaction coinbase{*pblock->vtx[0]};
+        coinbase.nTime = pblock->nTime;
+        pblock->vtx[0] = MakeTransactionRef(std::move(coinbase));
+    }
     pblock->nNonce         = 0;
     pblocktemplate->vTxSigOpsCost[0] = WITNESS_SCALE_FACTOR * GetLegacySigOpCount(*pblock->vtx[0]);
 
@@ -370,9 +379,8 @@ bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& packa
         if (!IsFinalTx(it->GetTx(), nHeight, m_lock_time_cutoff)) {
             return false;
         }
-        // peercoin: timestamp limit (v1 txs only; v2+ txs have no serialized nTime)
-        if (static_cast<int32_t>(it->GetTx().version) < 2 &&
-            (it->GetTx().nTime > GetAdjustedTimeSeconds() || (nTime && it->GetTx().nTime > nTime))) {
+        // peercoin: timestamp limit
+        if (it->GetTx().nTime > GetAdjustedTimeSeconds() || (nTime && it->GetTx().nTime > nTime)) {
             return false;
         }
     }
@@ -617,7 +625,7 @@ static bool ProcessBlockFound(const CBlock* pblock, ChainstateManager& chainman)
         LogPrint(BCLog::COINSTAKE, "ProcessBlockFound: CheckProofOfStake called, kernel=%s:%d, tx=%s\n",
             pblock->vtx[1]->vin[0].prevout.hash.ToString(), pblock->vtx[1]->vin[0].prevout.n,
             pblock->vtx[1]->GetHash().ToString());
-        if (!CheckProofOfStake(&chainman.BlockIndex()[pblock->hashPrevBlock], *pblock->vtx[1], pblock->nBits, state, chainman.ActiveChainstate().CoinsTip(), pblock->vtx[1]->nTime ? pblock->vtx[1]->nTime : pblock->nTime, chainman)) {
+        if (!CheckProofOfStake(&chainman.BlockIndex()[pblock->hashPrevBlock], *pblock->vtx[1], pblock->nBits, state, chainman.ActiveChainstate().CoinsTip(), pblock->vtx[1]->nTime, chainman)) {
             LogError("%s: proof-of-stake checking failed\n", __func__);
             return false;
         }
@@ -684,52 +692,6 @@ bool CanStake() {
     return canStake;
 }
 
-// peercoin: sign block
-typedef std::vector<unsigned char> valtype;
-bool SignBlock(CBlock& block, const CWallet& keystore)
-{
-    std::vector<valtype> vSolutions;
-    const CTxOut& txout = block.IsProofOfStake() ? block.vtx[1]->vout[1] : block.vtx[0]->vout[0];
-    TxoutType whichType = Solver(txout.scriptPubKey, vSolutions);
-
-    CPubKey pubkey;
-    if (whichType == TxoutType::PUBKEY) {
-        pubkey = CPubKey(vSolutions[0]);
-    } else if (whichType == TxoutType::NULL_DATA) {
-        // OP_RETURN carrier: extract pubkey from first push after OP_RETURN
-        const CScript& script = txout.scriptPubKey;
-        CScript::const_iterator pc = script.begin();
-        opcodetype opcode;
-        std::vector<unsigned char> vchPushValue;
-        if (!script.GetOp(pc, opcode, vchPushValue) || opcode != OP_RETURN) return false;
-        if (!script.GetOp(pc, opcode, vchPushValue)) return false;
-        if (!IsCompressedOrUncompressedPubKey(vchPushValue)) return false;
-        pubkey = CPubKey(vchPushValue);
-    } else {
-        return false;
-    }
-
-    if (!pubkey.IsValid())
-        return false;
-
-    // Sign
-    if (keystore.IsLegacy())
-    {
-        CKey key;
-        if (!keystore.GetLegacyScriptPubKeyMan()->GetKey(CKeyID(Hash160(pubkey)), key))
-            return false;
-        if (key.GetPubKey() != pubkey)
-            return false;
-        return key.Sign(block.GetHash(), block.vchBlockSig, 0);
-    }
-    else
-    {
-        PKHash pkhash(pubkey);
-        SigningResult res = keystore.SignBlockHash(block.GetHash(), pkhash, block.vchBlockSig);
-        return res == SigningResult::OK;
-    }
-}
-
 // peercoin
 
 /** RAII guard that clears a wallet's m_staker_active flag when destroyed.
@@ -753,22 +715,12 @@ void PoSMiner(CWallet *pwallet)
     StakerActiveGuard stakerActiveGuard(pwallet);
 
     unsigned int nExtraNonce = 0;
-
-    CTxDestination dest;
+    auto online_since{SteadyClock::now()};
 
     // Compute timeout for pos as sqrt(numUTXO)
     unsigned int pos_timio;
     {
         LOCK2(pwallet->cs_wallet, cs_main);
-        // blackcoin: use shared SignKey lookup/creation helper (strictly legacy PKHash)
-        auto signkey_res = wallet::GetOrCreateSignKey(*pwallet);
-        if (!signkey_res) {
-            pwallet->WalletLogPrintf("Error in PoSMiner: could not obtain SignKey (%s)\n", util::ErrorString(signkey_res).original);
-            pwallet->m_enabled_staking = false;
-            return;
-        }
-        dest = *signkey_res;
-
         std::vector<std::pair<const CWalletTx*, unsigned int> > vCoins;
         CCoinControl coincontrol;
         AvailableCoinsForStaking(*pwallet, vCoins, &coincontrol);
@@ -791,21 +743,20 @@ void PoSMiner(CWallet *pwallet)
 
             // Busy-wait for the network to come online so we don't waste time mining
             // on an obsolete chain. In regtest mode we expect to fly solo.
+            // Whoever was offline first gets a minute to receive the blocks that came meanwhile.
             if (!Params().MineBlocksOnDemand()) {
-                while (pwallet->chain().getNodeCount(ConnectionDirection::Both) == 0 || pwallet->chain().isInitialBlockDownload()) {
+                while (true) {
+                    const auto now{SteadyClock::now()};
+                    if (pwallet->chain().getNodeCount(ConnectionDirection::Both) == 0) {
+                        online_since = now;
+                    } else if (now - online_since >= 1min && !pwallet->chain().chainman().IsCatchingUp()) {
+                        break;
+                    }
                     pwallet->m_staker_active.store(false);
                     pwallet->m_last_coin_stake_search_interval.store(0);
                     if (!SleepStaker(pwallet, 10000))
                         return;
                 }
-            }
-
-            while (GuessVerificationProgress(Params().TxData(), pwallet->chain().getTip()) < 0.996) {
-                pwallet->m_staker_active.store(false);
-                pwallet->m_last_coin_stake_search_interval.store(0);
-                pwallet->WalletLogPrintf("Staker thread sleeps while sync at %f\n", GuessVerificationProgress(Params().TxData(), pwallet->chain().getTip()));
-                if (!SleepStaker(pwallet, 10000))
-                    return;
             }
 
             // From here the staker is enabled, connected, synced, and actively
@@ -834,7 +785,7 @@ void PoSMiner(CWallet *pwallet)
                 try {
                     BlockAssembler::Options options;
                     ApplyArgsManOptions(gArgs, options);
-                    pblocktemplate = BlockAssembler{pwallet->chain().chainman().ActiveChainstate(), &pwallet->chain().mempool(), options}.CreateNewBlock(GetScriptForDestination(dest), pwallet, &fPoSCancel, &pFees, dest);
+                    pblocktemplate = BlockAssembler{pwallet->chain().chainman().ActiveChainstate(), &pwallet->chain().mempool(), options}.CreateNewBlock(CScript(), pwallet, &fPoSCancel, &pFees);
                 }
                 catch (const std::runtime_error &e)
                 {
@@ -867,13 +818,9 @@ void PoSMiner(CWallet *pwallet)
             // peercoin: if proof-of-stake block found then process block
             if (pblock->IsProofOfStake())
             {
-                {
-                    LOCK2(pwallet->cs_wallet, cs_main);
-                    if (!SignBlock(*pblock, *pwallet))
-                    {
-                        pwallet->WalletLogPrintf("PoSMiner: failed to sign PoS block\n");
-                        continue;
-                    }
+                if (!pblocktemplate->block_key.Sign(pblock->GetHash(), pblock->vchBlockSig)) {
+                    pwallet->WalletLogPrintf("PoSMiner: failed to sign PoS block\n");
+                    continue;
                 }
                 pwallet->WalletLogPrintf("PoSMiner: proof-of-stake block found %s\n", pblock->GetHash().ToString());
                 ProcessBlockFound(pblock, pwallet->chain().chainman());

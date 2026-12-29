@@ -16,7 +16,7 @@
 
 namespace init {
 namespace {
-const char* EXE_NAME = "blackmore-node";
+const char* EXE_NAME = "kotia-node";
 
 class BitcoinNodeInit : public interfaces::Init
 {

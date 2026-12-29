@@ -650,8 +650,7 @@ void CTxMemPool::removeForBlock(const std::vector<CTransactionRef>& vtx, unsigne
         m_opts.signals->MempoolTransactionsRemovedForBlock(txs_removed_for_block, nBlockHeight);
     }
     lastRollingFeeUpdate = GetTime();
-    // Blackcoin
-    // blockSinceLastRollingFeeBump = true;
+    blockSinceLastRollingFeeBump = true;
 }
 
 void CTxMemPool::check(const CCoinsViewCache& active_coins_tip, int64_t spendheight, int64_t nBlockTime) const
@@ -1003,9 +1002,7 @@ bool CCoinsViewMemPool::GetCoin(const COutPoint &outpoint, Coin &coin) const {
     CTransactionRef ptx = mempool.get(outpoint.hash);
     if (ptx) {
         if (outpoint.n < ptx->vout.size()) {
-            // v2+ transactions do not serialize nTime; normalize to 0 to match AddCoins/peers.
-            const uint32_t coin_time = (static_cast<int32_t>(ptx->version) >= 2) ? 0 : ptx->nTime;
-            coin = Coin(ptx->vout[outpoint.n], MEMPOOL_HEIGHT, false, false, coin_time);
+            coin = Coin(ptx->vout[outpoint.n], MEMPOOL_HEIGHT, false, false, ptx->nTime);
             m_non_base_coins.emplace(outpoint);
             return true;
         } else {
@@ -1017,10 +1014,8 @@ bool CCoinsViewMemPool::GetCoin(const COutPoint &outpoint, Coin &coin) const {
 
 void CCoinsViewMemPool::PackageAddTransaction(const CTransactionRef& tx)
 {
-    // v2+ transactions do not serialize nTime; normalize to 0 to match AddCoins/peers.
-    const uint32_t coin_time = (static_cast<int32_t>(tx->version) >= 2) ? 0 : tx->nTime;
     for (unsigned int n = 0; n < tx->vout.size(); ++n) {
-        m_temp_added.emplace(COutPoint(tx->GetHash(), n), Coin(tx->vout[n], MEMPOOL_HEIGHT, false, false, coin_time));
+        m_temp_added.emplace(COutPoint(tx->GetHash(), n), Coin(tx->vout[n], MEMPOOL_HEIGHT, false, false, tx->nTime));
         m_non_base_coins.emplace(tx->GetHash(), n);
     }
 }
@@ -1098,8 +1093,6 @@ void CTxMemPool::UpdateParent(txiter entry, txiter parent, bool add)
     }
 }
 
-/*
-// Blackcoin
 CFeeRate CTxMemPool::GetMinFee(size_t sizelimit) const {
     LOCK(cs);
     if (!blockSinceLastRollingFeeBump || rollingMinimumFeeRate == 0)
@@ -1116,12 +1109,12 @@ CFeeRate CTxMemPool::GetMinFee(size_t sizelimit) const {
         rollingMinimumFeeRate = rollingMinimumFeeRate / pow(2.0, (time - lastRollingFeeUpdate) / halflife);
         lastRollingFeeUpdate = time;
 
-        if (rollingMinimumFeeRate < (double)m_opts.incremental_relay_feerate.GetFeePerK() / 2) {
+        if (rollingMinimumFeeRate < (double)DEFAULT_INCREMENTAL_RELAY_FEE / 2) {
             rollingMinimumFeeRate = 0;
             return CFeeRate(0);
         }
     }
-    return std::max(CFeeRate(llround(rollingMinimumFeeRate)), m_opts.incremental_relay_feerate);
+    return std::max(CFeeRate(llround(rollingMinimumFeeRate)), CFeeRate(DEFAULT_INCREMENTAL_RELAY_FEE));
 }
 
 void CTxMemPool::trackPackageRemoved(const CFeeRate& rate) {
@@ -1131,16 +1124,12 @@ void CTxMemPool::trackPackageRemoved(const CFeeRate& rate) {
         blockSinceLastRollingFeeBump = false;
     }
 }
-*/
 
 void CTxMemPool::TrimToSize(size_t sizelimit, std::vector<COutPoint>* pvNoSpendsRemaining) {
     AssertLockHeld(cs);
 
-    /*
-    // Blackcoin
     unsigned nTxnRemoved = 0;
     CFeeRate maxFeeRateRemoved(0);
-    */
     while (!mapTx.empty() && DynamicMemoryUsage() > sizelimit) {
         indexed_transaction_set::index<descendant_score>::type::iterator it = mapTx.get<descendant_score>().begin();
 
@@ -1149,19 +1138,13 @@ void CTxMemPool::TrimToSize(size_t sizelimit, std::vector<COutPoint>* pvNoSpends
         // to have 0 fee). This way, we don't allow txn to enter mempool with feerate
         // equal to txn which were removed with no block in between.
         CFeeRate removed(it->GetModFeesWithDescendants(), it->GetSizeWithDescendants());
-        /*
-        // Blackcoin
-        removed += m_opts.incremental_relay_feerate;
+        removed += CFeeRate(DEFAULT_INCREMENTAL_RELAY_FEE);
         trackPackageRemoved(removed);
         maxFeeRateRemoved = std::max(maxFeeRateRemoved, removed);
-        */
 
         setEntries stage;
         CalculateDescendants(mapTx.project<0>(it), stage);
-        /*
-        // Blackcoin
         nTxnRemoved += stage.size();
-        */
 
         std::vector<CTransaction> txn;
         if (pvNoSpendsRemaining) {
@@ -1180,12 +1163,9 @@ void CTxMemPool::TrimToSize(size_t sizelimit, std::vector<COutPoint>* pvNoSpends
         }
     }
 
-    /*
-    // Blackcoin
     if (maxFeeRateRemoved > CFeeRate(0)) {
         LogPrint(BCLog::MEMPOOL, "Removed %u txn, rolling minimum fee bumped to %s\n", nTxnRemoved, maxFeeRateRemoved.ToString());
     }
-    */
 }
 
 uint64_t CTxMemPool::CalculateDescendantMaximum(txiter entry) const {

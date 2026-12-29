@@ -230,6 +230,14 @@ bool CScript::IsPayToScriptHash() const
             (*this)[22] == OP_EQUAL);
 }
 
+bool CScript::IsPayToPQKeyHash() const
+{
+    // Extra-fast test for pay-to-pq-key-hash CScripts:
+    return (this->size() == 22 &&
+            (*this)[0] == 0x14 &&
+            (*this)[21] == OP_NOP4);
+}
+
 bool CScript::IsPayToWitnessScriptHash() const
 {
     // Extra-fast test for pay-to-witness-script-hash CScripts:

@@ -290,7 +290,7 @@ RPCHelpMan checkkernel()
             throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, PACKAGE_NAME " is not connected!");
         }
 
-        if (chainman.IsInitialBlockDownload()) {
+        if (chainman.IsCatchingUp()) {
             throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, PACKAGE_NAME " is in initial sync and waiting for blocks...");
         }
     }
@@ -370,7 +370,7 @@ RPCHelpMan checkkernel()
     BlockAssembler::Options options;
     // blackcoin: CreateNewBlock() with pwallet == nullptr and pos_block_time set builds a
     // PoS-shaped template (PoS nBits, empty coinbase, masked nTime, BLOCK_PROOF_OF_STAKE,
-    // and +12,000 weight reserve for the external coinstake). Skip TestBlockValidity because
+    // and room for the external coinstake). Skip TestBlockValidity because
     // the external staker inserts and signs vtx[1] (coinstake) and updates the witness commitment.
     options.test_block_validity = false;
     options.pos_block_time = static_cast<uint32_t>(nTime);
@@ -386,8 +386,6 @@ RPCHelpMan checkkernel()
     result.pushKV("blocktemplate", HexStr(ss));
     result.pushKV("blocktemplatefees", nFees);
 
-    // blackcoin: use shared SignKey lookup/creation helper matching PoSMiner and CreateCoinStake
-    // (strictly legacy PKHash, untagging stale non-PKHash SIGNKEY entries, never consuming extra keys).
     auto signkey_res = GetOrCreateSignKey(*pwallet);
     if (!signkey_res) {
         throw JSONRPCError(RPC_WALLET_ERROR, util::ErrorString(signkey_res).original);

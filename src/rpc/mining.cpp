@@ -43,9 +43,6 @@
 #include <validation.h>
 #include <validationinterface.h>
 
-#include <wallet/rpc/util.h>
-#include <wallet/wallet.h>
-#include <wallet/walletdb.h>
 #include <memory>
 #include <stdint.h>
 
@@ -165,6 +162,9 @@ static UniValue generateBlocks(ChainstateManager& chainman, Mining& miner, const
 {
     UniValue blockHashes(UniValue::VARR);
     while (nGenerate > 0 && !chainman.m_interrupt) {
+        if (!WITH_LOCK(cs_main, return IsProofOfWorkAllowed(chainman.ActiveChain().Tip(), chainman.GetConsensus()))) {
+            throw JSONRPCError(RPC_MISC_ERROR, "Proof of work is not active for the next block");
+        }
         std::unique_ptr<CBlockTemplate> pblocktemplate(miner.createNewBlock(coinbase_script));
         if (!pblocktemplate.get())
             throw JSONRPCError(RPC_INTERNAL_ERROR, "Couldn't create new block");
@@ -223,7 +223,7 @@ static RPCHelpMan generatetodescriptor()
         "Mine to a specified descriptor and return the block hashes.",
         {
             {"num_blocks", RPCArg::Type::NUM, RPCArg::Optional::NO, "How many blocks are generated."},
-            {"descriptor", RPCArg::Type::STR, RPCArg::Optional::NO, "The descriptor to send the newly generated blackcoin to."},
+            {"descriptor", RPCArg::Type::STR, RPCArg::Optional::NO, "The descriptor to send the newly generated kotia to."},
             {"maxtries", RPCArg::Type::NUM, RPCArg::Default{DEFAULT_MAX_TRIES}, "How many iterations to try."},
         },
         RPCResult{
@@ -267,7 +267,7 @@ static RPCHelpMan generatetoaddress()
         "Mine to a specified address and return the block hashes.",
          {
              {"nblocks", RPCArg::Type::NUM, RPCArg::Optional::NO, "How many blocks are generated."},
-             {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The address to send the newly generated blackcoin to."},
+             {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The address to send the newly generated kotia to."},
              {"maxtries", RPCArg::Type::NUM, RPCArg::Default{DEFAULT_MAX_TRIES}, "How many iterations to try."},
          },
          RPCResult{
@@ -278,7 +278,7 @@ static RPCHelpMan generatetoaddress()
          RPCExamples{
             "\nGenerate 11 blocks to myaddress\n"
             + HelpExampleCli("generatetoaddress", "11 \"myaddress\"")
-            + "If you are using the " PACKAGE_NAME " wallet, you can get a new address to send the newly generated blackcoin to with:\n"
+            + "If you are using the " PACKAGE_NAME " wallet, you can get a new address to send the newly generated kotia to with:\n"
             + HelpExampleCli("getnewaddress", "")
                 },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
@@ -307,7 +307,7 @@ static RPCHelpMan generateblock()
     return RPCHelpMan{"generateblock",
         "Mine a set of ordered transactions to a specified address or descriptor and return the block hash.",
         {
-            {"output", RPCArg::Type::STR, RPCArg::Optional::NO, "The address or descriptor to send the newly generated blackcoin to."},
+            {"output", RPCArg::Type::STR, RPCArg::Optional::NO, "The address or descriptor to send the newly generated kotia to."},
             {"transactions", RPCArg::Type::ARR, RPCArg::Optional::NO, "An array of hex strings which are either txids or raw transactions.\n"
                 "Txids must reference transactions currently in the mempool.\n"
                 "All transactions must be valid and in valid order, otherwise the block will be rejected.",
@@ -428,6 +428,9 @@ static RPCHelpMan getmininginfo()
                         {RPCResult::Type::NUM, "difficulty", "The current difficulty"},
                         {RPCResult::Type::NUM, "networkhashps", "The network hashes per second"},
                         {RPCResult::Type::NUM, "pooledtx", "The size of the mempool"},
+                        {RPCResult::Type::BOOL, "powallowed", "whether the next block may use proof of work"},
+                        {RPCResult::Type::NUM_TIME, "scryptreactivationtime", "mined blocks are allowed again once the median time of the last blocks has reached this time, expressed in " + UNIX_EPOCH_TIME + " (0 if disabled)"},
+                        {RPCResult::Type::BOOL, "scryptreactivated", "whether the next block can use reactivated Scrypt"},
                         {RPCResult::Type::STR, "chain", "current network name (" LIST_CHAIN_NAMES ")"},
                         (IsDeprecatedRPCEnabled("warnings") ?
                             RPCResult{RPCResult::Type::STR, "warnings", "any network and blockchain warnings (DEPRECATED)"} :
@@ -457,6 +460,9 @@ static RPCHelpMan getmininginfo()
     obj.pushKV("difficulty", GetDifficulty(*CHECK_NONFATAL(active_chain.Tip())));
     obj.pushKV("networkhashps",    getnetworkhashps().HandleRequest(request));
     obj.pushKV("pooledtx",         (uint64_t)mempool.size());
+    obj.pushKV("powallowed", IsProofOfWorkAllowed(active_chain.Tip(), chainman.GetConsensus()));
+    obj.pushKV("scryptreactivationtime", chainman.GetConsensus().nScryptReactivationTime);
+    obj.pushKV("scryptreactivated", IsScryptReactivationEnabled(active_chain.Tip(), chainman.GetConsensus()));
     obj.pushKV("chain", chainman.GetParams().GetChainTypeString());
     obj.pushKV("warnings", node::GetWarningsForRpc(*CHECK_NONFATAL(node.warnings), IsDeprecatedRPCEnabled("warnings")));
     return obj;
@@ -657,13 +663,14 @@ static RPCHelpMan getblocktemplate()
             throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, PACKAGE_NAME " is not connected!");
         }
 
-        if (miner.isInitialBlockDownload()) {
+        if (chainman.IsCatchingUp()) {
             throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, PACKAGE_NAME " is in initial sync and waiting for blocks...");
         }
     }
 
-    if (active_chain.Tip()->nHeight >= Params().GetConsensus().nLastPOWBlock)
-    	throw JSONRPCError(RPC_MISC_ERROR, "No more PoW blocks");
+    if (!IsProofOfWorkAllowed(active_chain.Tip(), chainman.GetConsensus())) {
+        throw JSONRPCError(RPC_MISC_ERROR, "Proof of work is not active for the next block");
+    }
 
     static unsigned int nTransactionsUpdatedLast;
 
@@ -713,8 +720,9 @@ static RPCHelpMan getblocktemplate()
 
         if (!IsRPCRunning())
             throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Shutting down");
-        if (active_chain.Tip()->nHeight >= Params().GetConsensus().nLastPOWBlock)
-            throw JSONRPCError(RPC_MISC_ERROR, "No more PoW blocks");
+        if (!IsProofOfWorkAllowed(active_chain.Tip(), chainman.GetConsensus())) {
+            throw JSONRPCError(RPC_MISC_ERROR, "Proof of work is not active for the next block");
+        }
         // TODO: Maybe recheck connections/IBD and (if something wrong) send an expires-immediately template to stop miners?
     }
 
@@ -819,7 +827,8 @@ static RPCHelpMan getblocktemplate()
     result.pushKV("capabilities", std::move(aCaps));
 
     UniValue aRules(UniValue::VARR);
-    aRules.push_back("csv");
+    aRules.push_back("pq");
+    if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_CSV)) aRules.push_back("csv");
     if (!fPreSegWit) aRules.push_back("!segwit");
     if (consensusParams.signet_blocks) {
         // indicate to miner that they must understand signet rules
@@ -870,7 +879,7 @@ static RPCHelpMan getblocktemplate()
     result.pushKV("version", pblock->nVersion);
     result.pushKV("rules", std::move(aRules));
     result.pushKV("vbavailable", std::move(vbavailable));
-    result.pushKV("vbrequired", int(0));
+    result.pushKV("vbrequired", IsScryptReactivationEnabled(pindexPrev, consensusParams) ? SCRYPT_POW_VERSION_BIT : 0);
 
     result.pushKV("previousblockhash", pblock->hashPrevBlock.GetHex());
     result.pushKV("transactions", std::move(transactions));
@@ -974,19 +983,8 @@ static RPCHelpMan submitblock()
         }
     }
 
-    if (block.IsProofOfStake()) {
-        block.nFlags |= CBlockIndex::BLOCK_PROOF_OF_STAKE;
-    }
-
     {
         LOCK(cs_main);
-        // Blackcoin: check block before submitting
-        BlockValidationState state;
-        Chainstate& active_chainstate = chainman.ActiveChainstate();
-        if (!CheckBlock(block, state, Params().GetConsensus(), active_chainstate, true, true, false)) {
-            throw JSONRPCError(-100, "Block failed CheckBlock() function");
-        }
-
         const CBlockIndex* pindex = chainman.m_blockman.LookupBlockIndex(block.hashPrevBlock);
         if (pindex) {
             chainman.UpdateUncommittedBlockStructures(block, pindex);

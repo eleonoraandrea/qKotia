@@ -43,6 +43,7 @@ class CreateWalletDialog;
 class MigrateWalletActivity;
 class OpenWalletActivity;
 class WalletControllerActivity;
+class WalletSetupDialog;
 
 /**
  * Controller between interfaces::Node, WalletModel instances and the GUI.
@@ -132,12 +133,16 @@ Q_SIGNALS:
     void created(WalletModel* wallet_model);
 
 private:
+    //! Name and options of a wallet that is only in its file
+    void createFromFile();
+    void offerPassphrase();
     void askPassphrase();
     void createWallet();
     void finish();
 
     SecureString m_passphrase;
-    CreateWalletDialog* m_create_wallet_dialog{nullptr};
+    WalletSetupDialog* m_setup_dialog{nullptr};
+    CreateWalletDialog* m_create_wallet_dialog{nullptr}; //!< not used for wallets with words
     AskPassphraseDialog* m_passphrase_dialog{nullptr};
 };
 

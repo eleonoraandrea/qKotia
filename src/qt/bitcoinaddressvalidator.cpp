@@ -58,9 +58,18 @@ QValidator::State BitcoinAddressEntryValidator::validate(QString &input, int &po
             ++idx;
     }
 
+    // Kotia: an address can also start with "kotia:", complete or not yet
+    const QString prefix{QString::fromStdString(Params().CashAddrPrefix() + ":")};
+    int start = 0;
+    if (input.startsWith(prefix, Qt::CaseInsensitive)) {
+        start = prefix.size();
+    } else if (prefix.startsWith(input, Qt::CaseInsensitive)) {
+        start = input.size();
+    }
+
     // Validation
     QValidator::State state = QValidator::Acceptable;
-    for (int idx = 0; idx < input.size(); ++idx)
+    for (int idx = start; idx < input.size(); ++idx)
     {
         int ch = input.at(idx).unicode();
 

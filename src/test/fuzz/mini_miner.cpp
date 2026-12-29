@@ -22,6 +22,9 @@ namespace {
 
 const TestingSetup* g_setup;
 std::deque<COutPoint> g_available_coins;
+/** MAX_MONEY is no limit on Kotia, the fees at such rates overflow. This is the limit that Bitcoin has. */
+static constexpr CAmount MAX_AMOUNT{21'000'000 * COIN};
+
 void initialize_miner()
 {
     static const auto testing_setup = MakeNoLogFileContext<const TestingSetup>();
@@ -57,7 +60,7 @@ FUZZ_TARGET(mini_miner, .init = initialize_miner)
         }
         CTransactionRef tx = MakeTransactionRef(mtx);
         TestMemPoolEntryHelper entry;
-        const CAmount fee{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_MONEY/100000)};
+        const CAmount fee{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_AMOUNT/100000)};
         assert(MoneyRange(fee));
         pool.addUnchecked(entry.Fee(fee).FromTx(tx));
 
@@ -83,7 +86,7 @@ FUZZ_TARGET(mini_miner, .init = initialize_miner)
 
     }
 
-    const CFeeRate target_feerate{CFeeRate{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_MONEY/1000)}};
+    const CFeeRate target_feerate{CFeeRate{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_AMOUNT/1000)}};
     std::optional<CAmount> total_bumpfee;
     CAmount sum_fees = 0;
     {
@@ -152,7 +155,7 @@ FUZZ_TARGET(mini_miner_selection, .init = initialize_miner)
         // block template reaches that, but the MiniMiner will keep going.
         if (pool.GetTotalTxSize() + GetVirtualTransactionSize(*tx) >= DEFAULT_BLOCK_MAX_WEIGHT) break;
         TestMemPoolEntryHelper entry;
-        const CAmount fee{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_MONEY/100000)};
+        const CAmount fee{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_AMOUNT/100000)};
         assert(MoneyRange(fee));
         pool.addUnchecked(entry.Fee(fee).FromTx(tx));
         transactions.push_back(tx);
@@ -168,7 +171,7 @@ FUZZ_TARGET(mini_miner_selection, .init = initialize_miner)
             if (!pool.GetConflictTx(coin)) outpoints.push_back(coin);
         }
     }
-    const CFeeRate target_feerate{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_MONEY/100000)};
+    const CFeeRate target_feerate{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_AMOUNT/100000)};
 
     node::BlockAssembler::Options miner_options;
     miner_options.blockMinFeeRate = target_feerate;

@@ -76,7 +76,8 @@ class RpcMiscTest(BitcoinTestFramework):
         assert_equal(node.echoipc("hello"), "hello")
 
         self.log.info("test getindexinfo")
-        # Without any indices running the RPC returns an empty object
+        # Without any indices running the RPC returns an empty object (-txindex is on by default)
+        self.restart_node(0, ["-txindex=0"])
         assert_equal(node.getindexinfo(), {})
 
         # Restart the node with indices and wait for them to sync

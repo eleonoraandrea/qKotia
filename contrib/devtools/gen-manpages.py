@@ -8,12 +8,12 @@ import sys
 import tempfile
 
 BINARIES = [
-'src/blackmored',
-'src/blackmore-cli',
-'src/blackmore-tx',
-'src/blackmore-wallet',
-'src/blackmore-util',
-'src/qt/blackmore-qt',
+'src/kotiad',
+'src/kotia-cli',
+'src/kotia-tx',
+'src/kotia-wallet',
+'src/kotia-util',
+'src/qt/kotia-qt',
 ]
 
 # Paths to external utilities.

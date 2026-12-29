@@ -542,6 +542,8 @@ public:
     static bool IsPayToAnchor(int version, const std::vector<unsigned char>& program);
 
     bool IsPayToScriptHash() const;
+    /** Pays to the hash of an ML-DSA-44 public key (Q address): <20 bytes> OP_NOP4 */
+    bool IsPayToPQKeyHash() const;
     bool IsPayToWitnessScriptHash() const;
     bool IsWitnessProgram(int& version, std::vector<unsigned char>& program) const;
 

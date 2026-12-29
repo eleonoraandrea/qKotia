@@ -12,11 +12,21 @@ from test_framework.util import (
     assert_raises_rpc_error,
 )
 
+def send_dirty(node, **kwargs):
+    '''Send with coins of used addresses too. sendtoaddress has no parameter for this, so the wallet flag is switched off for a moment.'''
+    flag = node.getwalletinfo()["avoid_reuse"]
+    if flag:
+        node.setwalletflag("avoid_reuse", False)
+    txid = node.sendtoaddress(**kwargs)
+    if flag:
+        node.setwalletflag("avoid_reuse", True)
+    return txid
+
 def reset_balance(node, discardaddr):
     '''Throw away all owned coins by the node so it gets a balance of 0.'''
     balance = node.getbalance(avoid_reuse=False)
     if balance > 0.5:
-        node.sendtoaddress(address=discardaddr, amount=balance, subtractfeefromamount=True, avoid_reuse=False)
+        send_dirty(node, address=discardaddr, amount=balance, subtractfeefromamount=True)
 
 def count_unspent(node):
     '''Count the unspent outputs for the given node and return various statistics'''
@@ -213,7 +223,7 @@ class AvoidReuseTest(BitcoinTestFramework):
         # getbalances should show 10 used, 5 btc trusted
         assert_balances(self.nodes[1], mine={"used": 10, "trusted": 5})
 
-        self.nodes[1].sendtoaddress(address=retaddr, amount=10, avoid_reuse=False)
+        send_dirty(self.nodes[1], address=retaddr, amount=10)
 
         # listunspent should show 1 total outputs (5 btc), unused
         assert_unspent(self.nodes[1], total_count=1, total_sum=5, reused_count=0)

@@ -13,7 +13,7 @@
 - (NSString *)__bundleIdentifier
 {
     if (self == [NSBundle mainBundle]) {
-        return @"org.blackcoin.Blackmore-Qt";
+        return @"cash.kotia.kotia-Qt";
     } else {
         return [self __bundleIdentifier];
     }

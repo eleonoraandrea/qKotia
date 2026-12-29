@@ -10,6 +10,7 @@ that spend (directly or indirectly) coinbase transactions.
 
 import time
 
+from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.messages import (
     CInv,
     MSG_WTX,
@@ -182,7 +183,7 @@ class MempoolCoinbaseTest(BitcoinTestFramework):
         assert_equal(set(self.nodes[0].getrawmempool()), {spend_1_id, spend_2_1_id, spend_3_1_id})
 
         self.log.info("Use invalidateblock to re-org back and make all those coinbase spends immature/invalid")
-        b = self.nodes[0].getblockhash(first_block + 100)
+        b = self.nodes[0].getblockhash(first_block + COINBASE_MATURITY)
         for node in self.nodes:
             node.invalidateblock(b)
 

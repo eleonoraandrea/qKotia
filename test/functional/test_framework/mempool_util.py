@@ -18,9 +18,9 @@ from .wallet import (
 )
 
 # Default for -minrelaytxfee in sat/kvB
-DEFAULT_MIN_RELAY_TX_FEE = 100
+DEFAULT_MIN_RELAY_TX_FEE = 10000
 # Default for -incrementalrelayfee in sat/kvB
-DEFAULT_INCREMENTAL_RELAY_FEE = 100
+DEFAULT_INCREMENTAL_RELAY_FEE = 10000
 
 def fill_mempool(test_framework, node, *, tx_sync_fun=None):
     """Fill mempool until eviction.

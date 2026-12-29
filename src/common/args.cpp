@@ -35,7 +35,7 @@
 #include <utility>
 #include <variant>
 
-const char * const BITCOIN_CONF_FILENAME = "blackmore.conf";
+const char * const BITCOIN_CONF_FILENAME = "kotia.conf";
 const char * const BITCOIN_SETTINGS_FILENAME = "settings.json";
 
 ArgsManager gArgs;
@@ -698,18 +698,18 @@ bool HasTestOption(const ArgsManager& args, const std::string& test_option)
 fs::path GetDefaultDataDir()
 {
     // Windows:
-    //   old: C:\Users\Username\AppData\Roaming\Blackmore
-    //   new: C:\Users\Username\AppData\Local\Blackmore
-    // macOS: ~/Library/Application Support/Blackmore
-    // Unix-like: ~/.blackmore
+    //   old: C:\Users\Username\AppData\Roaming\kotia
+    //   new: C:\Users\Username\AppData\Local\kotia
+    // macOS: ~/Library/Application Support/kotia
+    // Unix-like: ~/.kotia
 #ifdef WIN32
     // Windows
     // Check for existence of datadir in old location and keep it there
-    fs::path legacy_path = GetSpecialFolderPath(CSIDL_APPDATA) / "Blackmore";
+    fs::path legacy_path = GetSpecialFolderPath(CSIDL_APPDATA) / "kotia";
     if (fs::exists(legacy_path)) return legacy_path;
 
     // Otherwise, fresh installs can start in the new, "proper" location
-    return GetSpecialFolderPath(CSIDL_LOCAL_APPDATA) / "Blackmore";
+    return GetSpecialFolderPath(CSIDL_LOCAL_APPDATA) / "kotia";
 #else
     fs::path pathRet;
     char* pszHome = getenv("HOME");
@@ -719,10 +719,10 @@ fs::path GetDefaultDataDir()
         pathRet = fs::path(pszHome);
 #ifdef MAC_OSX
     // macOS
-    return pathRet / "Library/Application Support/Blackmore";
+    return pathRet / "Library/Application Support/kotia";
 #else
     // Unix-like
-    return pathRet / ".blackmore";
+    return pathRet / ".kotia";
 #endif
 #endif
 }
@@ -772,13 +772,11 @@ std::variant<ChainType, std::string> ArgsManager::GetChainArg() const
     };
 
     const bool fRegTest = get_net("-regtest");
-    const bool fSigNet  = get_net("-signet");
     const bool fTestNet = get_net("-testnet");
-    const bool fTestNet4 = get_net("-testnet4");
     const auto chain_arg = GetArg("-chain");
 
-    if ((int)chain_arg.has_value() + (int)fRegTest + (int)fSigNet + (int)fTestNet + (int)fTestNet4 > 1) {
-        throw std::runtime_error("Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.");
+    if ((int)chain_arg.has_value() + (int)fRegTest + (int)fTestNet > 1) {
+        throw std::runtime_error("Invalid combination of -regtest, -testnet and -chain. Can use at most one.");
     }
     if (chain_arg) {
         if (auto parsed = ChainTypeFromString(*chain_arg)) return *parsed;
@@ -786,9 +784,7 @@ std::variant<ChainType, std::string> ArgsManager::GetChainArg() const
         return *chain_arg;
     }
     if (fRegTest) return ChainType::REGTEST;
-    if (fSigNet) return ChainType::SIGNET;
     if (fTestNet) return ChainType::TESTNET;
-    if (fTestNet4) return ChainType::TESTNET4;
     return ChainType::MAIN;
 }
 

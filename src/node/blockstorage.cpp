@@ -463,19 +463,6 @@ const CBlockIndex* BlockManager::AutoSelectSyncCheckpoint(const CBlockIndex *pin
     return pindex;
 }
 
-// Check against synchronized checkpoint
-bool BlockManager::CheckSyncCheckpoint(int nHeight, const CBlockIndex *pindexBest)
-{
-    if (!pindexBest) return true;
-    const CBlockIndex* pindexSync = nullptr;
-    if(nHeight)
-        pindexSync = AutoSelectSyncCheckpoint(pindexBest);
-
-    if(nHeight && pindexSync && nHeight <= pindexSync->nHeight)
-        return false;
-    return true;
-}
-
 const CBlockIndex* BlockManager::GetFirstBlock(const CBlockIndex& upper_block, uint32_t status_mask, const CBlockIndex* lower_block) const
 {
     AssertLockHeld(::cs_main);
@@ -880,10 +867,6 @@ bool BlockManager::ReadBlockFromDisk(CBlock& block, const FlatFilePos& pos) cons
         LogError("%s: Errors in block solution at %s\n", __func__, pos.ToString());
         return false;
     }
-
-     // Set nFlags in case of proof of stake block
-     if (block.IsProofOfStake())
-        block.nFlags |= CBlockIndex::BLOCK_PROOF_OF_STAKE;
 
     return true;
 }

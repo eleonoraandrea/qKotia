@@ -69,6 +69,8 @@ static std::map<std::string, unsigned int> mapFlagNames = {
     {std::string("DISCOURAGE_UPGRADABLE_PUBKEYTYPE"), (unsigned int)SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE},
     {std::string("DISCOURAGE_OP_SUCCESS"), (unsigned int)SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS},
     {std::string("DISCOURAGE_UPGRADABLE_TAPROOT_VERSION"), (unsigned int)SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION},
+    {std::string("DERKEY"), (unsigned int)SCRIPT_VERIFY_DERKEY},
+    {std::string("CHECKPQ"), (unsigned int)SCRIPT_VERIFY_CHECKPQ},
 };
 
 unsigned int ParseScriptFlags(std::string strFlags)
@@ -112,6 +114,102 @@ std::string FormatScriptFlags(unsigned int flags)
     return ret.substr(0, ret.size() - 1);
 }
 
+/**
+ * The transactions in tx_valid.json and tx_invalid.json are such of Bitcoin. They have no time, and their signatures
+ * do not cover one. Everything else about them is the same for Kotia, so they are read with a time of 0, and the
+ * hash for their signatures is made without it.
+ */
+static CTransaction ParseBitcoinTx(const std::string& hex)
+{
+    DataStream stream(ParseHex(hex.substr(0, 8) + "00000000" + hex.substr(8)));
+    return CTransaction(deserialize, TX_WITH_WITNESS, stream);
+}
+
+/**
+ * Kotia allows outputs without value and script in coinbases and coinstakes only. Many of the vectors are about scripts
+ * and have such an output, these checks do not need another one.
+ */
+static bool HasForbiddenEmptyOutput(const CTransaction& tx)
+{
+    return !tx.IsCoinBase() && !tx.IsCoinStake() && std::any_of(tx.vout.begin(), tx.vout.end(), [](const CTxOut& out) { return out.IsEmpty(); });
+}
+
+class BitcoinSignatureChecker : public TransactionSignatureChecker
+{
+private:
+    const CTransaction& m_tx;
+    const unsigned int m_in;
+    const CAmount m_amount;
+
+    uint256 LegacyHash(CScript script_code, int hash_type) const
+    {
+        CMutableTransaction tx{m_tx};
+        const int output_type{hash_type & 0x1f};
+        FindAndDelete(script_code, CScript(OP_CODESEPARATOR));
+        for (CTxIn& in : tx.vin) in.scriptSig = CScript();
+        tx.vin[m_in].scriptSig = script_code;
+        if (output_type == SIGHASH_NONE) {
+            tx.vout.clear();
+        } else if (output_type == SIGHASH_SINGLE) {
+            if (m_in >= tx.vout.size()) return uint256::ONE;
+            tx.vout.resize(m_in + 1);
+            for (unsigned int i = 0; i < m_in; ++i) tx.vout[i].SetNull();
+        }
+        if (output_type == SIGHASH_NONE || output_type == SIGHASH_SINGLE) {
+            for (unsigned int i = 0; i < tx.vin.size(); ++i) {
+                if (i != m_in) tx.vin[i].nSequence = 0;
+            }
+        }
+        if (hash_type & SIGHASH_ANYONECANPAY) tx.vin = {CTxIn{tx.vin[m_in]}};
+        HashWriter ss{};
+        ss << tx.version << tx.vin << tx.vout << tx.nLockTime << hash_type;
+        return ss.GetHash();
+    }
+
+    //! BIP143
+    uint256 WitnessHash(const CScript& script_code, int hash_type) const
+    {
+        const int output_type{hash_type & 0x1f};
+        const bool anyone_can_pay{(hash_type & SIGHASH_ANYONECANPAY) != 0};
+        const bool all_outputs{output_type != SIGHASH_SINGLE && output_type != SIGHASH_NONE};
+        uint256 prevouts, sequences, outputs;
+        if (!anyone_can_pay) {
+            HashWriter ss{};
+            for (const CTxIn& in : m_tx.vin) ss << in.prevout;
+            prevouts = ss.GetHash();
+        }
+        if (!anyone_can_pay && all_outputs) {
+            HashWriter ss{};
+            for (const CTxIn& in : m_tx.vin) ss << in.nSequence;
+            sequences = ss.GetHash();
+        }
+        if (all_outputs) {
+            HashWriter ss{};
+            for (const CTxOut& out : m_tx.vout) ss << out;
+            outputs = ss.GetHash();
+        } else if (output_type == SIGHASH_SINGLE && m_in < m_tx.vout.size()) {
+            outputs = (HashWriter{} << m_tx.vout[m_in]).GetHash();
+        }
+        HashWriter ss{};
+        ss << m_tx.version << prevouts << sequences << m_tx.vin[m_in].prevout << script_code << m_amount
+           << m_tx.vin[m_in].nSequence << outputs << m_tx.nLockTime << hash_type;
+        return ss.GetHash();
+    }
+
+public:
+    BitcoinSignatureChecker(const CTransaction& tx, unsigned int in, const CAmount& amount, const PrecomputedTransactionData& txdata)
+        : TransactionSignatureChecker(&tx, in, amount, txdata, MissingDataBehavior::ASSERT_FAIL), m_tx{tx}, m_in{in}, m_amount{amount} {}
+
+    bool CheckECDSASignature(const std::vector<unsigned char>& sig_in, const std::vector<unsigned char>& pubkey_in, const CScript& script_code, SigVersion sigversion) const override
+    {
+        const CPubKey pubkey{pubkey_in};
+        if (!pubkey.IsValid() || sig_in.empty()) return false;
+        const int hash_type{sig_in.back()};
+        const uint256 hash{sigversion == SigVersion::WITNESS_V0 ? WitnessHash(script_code, hash_type) : LegacyHash(script_code, hash_type)};
+        return pubkey.Verify(hash, {sig_in.begin(), sig_in.end() - 1});
+    }
+};
+
 /*
 * Check that the input scripts of a transaction are valid/invalid as expected.
 */
@@ -126,7 +224,7 @@ bool CheckTxScripts(const CTransaction& tx, const std::map<COutPoint, CScript>& 
         const CAmount amount = map_prevout_values.count(input.prevout) ? map_prevout_values.at(input.prevout) : 0;
         try {
             tx_valid = VerifyScript(input.scriptSig, map_prevout_scriptPubKeys.at(input.prevout),
-                &input.scriptWitness, flags, TransactionSignatureChecker(&tx, i, amount, txdata, MissingDataBehavior::ASSERT_FAIL), &err);
+                &input.scriptWitness, flags, BitcoinSignatureChecker(tx, i, amount, txdata), &err);
         } catch (...) {
             BOOST_ERROR("Bad test: " << strTest);
             return true; // The test format is bad and an error is thrown. Return true to silence further error.
@@ -237,12 +335,12 @@ BOOST_AUTO_TEST_CASE(tx_valid)
             }
 
             std::string transaction = test[1].get_str();
-            DataStream stream(ParseHex(transaction));
-            CTransaction tx(deserialize, TX_WITH_WITNESS, stream);
+            const CTransaction tx{ParseBitcoinTx(transaction)};
 
             TxValidationState state;
-            BOOST_CHECK_MESSAGE(CheckTransaction(tx, state), strTest);
-            BOOST_CHECK(state.IsValid());
+            const bool empty_output{HasForbiddenEmptyOutput(tx)};
+            BOOST_CHECK_MESSAGE(CheckTransaction(tx, state) != empty_output, strTest);
+            BOOST_CHECK_EQUAL(state.GetRejectReason(), empty_output ? "bad-txns-vout-empty" : "");
 
             PrecomputedTransactionData txdata(tx);
             unsigned int verify_flags = ParseScriptFlags(test[2].get_str());
@@ -325,11 +423,10 @@ BOOST_AUTO_TEST_CASE(tx_invalid)
             }
 
             std::string transaction = test[1].get_str();
-            DataStream stream(ParseHex(transaction));
-            CTransaction tx(deserialize, TX_WITH_WITNESS, stream);
+            const CTransaction tx{ParseBitcoinTx(transaction)};
 
             TxValidationState state;
-            if (!CheckTransaction(tx, state) || state.IsInvalid()) {
+            if ((!CheckTransaction(tx, state) || state.IsInvalid()) && !HasForbiddenEmptyOutput(tx)) {
                 BOOST_CHECK_MESSAGE(test[2].get_str() == "BADTX", strTest);
                 continue;
             }
@@ -408,7 +505,7 @@ BOOST_AUTO_TEST_CASE(tx_oversized)
 BOOST_AUTO_TEST_CASE(basic_transaction_tests)
 {
     // Random real transaction (e2769b09e784f32f62ef849763d4f45b98e07ba658647343b915ff832b110436)
-    unsigned char ch[] = {0x01, 0x00, 0x00, 0x00, 0x01, 0x6b, 0xff, 0x7f, 0xcd, 0x4f, 0x85, 0x65, 0xef, 0x40, 0x6d, 0xd5, 0xd6, 0x3d, 0x4f, 0xf9, 0x4f, 0x31, 0x8f, 0xe8, 0x20, 0x27, 0xfd, 0x4d, 0xc4, 0x51, 0xb0, 0x44, 0x74, 0x01, 0x9f, 0x74, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x8c, 0x49, 0x30, 0x46, 0x02, 0x21, 0x00, 0xda, 0x0d, 0xc6, 0xae, 0xce, 0xfe, 0x1e, 0x06, 0xef, 0xdf, 0x05, 0x77, 0x37, 0x57, 0xde, 0xb1, 0x68, 0x82, 0x09, 0x30, 0xe3, 0xb0, 0xd0, 0x3f, 0x46, 0xf5, 0xfc, 0xf1, 0x50, 0xbf, 0x99, 0x0c, 0x02, 0x21, 0x00, 0xd2, 0x5b, 0x5c, 0x87, 0x04, 0x00, 0x76, 0xe4, 0xf2, 0x53, 0xf8, 0x26, 0x2e, 0x76, 0x3e, 0x2d, 0xd5, 0x1e, 0x7f, 0xf0, 0xbe, 0x15, 0x77, 0x27, 0xc4, 0xbc, 0x42, 0x80, 0x7f, 0x17, 0xbd, 0x39, 0x01, 0x41, 0x04, 0xe6, 0xc2, 0x6e, 0xf6, 0x7d, 0xc6, 0x10, 0xd2, 0xcd, 0x19, 0x24, 0x84, 0x78, 0x9a, 0x6c, 0xf9, 0xae, 0xa9, 0x93, 0x0b, 0x94, 0x4b, 0x7e, 0x2d, 0xb5, 0x34, 0x2b, 0x9d, 0x9e, 0x5b, 0x9f, 0xf7, 0x9a, 0xff, 0x9a, 0x2e, 0xe1, 0x97, 0x8d, 0xd7, 0xfd, 0x01, 0xdf, 0xc5, 0x22, 0xee, 0x02, 0x28, 0x3d, 0x3b, 0x06, 0xa9, 0xd0, 0x3a, 0xcf, 0x80, 0x96, 0x96, 0x8d, 0x7d, 0xbb, 0x0f, 0x91, 0x78, 0xff, 0xff, 0xff, 0xff, 0x02, 0x8b, 0xa7, 0x94, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x19, 0x76, 0xa9, 0x14, 0xba, 0xde, 0xec, 0xfd, 0xef, 0x05, 0x07, 0x24, 0x7f, 0xc8, 0xf7, 0x42, 0x41, 0xd7, 0x3b, 0xc0, 0x39, 0x97, 0x2d, 0x7b, 0x88, 0xac, 0x40, 0x94, 0xa8, 0x02, 0x00, 0x00, 0x00, 0x00, 0x19, 0x76, 0xa9, 0x14, 0xc1, 0x09, 0x32, 0x48, 0x3f, 0xec, 0x93, 0xed, 0x51, 0xf5, 0xfe, 0x95, 0xe7, 0x25, 0x59, 0xf2, 0xcc, 0x70, 0x43, 0xf9, 0x88, 0xac, 0x00, 0x00, 0x00, 0x00, 0x00};
+    unsigned char ch[] = {0x01, 0x00, 0x00, 0x00, 0x00, 0xf1, 0x53, 0x65, 0x01, 0x6b, 0xff, 0x7f, 0xcd, 0x4f, 0x85, 0x65, 0xef, 0x40, 0x6d, 0xd5, 0xd6, 0x3d, 0x4f, 0xf9, 0x4f, 0x31, 0x8f, 0xe8, 0x20, 0x27, 0xfd, 0x4d, 0xc4, 0x51, 0xb0, 0x44, 0x74, 0x01, 0x9f, 0x74, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x8c, 0x49, 0x30, 0x46, 0x02, 0x21, 0x00, 0xda, 0x0d, 0xc6, 0xae, 0xce, 0xfe, 0x1e, 0x06, 0xef, 0xdf, 0x05, 0x77, 0x37, 0x57, 0xde, 0xb1, 0x68, 0x82, 0x09, 0x30, 0xe3, 0xb0, 0xd0, 0x3f, 0x46, 0xf5, 0xfc, 0xf1, 0x50, 0xbf, 0x99, 0x0c, 0x02, 0x21, 0x00, 0xd2, 0x5b, 0x5c, 0x87, 0x04, 0x00, 0x76, 0xe4, 0xf2, 0x53, 0xf8, 0x26, 0x2e, 0x76, 0x3e, 0x2d, 0xd5, 0x1e, 0x7f, 0xf0, 0xbe, 0x15, 0x77, 0x27, 0xc4, 0xbc, 0x42, 0x80, 0x7f, 0x17, 0xbd, 0x39, 0x01, 0x41, 0x04, 0xe6, 0xc2, 0x6e, 0xf6, 0x7d, 0xc6, 0x10, 0xd2, 0xcd, 0x19, 0x24, 0x84, 0x78, 0x9a, 0x6c, 0xf9, 0xae, 0xa9, 0x93, 0x0b, 0x94, 0x4b, 0x7e, 0x2d, 0xb5, 0x34, 0x2b, 0x9d, 0x9e, 0x5b, 0x9f, 0xf7, 0x9a, 0xff, 0x9a, 0x2e, 0xe1, 0x97, 0x8d, 0xd7, 0xfd, 0x01, 0xdf, 0xc5, 0x22, 0xee, 0x02, 0x28, 0x3d, 0x3b, 0x06, 0xa9, 0xd0, 0x3a, 0xcf, 0x80, 0x96, 0x96, 0x8d, 0x7d, 0xbb, 0x0f, 0x91, 0x78, 0xff, 0xff, 0xff, 0xff, 0x02, 0x8b, 0xa7, 0x94, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x19, 0x76, 0xa9, 0x14, 0xba, 0xde, 0xec, 0xfd, 0xef, 0x05, 0x07, 0x24, 0x7f, 0xc8, 0xf7, 0x42, 0x41, 0xd7, 0x3b, 0xc0, 0x39, 0x97, 0x2d, 0x7b, 0x88, 0xac, 0x40, 0x94, 0xa8, 0x02, 0x00, 0x00, 0x00, 0x00, 0x19, 0x76, 0xa9, 0x14, 0xc1, 0x09, 0x32, 0x48, 0x3f, 0xec, 0x93, 0xed, 0x51, 0xf5, 0xfe, 0x95, 0xe7, 0x25, 0x59, 0xf2, 0xcc, 0x70, 0x43, 0xf9, 0x88, 0xac, 0x00, 0x00, 0x00, 0x00, 0x00};
     std::vector<unsigned char> vch(ch, ch + sizeof(ch) -1);
     DataStream stream(vch);
     CMutableTransaction tx;
@@ -796,14 +893,14 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     CKey key = GenerateRandomKey();
     t.vout[0].scriptPubKey = GetScriptForDestination(PKHash(key.GetPubKey()));
 
-    constexpr auto CheckIsStandard = [](const auto& t) {
+    constexpr auto CheckIsStandard = [](const auto& t, bool segwit = false) {
         std::string reason;
-        BOOST_CHECK(IsStandardTx(CTransaction{t}, MAX_OP_RETURN_RELAY, g_bare_multi, g_dust, reason));
+        BOOST_CHECK(IsStandardTx(CTransaction{t}, MAX_OP_RETURN_RELAY, g_bare_multi, g_dust, reason, segwit));
         BOOST_CHECK(reason.empty());
     };
-    constexpr auto CheckIsNotStandard = [](const auto& t, const std::string& reason_in) {
+    constexpr auto CheckIsNotStandard = [](const auto& t, const std::string& reason_in, bool segwit = false) {
         std::string reason;
-        BOOST_CHECK(!IsStandardTx(CTransaction{t}, MAX_OP_RETURN_RELAY, g_bare_multi, g_dust, reason));
+        BOOST_CHECK(!IsStandardTx(CTransaction{t}, MAX_OP_RETURN_RELAY, g_bare_multi, g_dust, reason, segwit));
         BOOST_CHECK_EQUAL(reason_in, reason);
     };
 
@@ -811,7 +908,7 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
 
     // Check dust with default relay fee:
     CAmount nDustThreshold = 182 * g_dust.GetFeePerK() / 1000;
-    BOOST_CHECK_EQUAL(nDustThreshold, 546);
+    BOOST_CHECK_EQUAL(nDustThreshold, 5460);
     // dust:
     t.vout[0].nValue = nDustThreshold - 1;
     CheckIsNotStandard(t, "dust");
@@ -851,12 +948,12 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     CheckIsNotStandard(t, "scriptpubkey");
 
     // MAX_OP_RETURN_RELAY-byte TxoutType::NULL_DATA (standard)
-    t.vout[0].scriptPubKey = CScript() << OP_RETURN << ParseHex("04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef3804678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38");
+    t.vout[0].scriptPubKey = CScript() << OP_RETURN << std::vector<unsigned char>(MAX_OP_RETURN_RELAY - 4, 0x04); // OP_RETURN, OP_PUSHDATA2 and the length
     BOOST_CHECK_EQUAL(MAX_OP_RETURN_RELAY, t.vout[0].scriptPubKey.size());
     CheckIsStandard(t);
 
     // MAX_OP_RETURN_RELAY+1-byte TxoutType::NULL_DATA (non-standard)
-    t.vout[0].scriptPubKey = CScript() << OP_RETURN << ParseHex("04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef3804678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef3800");
+    t.vout[0].scriptPubKey = CScript() << OP_RETURN << std::vector<unsigned char>(MAX_OP_RETURN_RELAY - 3, 0x04);
     BOOST_CHECK_EQUAL(MAX_OP_RETURN_RELAY + 1, t.vout[0].scriptPubKey.size());
     CheckIsNotStandard(t, "scriptpubkey");
 
@@ -880,7 +977,7 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     t.vout[0].scriptPubKey = CScript() << OP_RETURN;
     CheckIsStandard(t);
 
-    // Only one TxoutType::NULL_DATA permitted in all cases
+    // Without other outputs only one TxoutType::NULL_DATA is permitted
     t.vout.resize(2);
     t.vout[0].scriptPubKey = CScript() << OP_RETURN << ParseHex("04678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38");
     t.vout[0].nValue = 0;
@@ -896,15 +993,27 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     t.vout[1].scriptPubKey = CScript() << OP_RETURN;
     CheckIsNotStandard(t, "multi-op-return");
 
-    // Check large scriptSig (non-standard if size is >1650 bytes)
+    // ...with other outputs as many as there are of those
+    for (const unsigned int data : {1U, 2U, 6U}) {
+        t.vout.clear();
+        for (unsigned int i = 0; i < data; ++i) {
+            t.vout.emplace_back(0, CScript() << OP_RETURN << std::vector<unsigned char>(80, 0x04));
+            t.vout.emplace_back(CENT, GetScriptForDestination(PKHash(key.GetPubKey())));
+        }
+        CheckIsStandard(t);
+        t.vout.pop_back();
+        if (data > 1) CheckIsNotStandard(t, "multi-op-return");
+    }
+
+    // Check large scriptSig (non-standard if size is >4000 bytes, what a Q address needs is below that)
     t.vout.resize(1);
     t.vout[0].nValue = MAX_MONEY;
     t.vout[0].scriptPubKey = GetScriptForDestination(PKHash(key.GetPubKey()));
-    // OP_PUSHDATA2 with len (3 bytes) + data (1647 bytes) = 1650 bytes
-    t.vin[0].scriptSig = CScript() << std::vector<unsigned char>(1647, 0); // 1650
+    // OP_PUSHDATA2 with len (3 bytes) + data (3997 bytes) = 4000 bytes
+    t.vin[0].scriptSig = CScript() << std::vector<unsigned char>(3997, 0); // 4000
     CheckIsStandard(t);
 
-    t.vin[0].scriptSig = CScript() << std::vector<unsigned char>(1648, 0); // 1651
+    t.vin[0].scriptSig = CScript() << std::vector<unsigned char>(3998, 0); // 4001
     CheckIsNotStandard(t, "scriptsig-size");
 
     // Check scriptSig format (non-standard if there are any other ops than just PUSHs)
@@ -943,17 +1052,17 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
     // Check tx-size (non-standard if transaction weight is > MAX_STANDARD_TX_WEIGHT)
     t.vin.clear();
     t.vin.resize(2438); // size per input (empty scriptSig): 41 bytes
-    t.vout[0].scriptPubKey = CScript() << OP_RETURN << std::vector<unsigned char>(19, 0); // output size: 30 bytes
-    // tx header:                12 bytes =>     48 weight units
+    t.vout[0].scriptPubKey = CScript() << OP_RETURN << std::vector<unsigned char>(15, 0); // output size: 26 bytes
+    // tx header with the time:  16 bytes =>     64 weight units
     // 2438 inputs: 2438*41 = 99958 bytes => 399832 weight units
-    //    1 output:              30 bytes =>    120 weight units
+    //    1 output:              26 bytes =>    104 weight units
     //                      ======================================
     //                                total: 400000 weight units
     BOOST_CHECK_EQUAL(GetTransactionWeight(CTransaction(t)), 400000);
     CheckIsStandard(t);
 
     // increase output size by one byte, so we end up with 400004 weight units
-    t.vout[0].scriptPubKey = CScript() << OP_RETURN << std::vector<unsigned char>(20, 0); // output size: 31 bytes
+    t.vout[0].scriptPubKey = CScript() << OP_RETURN << std::vector<unsigned char>(16, 0); // output size: 27 bytes
     BOOST_CHECK_EQUAL(GetTransactionWeight(CTransaction(t)), 400004);
     CheckIsNotStandard(t, "tx-size");
 
@@ -970,67 +1079,60 @@ BOOST_AUTO_TEST_CASE(test_IsStandard)
 
     // Check compressed P2PK outputs dust threshold (must have leading 02 or 03)
     t.vout[0].scriptPubKey = CScript() << std::vector<unsigned char>(33, 0x02) << OP_CHECKSIG;
-    t.vout[0].nValue = 576;
+    t.vout[0].nValue = 5760;
     CheckIsStandard(t);
-    t.vout[0].nValue = 575;
+    t.vout[0].nValue = 5759;
     CheckIsNotStandard(t, "dust");
 
     // Check uncompressed P2PK outputs dust threshold (must have leading 04/06/07)
     t.vout[0].scriptPubKey = CScript() << std::vector<unsigned char>(65, 0x04) << OP_CHECKSIG;
-    t.vout[0].nValue = 672;
+    t.vout[0].nValue = 6720;
     CheckIsStandard(t);
-    t.vout[0].nValue = 671;
+    t.vout[0].nValue = 6719;
     CheckIsNotStandard(t, "dust");
 
     // Check P2PKH outputs dust threshold
     t.vout[0].scriptPubKey = CScript() << OP_DUP << OP_HASH160 << std::vector<unsigned char>(20, 0) << OP_EQUALVERIFY << OP_CHECKSIG;
-    t.vout[0].nValue = 546;
+    t.vout[0].nValue = 5460;
     CheckIsStandard(t);
-    t.vout[0].nValue = 545;
+    t.vout[0].nValue = 5459;
     CheckIsNotStandard(t, "dust");
 
     // Check P2SH outputs dust threshold
     t.vout[0].scriptPubKey = CScript() << OP_HASH160 << std::vector<unsigned char>(20, 0) << OP_EQUAL;
-    t.vout[0].nValue = 540;
+    t.vout[0].nValue = 5400;
     CheckIsStandard(t);
-    t.vout[0].nValue = 539;
+    t.vout[0].nValue = 5399;
     CheckIsNotStandard(t, "dust");
 
-    // Check P2WPKH outputs dust threshold
-    t.vout[0].scriptPubKey = CScript() << OP_0 << std::vector<unsigned char>(20, 0);
-    t.vout[0].nValue = 294;
-    CheckIsStandard(t);
-    t.vout[0].nValue = 293;
-    CheckIsNotStandard(t, "dust");
+    // Outputs with a witness program are standard where SegWit is in use. Elsewhere anyone could spend them.
+    const auto CheckWitnessOutput = [&](const CScript& script, CAmount dust_threshold) {
+        t.vout[0].scriptPubKey = script;
+        t.vout[0].nValue = dust_threshold;
+        CheckIsStandard(t, /*segwit=*/true);
+        CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/false);
+        t.vout[0].nValue = dust_threshold - 1;
+        CheckIsNotStandard(t, "dust", /*segwit=*/true);
+        CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/false);
+    };
+    CheckWitnessOutput(CScript() << OP_0 << std::vector<unsigned char>(20, 0), 2940); // P2WPKH
+    CheckWitnessOutput(CScript() << OP_0 << std::vector<unsigned char>(32, 0), 3300); // P2WSH
+    CheckWitnessOutput(CScript() << OP_1 << std::vector<unsigned char>(32, 0), 3300); // P2TR (Invalid xonly key ok!)
 
-    // Check P2WSH outputs dust threshold
-    t.vout[0].scriptPubKey = CScript() << OP_0 << std::vector<unsigned char>(32, 0);
-    t.vout[0].nValue = 330;
-    CheckIsStandard(t);
-    t.vout[0].nValue = 329;
-    CheckIsNotStandard(t, "dust");
-
-    // Check P2TR outputs dust threshold (Invalid xonly key ok!)
-    t.vout[0].scriptPubKey = CScript() << OP_1 << std::vector<unsigned char>(32, 0);
-    t.vout[0].nValue = 330;
-    CheckIsStandard(t);
-    t.vout[0].nValue = 329;
-    CheckIsNotStandard(t, "dust");
-
-    // Check future Witness Program versions dust threshold (non-32-byte pushes are undefined for version 1)
+    // Witness programs without a rule are not standard, no matter how many coins they get (non-32-byte pushes are undefined for version 1)
     for (int op = OP_1; op <= OP_16; op += 1) {
         t.vout[0].scriptPubKey = CScript() << (opcodetype)op << std::vector<unsigned char>(2, 0);
-        t.vout[0].nValue = 240;
-        CheckIsStandard(t);
-
-        t.vout[0].nValue = 239;
-        CheckIsNotStandard(t, "dust");
+        for (const CAmount value : {CAmount{0}, CAmount{2400}, COIN}) {
+            t.vout[0].nValue = value;
+            CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/false);
+            CheckIsNotStandard(t, "scriptpubkey", /*segwit=*/true);
+        }
     }
 
     // Pay-to-Anchor (OP_1 <0x4e73>) is disabled in Blackcoin and rejected as WITNESS_UNKNOWN
     t.vout[0].scriptPubKey = CScript() << OP_1 << std::vector<unsigned char>{0x4e, 0x73};
     BOOST_CHECK(t.vout[0].scriptPubKey.IsPayToAnchor());
-    t.vout[0].nValue = 240;
+    t.vout[0].nValue = 2400;
     CheckIsNotStandard(t, "scriptpubkey");
 }
 

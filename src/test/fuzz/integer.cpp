@@ -70,10 +70,13 @@ FUZZ_TARGET(integer, .init = initialize_integer)
 
     const Consensus::Params& consensus_params = Params().GetConsensus();
     (void)CheckProofOfWork(u256, u32, consensus_params);
-    if (u64 <= MAX_MONEY) {
+    // MAX_MONEY is no limit on Kotia. A larger amount than this, which is far more than all coins there will ever be, has
+    // no compressed form.
+    constexpr uint64_t max_amount{20'000'000'000 * uint64_t{COIN}};
+    if (u64 <= max_amount) {
         const uint64_t compressed_money_amount = CompressAmount(u64);
         assert(u64 == DecompressAmount(compressed_money_amount));
-        static const uint64_t compressed_money_amount_max = CompressAmount(MAX_MONEY - 1);
+        static const uint64_t compressed_money_amount_max = CompressAmount(max_amount - 1);
         assert(compressed_money_amount <= compressed_money_amount_max);
     } else {
         (void)CompressAmount(u64);

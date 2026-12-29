@@ -26,6 +26,7 @@ enum class TxoutType {
     PUBKEY,
     PUBKEYHASH,
     SCRIPTHASH,
+    PQKEYHASH, //!< pay to the hash of an ML-DSA-44 public key (Q address)
     MULTISIG,
     NULL_DATA, //!< unspendable OP_RETURN script that carries data
     WITNESS_V0_SCRIPTHASH,

@@ -559,9 +559,9 @@ class WalletMigrationTest(BitcoinTestFramework):
         self.log.info("Test migration of the wallet named as the empty string")
         wallet = self.create_legacy_wallet("")
 
-        # Set time to verify backup existence later
-        curr_time = int(time.time())
-        wallet.setmocktime(curr_time)
+        # Set time to verify backup existence later (not before the last block)
+        curr_time = max(int(time.time()), self.nodes[0].getblockheader(self.nodes[0].getbestblockhash())["time"])
+        self.nodes[0].setmocktime(curr_time)
 
         res = self.migrate_wallet(wallet)
         info = wallet.getwalletinfo()

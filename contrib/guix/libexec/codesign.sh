@@ -109,7 +109,7 @@ mkdir -p "$DISTSRC"
             esac
 
             # Apply detached codesignatures (in-place)
-            signapple apply dist/Blackmore-Qt.app codesignatures/osx/"${HOST}"/dist/Blackmore-Qt.app
+            signapple apply dist/kotia-Qt.app codesignatures/osx/"${HOST}"/dist/kotia-Qt.app
             find "${DISTNAME}" -wholename "*/bin/*" -type f | while read -r bin
             do
                 signapple apply "${bin}" "codesignatures/osx/${HOST}/${bin}.${ARCH}sign"

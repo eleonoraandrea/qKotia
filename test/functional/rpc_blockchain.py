@@ -28,7 +28,6 @@ import subprocess
 import textwrap
 
 from test_framework.blocktools import (
-    MAX_FUTURE_BLOCK_TIME,
     TIME_GENESIS_BLOCK,
     create_block,
     create_coinbase,
@@ -54,11 +53,12 @@ from test_framework.wallet import MiniWallet
 
 
 HEIGHT = 200  # blocks mined
+MAX_FUTURE_BLOCK_TIME = 10 * 60  # chain.h, limit for the tip when a node starts
 TIME_RANGE_STEP = 600  # ten-minute steps
-TIME_RANGE_MTP = TIME_GENESIS_BLOCK + (HEIGHT - 6) * TIME_RANGE_STEP
 TIME_RANGE_TIP = TIME_GENESIS_BLOCK + (HEIGHT - 1) * TIME_RANGE_STEP
+TIME_RANGE_MTP = TIME_RANGE_TIP  # the median time past is the time of the block itself
 TIME_RANGE_END = TIME_GENESIS_BLOCK + HEIGHT * TIME_RANGE_STEP
-DIFFICULTY_ADJUSTMENT_INTERVAL = 144
+DIFFICULTY_ADJUSTMENT_INTERVAL = 5
 
 
 class BlockchainTest(BitcoinTestFramework):
@@ -219,19 +219,6 @@ class BlockchainTest(BitcoinTestFramework):
                 },
                 'active': False
             },
-            'taproot': {
-                'type': 'bip9',
-                'bip9': {
-                    'start_time': -1,
-                    'timeout': 9223372036854775807,
-                    'min_activation_height': 0,
-                    'status': 'active',
-                    'status_next': 'active',
-                    'since': 0,
-                },
-                'height': 0,
-                'active': True
-            }
           }
         })
 
@@ -262,7 +249,7 @@ class BlockchainTest(BitcoinTestFramework):
         self.generate(self.nodes[0], 8)[-1]
         time_2106 = 2**32 - 1
         self.nodes[0].setmocktime(time_2106)
-        last = self.generate(self.nodes[0], 6)[-1]
+        last = self.generate(self.nodes[0], 1)[-1]
         assert_equal(self.nodes[0].getblockheader(last)["mediantime"], time_2106)
 
     def _test_getchaintxstats(self):
@@ -323,11 +310,11 @@ class BlockchainTest(BitcoinTestFramework):
         node = self.nodes[0]
         res = node.gettxoutsetinfo()
 
-        assert_equal(res['total_amount'], Decimal('2000000.00000000'))
+        assert_equal(res['total_amount'], 100000 + (HEIGHT - 1) * 100)
         assert_equal(res['transactions'], HEIGHT)
         assert_equal(res['height'], HEIGHT)
         assert_equal(res['txouts'], HEIGHT)
-        assert_equal(res['bogosize'], 16800),
+        assert_equal(res['bogosize'], HEIGHT * (50 + 23))  # P2SH outputs
         assert_equal(res['bestblock'], node.getblockhash(HEIGHT))
         size = res['disk_size']
         assert size > 6400
@@ -423,9 +410,12 @@ class BlockchainTest(BitcoinTestFramework):
     def _test_getdifficulty(self):
         self.log.info("Test getdifficulty")
         difficulty = self.nodes[0].getdifficulty()
+        assert_equal(sorted(difficulty.keys()), ['proof-of-stake', 'proof-of-work'])
         # 1 hash in 2 should be valid, so difficulty should be 1/2**31
         # binary => decimal => binary math is why we do this check
-        assert abs(difficulty * 2**31 - 1) < 0.0001
+        assert abs(difficulty['proof-of-work'] * 2**31 - 1) < 0.0001
+        # There is no staked block yet, so this is the value of the genesis block
+        assert abs(difficulty['proof-of-stake'] * 2**16 - 1) < 0.0001
 
     def _test_getnetworkhashps(self):
         self.log.info("Test getnetworkhashps")
@@ -511,7 +501,7 @@ class BlockchainTest(BitcoinTestFramework):
         # (Previously this was broken based on setting
         # `rpc/blockchain.cpp:latestblock` incorrectly.)
         #
-        fork_height = current_height - 100 # choose something vaguely near our tip
+        fork_height = current_height - 20 # choose something vaguely near our tip (at most 50 blocks can be replaced)
         fork_hash = node.getblockhash(fork_height)
         fork_block = node.getblock(fork_hash)
 

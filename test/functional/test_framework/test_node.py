@@ -2,7 +2,7 @@
 # Copyright (c) 2017-2022 The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Class for blackmored node under test"""
+"""Class for kotiad node under test"""
 
 import contextlib
 import decimal
@@ -16,6 +16,7 @@ import platform
 import re
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.parse
 import collections
@@ -61,7 +62,7 @@ class ErrorMatch(Enum):
 
 
 class TestNode():
-    """A class for representing a blackmored node under test.
+    """A class for representing a kotiad node under test.
 
     This class contains:
 
@@ -84,7 +85,7 @@ class TestNode():
         self.index = i
         self.p2p_conn_index = 1
         self.datadir_path = datadir_path
-        self.bitcoinconf = self.datadir_path / "blackmore.conf"
+        self.bitcoinconf = self.datadir_path / "kotia.conf"
         self.stdout_dir = self.datadir_path / "stdout"
         self.stderr_dir = self.datadir_path / "stderr"
         self.chain = chain
@@ -104,8 +105,8 @@ class TestNode():
         # Note that common args are set in the config file (see initialize_datadir)
         self.extra_args = extra_args
         self.version = version
-        # Configuration for logging is set as command-line args rather than in the blackmore.conf file.
-        # This means that starting a blackmored using the temp dir to debug a failed test won't
+        # Configuration for logging is set as command-line args rather than in the kotia.conf file.
+        # This means that starting a kotiad using the temp dir to debug a failed test won't
         # spam debug.log.
         self.args = [
             self.binary,
@@ -117,6 +118,10 @@ class TestNode():
             "-debugexclude=rand",
             "-uacomment=testnode%d" % i,  # required for subversion uniqueness across peers
         ]
+        if chain == "regtest":
+            # Mining takes no time and ends later than on the other chains
+            self.args.append("-testlowdifficulty")
+            self.args.append("-testlastpowblock=1000000")
         if self.descriptors is None:
             self.args.append("-disablewallet")
 
@@ -155,6 +160,9 @@ class TestNode():
         self.process = None
         self.rpc_connected = False
         self.rpc = None
+        # The clock has its own connection, another thread may be sending a command at the same time
+        self.clock_rpc = None
+        self.clock_lock = threading.Lock()
         self.url = None
         self.log = logging.getLogger('TestFramework.node%d' % i)
         self.cleanup_on_exit = True # Whether to kill the node when this object goes away
@@ -169,18 +177,18 @@ class TestNode():
     AddressKeyPair = collections.namedtuple('AddressKeyPair', ['address', 'key'])
     PRIV_KEYS = [
             # address , privkey
-            AddressKeyPair('n18ASoXw1NsS1V6haDgbD6HqHuwRtzogdj', 'cQk881xWiWoTLJW4gxcfDAExKRJuP7o47CmcxSyGjdCvuL7ymqgh'),
-            AddressKeyPair('mx9tGnWU8UPtZUQcagEvKXfKjeDPoh5yyv', 'cVnWNMMWVTbPgM2R9voBhvhg1yN2VxHiKqWzSSCy4LRt9z98UjXy'),
-            AddressKeyPair('n3mZzFEY1C5H189FMyYDrNpxXyFTuyRYZk', 'cTXwZr3KjLXQj73fqZoWCEkUaKU2f8NNyp9guzK89agTGVdzK4u5'),
-            AddressKeyPair('msmWBZ1hPuEdX5fdsjxTvAWt7Q1YdYT7Z1', 'cQokzTF4tDr5PrtGRwNFESrzyVrurckeaQ3cRiBR2PE4PcUrUfTP'),
-            AddressKeyPair('msGJLwci2NKw451UfJG1XZBiDQeGhxn6TQ', 'cRdeLf4UvVYSNztVS4THRsEkrh9GRitJ8vTESY952dvx8FUrfb7d'),
-            AddressKeyPair('mshXxc9tEE8sPTN1yYUaHFMYptHJqCzp5t', 'cVmTcwKHNjuLyxGE3cFqGo9g3ZkhS33xTEUMZrxmbx5Jhi6uzNFr'),
-            AddressKeyPair('n2FpUtNKH3bc9j69Pph5LXfAygHJNGt3vY', 'cMiN4gCMCbQxLzUR3AKxwf9NkcRNerkPQR15TF2Mh35kSyc4WuR6'),
-            AddressKeyPair('mnTsxGdyKvCZ5hxkzKSg9pe4qL5H88ZeNV', 'cRiv2Kmf1f8grsJHgM62WTDq6h8e6ZbdM9RyS68k2oK8T2x7Tt5S'),
-            AddressKeyPair('mkSKAXEXFQ5CdwMoySnqj6HcPKjKGGfucF', 'cQdcXeF3p2FcRBcvBATATGpyqKmNt38vnnHqXGm4R4mQDTWkBo8B'),
-            AddressKeyPair('n1MkcJjY4PJfihS6MA6vkzhXfK5dqCqNvW', 'cQaMQVDGAjbZRgk9RLRfdjzxT6dyudBHeAdgStwA52cUUTv8bmRB'),
-            AddressKeyPair('mtpLVGoA9ZkBzG5QV23AJHgxCQPuzKZZjD', 'cUBcvPXN63wvxevXXAKmtpu3FX6XjK3qCRftNr2PA6mPiwV69mei'),
-            AddressKeyPair('mvYBNPDBDQ2AEN3Hyw18255XL5RiXpRAC7', 'cVyBEdwQ5ZpXhE31SfXEuTfcWN58RqEdvAQp53E8164rnmmkvbNd'),
+            AddressKeyPair('Ttv28v7y4G21CypoULhFPT3RyDLyrM9Erf', 'Vc57pbP8fSf8WVtjFUTab9tYsS4tysKcct7dDZ2v9cYBx6uJUmNG'),
+            AddressKeyPair('Tqwjxu6WBMYTky8iUoFaVtQvQwcwpXximr', 'Vh7W4vn8SPT4rYR5iSe75vMGZz826hpGqWrzhYGcUKm9Cm1GQtUY'),
+            AddressKeyPair('TwZRgMpa45DrCcsMG6Yt2jaZDGf1vr3Pje', 'VerwGRTwgGP5uJSLQ5eRaEQ58LE2FstwVVVhB6NmZa1iKGVK2fLz'),
+            AddressKeyPair('TmZMsfbjSnPCiaPjmry86XGUnhR6fYdss3', 'Vc8kh2fgq9hka4GvzTDAcSWbXWcuTNHD65PcgpF4SNZKSPLTprQJ'),
+            AddressKeyPair('Tm4A34Ck5FUWFZjaZRGfhuwJti3pgcCVU1', 'Vcxe3EV6sRQ7ZCH9zaJCortMQhuG2UQreboEheCiSdGDB2NDPBie'),
+            AddressKeyPair('TmVPeijvH7HSax67sfVETc79WBgrtjNMNj', 'Vh6TKWjuKfm2A9etc86kenoGbaWh2naWxupMpy2R1wQZkUwpTeTx'),
+            AddressKeyPair('Tv3gAzxMKvkBMDpFHwhjWtQmeygrTVKhGS', 'VZ3MmFcy9XGdXBs5bgAtKenyJdBNFcGwv6M5iM6172R1VkS8SfU8'),
+            AddressKeyPair('TgFjePE1NoM8HCgrtSTLLBPfWdUqCJSBbf', 'Vd3uiuCGxazN34gxErvwtSsRehtdhK8BrpmyhCCPSnePVokT79pT'),
+            AddressKeyPair('TeEArdpZJHDmqS5usZoVuT3D4d8sE9SdCA', 'VbxcEDffkx7HbP1ajgJ5qGUaPLXNUnfVJTdqnNphq46fGERa2eYU'),
+            AddressKeyPair('Tu9cJRKa7GTEvCACFH7awMT8LcVBnBMyy9', 'VbuM74dt7fTEbt8oyrGb1jeZ17PyWNhr9qyghzzoV1wjXEjSJcuj'),
+            AddressKeyPair('TncCBPPCCStmBkoWP93pUeSYshoU2TyQxH', 'VfWccxwz2yoc8rKC5gAhGpYdoXrXL4aPi71tdx62a66emiLknDJF'),
+            AddressKeyPair('TpL34VoDGHAjRrmPt41nCRq81NqGbKchAB', 'VhJAwDN22VgCsRRg1BNAHTKD4Nq82amCRqkpL9HmR5Q7qYe3Crd7'),
     ]
 
     def get_deterministic_priv_key(self):
@@ -197,7 +205,7 @@ class TestNode():
         raise AssertionError(self._node_msg(msg))
 
     def __del__(self):
-        # Ensure that we don't leave any blackmored processes lying around after
+        # Ensure that we don't leave any kotiad processes lying around after
         # the test ends
         if self.process and self.cleanup_on_exit:
             # Should only happen on test failure
@@ -231,7 +239,7 @@ class TestNode():
 
         self.use_v2transport = "-v2transport=1" in extra_args or (self.default_to_v2 and "-v2transport=0" not in extra_args)
 
-        # Add a new stdout and stderr file each time blackmored is started
+        # Add a new stdout and stderr file each time kotiad is started
         if stderr is None:
             stderr = tempfile.NamedTemporaryFile(dir=self.stderr_dir, delete=False)
         if stdout is None:
@@ -243,7 +251,7 @@ class TestNode():
             cwd = self.cwd
 
         # Delete any existing cookie file -- if such a file exists (eg due to
-        # unclean shutdown), it will get overwritten anyway by blackmored, and
+        # unclean shutdown), it will get overwritten anyway by kotiad, and
         # potentially interfere with our attempt to authenticate
         delete_cookie_file(self.datadir_path, self.chain)
 
@@ -255,13 +263,13 @@ class TestNode():
         self.process = subprocess.Popen(self.args + extra_args, env=subp_env, stdout=stdout, stderr=stderr, cwd=cwd, **kwargs)
 
         self.running = True
-        self.log.debug("blackmored started, waiting for RPC to come up")
+        self.log.debug("kotiad started, waiting for RPC to come up")
 
         if self.start_perf:
             self._start_perf()
 
     def wait_for_rpc_connection(self, *, wait_for_import=True):
-        """Sets up an RPC connection to the blackmored process. Returns False if unable to connect."""
+        """Sets up an RPC connection to the kotiad process. Returns False if unable to connect."""
         # Poll at a rate of four times per second
         poll_per_s = 4
         for _ in range(poll_per_s * self.rpc_timeout):
@@ -272,7 +280,7 @@ class TestNode():
                 str_error += "************************\n" if str_error else ''
 
                 raise FailedToStartError(self._node_msg(
-                    f'blackmored exited with status {self.process.returncode} during initialization. {str_error}'))
+                    f'kotiad exited with status {self.process.returncode} during initialization. {str_error}'))
             try:
                 rpc = get_rpc_proxy(
                     rpc_url(self.datadir_path, self.index, self.chain, self.rpchost),
@@ -304,6 +312,11 @@ class TestNode():
                     # overhead is trivial, and the added guarantees are worth
                     # the minimal performance cost.
                 self.log.debug("RPC successfully started")
+                self.clock_rpc = get_rpc_proxy(
+                    rpc_url(self.datadir_path, self.index, self.chain, self.rpchost),
+                    self.index,
+                    timeout=self.rpc_timeout // 2,
+                )
                 if self.use_cli:
                     return
                 self.rpc = rpc
@@ -326,11 +339,11 @@ class TestNode():
                     pass  # Port not yet open?
                 else:
                     raise  # unknown OS error
-            except ValueError as e:  # cookie file not found and no rpcuser or rpcpassword; blackmored is still starting
+            except ValueError as e:  # cookie file not found and no rpcuser or rpcpassword; kotiad is still starting
                 if "No RPC credentials" not in str(e):
                     raise
             time.sleep(1.0 / poll_per_s)
-        self._raise_assertion_error("Unable to connect to blackmored after {}s".format(self.rpc_timeout))
+        self._raise_assertion_error("Unable to connect to kotiad after {}s".format(self.rpc_timeout))
 
     def wait_for_cookie_credentials(self):
         """Ensures auth cookie credentials can be read, e.g. for testing CLI with -rpcwait before RPC connection is up."""
@@ -342,7 +355,7 @@ class TestNode():
                 get_auth_cookie(self.datadir_path, self.chain)
                 self.log.debug("Cookie credentials successfully retrieved")
                 return
-            except ValueError:  # cookie file not found and no rpcuser or rpcpassword; blackmored is still starting
+            except ValueError:  # cookie file not found and no rpcuser or rpcpassword; kotiad is still starting
                 pass            # so we continue polling until RPC credentials are retrieved
             time.sleep(1.0 / poll_per_s)
         self._raise_assertion_error("Unable to retrieve cookie credentials after {}s".format(self.rpc_timeout))
@@ -372,13 +385,20 @@ class TestNode():
             self.mocktime = timestamp
         return self.__getattr__('setmocktime')(timestamp)
 
+    def set_framework_time(self, timestamp):
+        """Set the clock of the node, but remember that it is not the test that wants it"""
+        with self.clock_lock:
+            return self.clock_rpc.setmocktime(timestamp)
+
     def get_wallet_rpc(self, wallet_name):
         if self.use_cli:
-            return RPCOverloadWrapper(self.cli("-rpcwallet={}".format(wallet_name)), True, self.descriptors)
+            wallet = RPCOverloadWrapper(self.cli("-rpcwallet={}".format(wallet_name)), True, self.descriptors)
         else:
             assert self.rpc_connected and self.rpc, self._node_msg("RPC not connected")
             wallet_path = "wallet/{}".format(urllib.parse.quote(wallet_name))
-            return RPCOverloadWrapper(self.rpc / wallet_path, descriptors=self.descriptors)
+            wallet = RPCOverloadWrapper(self.rpc / wallet_path, descriptors=self.descriptors)
+        wallet._test_node = self
+        return wallet
 
     def version_is_at_least(self, ver):
         return self.version is None or self.version >= ver
@@ -434,6 +454,7 @@ class TestNode():
         self.process = None
         self.rpc_connected = False
         self.rpc = None
+        self.clock_rpc = None
         self.log.debug("Node stopped")
         return True
 
@@ -610,7 +631,7 @@ class TestNode():
 
         if not test_success('readelf -S {} | grep .debug_str'.format(shlex.quote(self.binary))):
             self.log.warning(
-                "perf output won't be very useful without debug symbols compiled into blackmored")
+                "perf output won't be very useful without debug symbols compiled into kotiad")
 
         output_path = tempfile.NamedTemporaryFile(
             dir=self.datadir_path,
@@ -651,18 +672,18 @@ class TestNode():
     def assert_start_raises_init_error(self, extra_args=None, expected_msg=None, match=ErrorMatch.FULL_TEXT, *args, **kwargs):
         """Attempt to start the node and expect it to raise an error.
 
-        extra_args: extra arguments to pass through to blackmored
-        expected_msg: regex that stderr should match when blackmored fails
+        extra_args: extra arguments to pass through to kotiad
+        expected_msg: regex that stderr should match when kotiad fails
 
-        Will throw if blackmored starts without an error.
-        Will throw if an expected_msg is provided and it does not match blackmored's stdout."""
+        Will throw if kotiad starts without an error.
+        Will throw if an expected_msg is provided and it does not match kotiad's stdout."""
         assert not self.running
         with tempfile.NamedTemporaryFile(dir=self.stderr_dir, delete=False) as log_stderr, \
              tempfile.NamedTemporaryFile(dir=self.stdout_dir, delete=False) as log_stdout:
             try:
                 self.start(extra_args, stdout=log_stdout, stderr=log_stderr, *args, **kwargs)
                 ret = self.process.wait(timeout=self.rpc_timeout)
-                self.log.debug(self._node_msg(f'blackmored exited with status {ret} during initialization'))
+                self.log.debug(self._node_msg(f'kotiad exited with status {ret} during initialization'))
                 assert ret != 0  # Exit code must indicate failure
                 self.running = False
                 self.process = None
@@ -686,7 +707,7 @@ class TestNode():
                 self.process.kill()
                 self.running = False
                 self.process = None
-                assert_msg = f'blackmored should have exited within {self.rpc_timeout}s '
+                assert_msg = f'kotiad should have exited within {self.rpc_timeout}s '
                 if expected_msg is None:
                     assert_msg += "with an error"
                 else:
@@ -932,10 +953,10 @@ class RPCOverloadWrapper():
     def createwallet_passthrough(self, *args, **kwargs):
         return self.__getattr__("createwallet")(*args, **kwargs)
 
-    def createwallet(self, wallet_name, disable_private_keys=None, blank=None, passphrase='', avoid_reuse=None, descriptors=None, load_on_startup=None, external_signer=None):
+    def createwallet(self, wallet_name, disable_private_keys=None, blank=None, passphrase='', avoid_reuse=None, descriptors=None, load_on_startup=None, external_signer=None, mnemonic=None):
         if descriptors is None:
             descriptors = self.descriptors
-        return self.__getattr__('createwallet')(wallet_name, disable_private_keys, blank, passphrase, avoid_reuse, descriptors, load_on_startup, external_signer)
+        return self.__getattr__('createwallet')(wallet_name, disable_private_keys, blank, passphrase, avoid_reuse, descriptors, load_on_startup, external_signer, mnemonic)
 
     def importprivkey(self, privkey, label=None, rescan=None):
         wallet_info = self.getwalletinfo()

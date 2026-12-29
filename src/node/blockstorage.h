@@ -334,9 +334,6 @@ public:
 
     //! Returns last CBlockIndex* from the auto selected checkpoint
     const CBlockIndex* AutoSelectSyncCheckpoint(const CBlockIndex *pindexBest) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
-
-    //! Check against automatically selected checkpoint
-    bool CheckSyncCheckpoint(int nHeight, const CBlockIndex *pindexBest) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
     
     //! Check if all blocks in the [upper_block, lower_block] range have data available.
     //! The caller is responsible for ensuring that lower_block is an ancestor of upper_block

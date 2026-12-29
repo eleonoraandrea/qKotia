@@ -90,6 +90,19 @@ bool MutableTransactionSignatureCreator::CreateSchnorrSig(const SigningProvider&
     return true;
 }
 
+bool MutableTransactionSignatureCreator::CreatePQSig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const
+{
+    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0);
+
+    CPQKey key;
+    if (!provider.GetPQKey(keyid, key)) return false;
+
+    // Signing without known amount does not work in witness scripts.
+    if (sigversion == SigVersion::WITNESS_V0 && !MoneyRange(amount)) return false;
+
+    return key.Sign(SignatureHash(scriptCode, m_txto, nIn, SIGHASH_ALL, amount, sigversion, m_txdata), sig);
+}
+
 static bool GetCScript(const SigningProvider& provider, const SignatureData& sigdata, const CScriptID& scriptid, CScript& script)
 {
     if (provider.GetCScript(scriptid, script)) {
@@ -430,6 +443,19 @@ static bool SignStep(const SigningProvider& provider, const BaseSignatureCreator
         ret.push_back(ToByteVector(pubkey));
         return true;
     }
+    case TxoutType::PQKEYHASH: {
+        const CPQKeyID keyid{uint160{vSolutions[0]}};
+        std::vector<unsigned char> pubkey;
+        if (!provider.GetPQPubKey(keyid, pubkey)) return false;
+        if (!creator.CreatePQSig(provider, sig, keyid, scriptPubKey, sigversion)) return false;
+        // Neither of them fits into one stack element
+        for (const auto& data : {pubkey, sig}) {
+            for (size_t pos = 0; pos < data.size(); pos += MAX_SCRIPT_ELEMENT_SIZE) {
+                ret.emplace_back(data.begin() + pos, data.begin() + std::min<size_t>(pos + MAX_SCRIPT_ELEMENT_SIZE, data.size()));
+            }
+        }
+        return true;
+    }
     case TxoutType::SCRIPTHASH: {
         uint160 h160{vSolutions[0]};
         if (GetCScript(provider, sigdata, CScriptID{h160}, scriptRet)) {
@@ -754,6 +780,7 @@ public:
     DummySignatureChecker() = default;
     bool CheckECDSASignature(const std::vector<unsigned char>& sig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override { return sig.size() != 0; }
     bool CheckSchnorrSignature(Span<const unsigned char> sig, Span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const override { return sig.size() != 0; }
+    bool CheckPQSignature(const std::vector<unsigned char>& sig, const std::vector<unsigned char>& pubkey, const CScript& scriptCode, SigVersion sigversion) const override { return sig.size() != 0; }
     bool CheckLockTime(const CScriptNum& nLockTime) const override { return true; }
     bool CheckSequence(const CScriptNum& nSequence) const override { return true; }
 };
@@ -789,6 +816,11 @@ public:
         sig.assign(64, '\000');
         return true;
     }
+    bool CreatePQSig(const SigningProvider& provider, std::vector<unsigned char>& sig, const CPQKeyID& keyid, const CScript& scriptCode, SigVersion sigversion) const override
+    {
+        sig.assign(MLDSA44_SIGNATURE_SIZE, '\000');
+        return true;
+    }
 };
 
 }
@@ -818,10 +850,6 @@ bool IsSegWitOutput(const SigningProvider& provider, const CScript& script)
 bool SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, const std::map<COutPoint, Coin>& coins, int nHashType, std::map<int, bilingual_str>& input_errors)
 {
     bool fHashSingle = ((nHashType & ~SIGHASH_ANYONECANPAY) == SIGHASH_SINGLE);
-	
-	// we don't need nTime anymore
-    if (static_cast<int32_t>(mtx.version) >= 2)
-        mtx.nTime = 0;
 
     // Use CTransaction for the constant parts of the
     // transaction to avoid rehashing.

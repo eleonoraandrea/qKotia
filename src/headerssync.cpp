@@ -19,9 +19,9 @@ constexpr size_t HEADER_COMMITMENT_PERIOD{617};
 //! received and validated against commitments.
 constexpr size_t REDOWNLOAD_BUFFER_SIZE{10885}; // 10885/617 = ~17.6 commitments
 
-// Our memory analysis assumes 48 + 4 bytes for a CompressedHeader (so we should
+// Our memory analysis assumes 48 bytes for a CompressedHeader (so we should
 // re-calculate parameters if we compress further)
-static_assert(sizeof(CompressedHeader) == 52);
+static_assert(sizeof(CompressedHeader) == 48);
 
 HeadersSyncState::HeadersSyncState(NodeId id, const Consensus::Params& consensus_params,
         const CBlockIndex* chain_start, const arith_uint256& minimum_required_work) :

@@ -1,90 +1,97 @@
-Blackcoin More
-=====================================
-[![build and push docker images](https://github.com/CoinBlack/blackcoin-more/actions/workflows/build_push_docker_images.yml/badge.svg?branch=v28.x)](https://github.com/CoinBlack/blackcoin-more/actions/workflows/build_push_docker_images.yml)
+# Kotia Cash (KOT)
 
-https://blackcoinmore.org
+**Kotia Cash** is a hybrid **PoW (scrypt) + PoS** blockchain. This repository
+has the node (`kotiad`), its command line client (`kotia-cli`), a tool for
+wallet files (`kotia-wallet`) and the wallet with a window (`kotia-qt`).
 
-What is Blackcoin?
-----------------
+The source code is based on [Blackcoin More](https://github.com/CoinBlack/blackcoin-more)
+28.4.2, which is [Bitcoin Core](https://github.com/bitcoin/bitcoin) 28.4 with
+proof of stake. The rules of the Kotia chain are those of qKotia 2.0.27, which
+was based on Bitcoin Core 0.13.2/0.14.
 
-Blackcoin is a decentralised digital currency with near-instant transaction speeds and negligible transaction fees built upon Proof of Stake 3.2 (PoSV3, BPoS) as introduced by the Blackcoin development team.
+## The chain
 
-What is Blackcoin More?
-----------------
+| | |
+|---|---|
+| **Consensus** | Scrypt up to block 1,000,000, then proof of stake only until the time of the chain reaches `2027-01-01 00:01 UTC`, then scrypt and proof of stake |
+| **Rewards** | mined block: 100 KOT (block 1: 100,000 KOT) · staked block: 20 KOT |
+| **Block time** | target of 2 minutes for each kind of block |
+| **Staking** | coins need 20 confirmations |
+| **Ports** | P2P `46174` · RPC `46173` (testnet `56174`/`56173`, regtest `35714`/`18332`) |
+| **Addresses** | Base58, starting with `K`, and Q addresses, starting with `Q`. The format `kotia:q…` is understood as well. |
+| **Keys** | WIF with prefix 173 · BIP32 with xprv/xpub |
+| **Genesis** | `000008e4586479cd9dc5832b262414a60f152381e371cf7940ffe9f5aa4b80a0` |
 
-Blackcoin More is the name of open source software which enables use of the Blackcoin protocol.
-It connects to the Blackcoin peer-to-peer network to download and fully
-validate blocks and transactions. It also includes a wallet and graphical user
-interface, which can be optionally built.
+### Q addresses
 
-For more information, as well as an immediately usable, binary version of
-the Blackcoin More software, see https://blackcoinmore.org.
+Q addresses belong to ML-DSA-44 keys, a signature scheme that is meant to
+withstand quantum computers. The rule for them (`OP_NOP4`) is active since the
+first block. Use `getnewpqaddress` or the *Receive* page to create one.
 
-License
--------
+- Every node, wallet, pool and service must run a version that knows the rule.
+- OpenSSL **3.5 or later** with ML-DSA-44 is needed. The program tests it at
+  every start and stops if it does not work.
+- A signature with its key has about 3,800 bytes. One payment can spend at
+  most 26 Q coins.
+- Q addresses need a legacy wallet (Berkeley DB). They can be used for staking.
 
-Blackcoin More is released under the terms of the MIT license. See [COPYING](COPYING) for more
-information or see https://opensource.org/licenses/MIT.
+### Wallets
 
-Development Process
--------------------
+- A new wallet can be made from **12 words** (BIP39). The words restore all
+  keys, those of Q addresses included. Wallets without words work as before.
+- Files of older versions (`wallet.dat`) can be used as they are. Make a
+  backup before the first start of a new version.
+- `backupwallet` saves everything. `dumpwallet` and `dumpprivkey` do not
+  export the keys of Q addresses.
+- Descriptor wallets (SQLite) are available for normal addresses.
 
-The `master` branch is regularly built (see `doc/build-*.md` for instructions) and tested. [Tags](https://github.com/CoinBlack/blackcoin-more/tags) are created
-regularly to indicate new official, stable release versions of Blackcoin More.
+## Update from qKotia 2.0.27 or older
 
-The contribution workflow is described in [CONTRIBUTING.md](CONTRIBUTING.md)
-and useful hints for developers can be found in [doc/developer-notes.md](doc/developer-notes.md).
+The index of the blocks has another format. Start the new version **once** with
+`-reindex`; the window offers it by itself. The blocks on disk are kept, nothing
+is downloaded again.
 
-The best place to get started is to join Blackcoin Discord: https://discord.blackcoin.nl
+Not included at the moment: the CoinJoin page, stealth addresses and accounts.
 
-Testing
--------
+## Building
 
-Testing and code review might be the bottleneck for development. Please help out by testing
-other people's pull requests, and remember this is a security-critical project where any mistake might cost people
-lots of money.
+```bash
+./autogen.sh
+./configure
+make -j$(nproc)
+```
 
-### Automated Testing
+You need a compiler for C++20, Boost, libevent, **OpenSSL 3.5 or later**,
+Berkeley DB (legacy wallets), SQLite (descriptor wallets) and Qt 5 for the
+window. Some options: `--without-gui` (no window), `--disable-wallet`,
+`--disable-tests`, `--disable-bench`.
 
-Developers are strongly encouraged to write [unit tests](src/test/README.md) for new code, and to
-submit new unit tests for old code. Unit tests can be compiled and run
-(assuming they weren't disabled in configure) with: `make check`.
+`--with-incompatible-bdb` is for every version of Berkeley DB other than 5.3,
+which is the version of qKotia 2.0.27. Wallet files can become unreadable for
+programs that were built with an older version of Berkeley DB, so make a backup
+first.
 
-There are also [regression and integration tests](test), written
-in Python.
-These tests can be run (if the [test dependencies](test) are installed) with: `test/functional/test_runner.py`
+The recipes in `depends/` do not have OpenSSL yet. They can not be used for
+release builds before it is added and verified.
 
-GitHub Actions workflows build release binaries for Linux, Windows, and macOS as well as multi-arch Docker images on a regular schedule and via manual workflow dispatch.
+See [doc/build-unix.md](doc/build-unix.md),
+[doc/build-osx.md](doc/build-osx.md) and
+[doc/build-windows.md](doc/build-windows.md) for more.
 
-### Manual Quality Assurance (QA) Testing
+## Tests
 
-Changes should be tested by somebody other than the developer who wrote the
-code. This is especially important for large or high-risk changes. It is useful
-to add a test plan to the pull request description if testing the changes is
-not straightforward.
+```bash
+make check                                  # unit tests
+test/functional/test_runner.py              # tests with running nodes
+test/functional/wallet_staking.py --legacy-wallet
+```
 
-Translations
-------------
+See [src/test/README.md](src/test/README.md) and [test/README.md](test/README.md).
+Changes should come with tests, and somebody else than the author should try
+them. This is software for money: a mistake can cost people a lot of it.
 
-Changes to translations as well as new translations can be submitted to
-[Blackcoin More's Transifex page](https://www.transifex.com/BlackcoinQT/BlackcoinMore/).
+## License
 
-Translations might be periodically pulled from Transifex and merged into the git repository. See the
-[translation process](doc/translation_process.md) for details on how this works.
-
-Branches
--------
-
-### develop
-The develop branch is typically used by developers as the main branch for integrating new features and changes into the codebase.
-Pull requests should always be made to this branch (except for critical fixes), and might possibly break the code.
-The develop branch is considered an unstable branch, as it is constantly updated with new code, and it may contain bugs or unfinished features. It is not guaranteed to work properly on any system.
-
-### master
-The `master` branch tracks the latest stable release branch.
-
-### 26.x
-The release branch for Blackcoin More 26.x. It is intended to contain stable and functional code that has been thoroughly tested and reviewed.
-
-### 28.x
-The release branch for Blackcoin More 28.x. It is intended to contain stable and functional code that has been thoroughly tested and reviewed.
+kotia is released under the terms of the MIT license, see [COPYING](COPYING).
+Derived from Bitcoin Core and Blackcoin More, with parts from Peercoin,
+NovaCoin and Qtum (all MIT).

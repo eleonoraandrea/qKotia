@@ -20,7 +20,7 @@ using util::Join;
  * for both bitcoind and bitcoin-qt, to make it harder for attackers to
  * target servers or GUI users specifically.
  */
-const std::string CLIENT_NAME("Blackcoin More");
+const std::string CLIENT_NAME("kotia");
 
 
 #ifdef HAVE_BUILD_INFO
@@ -52,7 +52,7 @@ const std::string CLIENT_NAME("Blackcoin More");
 
 static std::string FormatVersion(int nVersion)
 {
-    return strprintf("%d.%d.%d", nVersion / 10000, (nVersion / 100) % 100, nVersion % 100);
+    return strprintf("%d.%d.%d", nVersion / 1000000, (nVersion / 10000) % 100, (nVersion / 100) % 100);
 }
 
 std::string FormatFullVersion()
@@ -86,19 +86,22 @@ std::string CopyrightHolders(const std::string& strPrefix)
     std::string strCopyrightHolders =
         strPrefix + "The Bitcoin Core developers" +
         "\n" + strPrefix + "The Blackcoin developers" +
-        "\n" + strPrefix + "The Blackcoin More developers";
+        "\n" + strPrefix + "The Blackcoin More developers" +
+        "\n" + strPrefix + "The Kotia developers";
     return strCopyrightHolders;
 }
 
 std::string LicenseInfo()
 {
-    const std::string URL_SOURCE_CODE = "<https://github.com/CoinBlack/blackcoin-more>";
+    const std::string URL_SOURCE_CODE = "<https://github.com/eleonoraandrea/qKotia>";
 
     return strprintf(_("Copyright (C) 2009-%i The Bitcoin Core Developers").translated, COPYRIGHT_YEAR) +
            "\n" +
            strprintf(_("Copyright (C) 2014-%i The Blackcoin Developers").translated, 2018) +
            "\n" +
            strprintf(_("Copyright (C) 2018-%i The Blackcoin More Developers").translated, COPYRIGHT_YEAR) +
+           "\n" +
+           strprintf(_("Copyright (C) 2021-%i The Kotia Developers").translated, COPYRIGHT_YEAR) +
            "\n" +
            "\n" +
            strprintf(_("Please contribute if you find %s useful. "

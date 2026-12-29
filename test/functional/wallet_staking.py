@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The Kotia developers
+# Distributed under the MIT software license, see the accompanying
+# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+"""Stake with the coins of classic addresses and of Q addresses."""
+
+from decimal import Decimal
+import time
+
+from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import (
+    assert_equal,
+    assert_raises_rpc_error,
+)
+
+PASSPHRASE = "a passphrase"
+# The time of a staked block is a multiple of this
+WINDOW = 16
+# Coins need as many confirmations to stake
+MATURITY = 10
+REWARD = 20
+
+
+class WalletStakingTest(BitcoinTestFramework):
+    def add_options(self, parser):
+        # Only the legacy wallet can have Q addresses
+        self.add_wallet_options(parser, descriptors=False)
+
+    def set_test_params(self):
+        self.setup_clean_chain = True
+        self.num_nodes = 2
+        self.noban_tx_relay = True
+        self.extra_args = [["-staking=1"], []]
+
+    def skip_test_if_missing_module(self):
+        self.skip_if_no_wallet()
+
+    def set_clocks(self, seconds=0):
+        """Go to the next time behind the last block at which a block can be staked, but at least some seconds further"""
+        tip = max(node.getblockheader(node.getbestblockhash())["time"] for node in self.nodes)
+        self.now = ((max(tip, self.now) + seconds) // WINDOW + 1) * WINDOW
+        for node in self.nodes:
+            node.setmocktime(self.now)
+
+    def mine(self, blocks, sync_fun=None):
+        self.set_clocks(blocks + 2)
+        hashes = self.generate(self.nodes[1], blocks, sync_fun=sync_fun)
+        self.set_clocks()
+        return hashes
+
+    def try_to_stake(self, seconds):
+        """Let the wallet look for a stake at the next possible time"""
+        height = self.staker.getblockcount()
+        self.set_clocks()
+        assert_equal(self.staker.staking(True), {"staking": True})
+        end = time.time() + seconds
+        while self.staker.getblockcount() == height and time.time() < end:
+            time.sleep(0.05)
+        assert_equal(self.staker.staking(False), {"staking": False})
+        return self.staker.getblockcount() - height
+
+    def stake(self):
+        """Let the wallet stake one block. Not every coin stakes at every time."""
+        for _ in range(100):
+            blocks = self.try_to_stake(2)
+            if blocks:
+                break
+        # The clocks stand still, so there is not more than one
+        assert_equal(blocks, 1)
+        block = self.staker.getblock(self.staker.getbestblockhash(), 2)
+        assert_equal(block["flags"], "proof-of-stake")
+        assert_equal(block["time"], self.now)
+        return block
+
+    def check_no_stake(self):
+        for _ in range(5):
+            assert_equal(self.try_to_stake(0.5), 0)
+
+    def check_coinstake(self, block, fees=0):
+        """All coins of a stake have the same address and stay there"""
+        # The other node agrees
+        self.sync_blocks()
+        coinstake = block["tx"][1]
+        assert_equal(block["tx"][0]["vout"][0]["value"], 0)
+        coins = [self.staker.gettransaction(txid=txin["txid"], verbose=True)["decoded"]["vout"][txin["vout"]] for txin in coinstake["vin"]]
+        scripts = {coin["scriptPubKey"]["hex"] for coin in coins}
+        assert_equal(len(scripts), 1)
+        script = scripts.pop()
+        assert_equal(sum(txout["value"] for txout in coinstake["vout"]) - sum(coin["value"] for coin in coins), REWARD + fees)
+
+        outputs = coinstake["vout"]
+        assert_equal(outputs[0]["scriptPubKey"]["hex"], "")
+        block_key = outputs[1]["scriptPubKey"]["hex"]
+        if script == self.q_script:
+            # The key of the block signature: a compressed public key behind OP_RETURN, a new one for every block
+            assert_equal(outputs[1]["value"], 0)
+            assert_equal((block_key[:4], len(block_key)), ("6a21", 70))
+            assert block_key not in self.block_keys
+            self.block_keys.add(block_key)
+            assert len(outputs) >= 3
+            for txout in outputs[2:]:
+                assert_equal(txout["scriptPubKey"]["hex"], script)
+            assert all(len(txin["scriptSig"]["hex"]) > 7000 for txin in coinstake["vin"])
+        else:
+            # A classic address gets its coins back with the public key in the output
+            assert_equal((block_key[:2], block_key[-2:], len(block_key)), ("21", "ac", 70))
+            assert outputs[1]["value"] > 0
+            for txout in outputs[1:]:
+                assert_equal(txout["scriptPubKey"]["hex"], block_key)
+        return ("q" if script == self.q_script else "classic", len(coins))
+
+    def run_test(self):
+        self.staker = self.nodes[0]
+        self.other = self.nodes[1]
+        self.now = int(time.time()) // WINDOW * WINDOW
+        self.block_keys = set()
+        assert_equal(self.staker.staking(), {"staking": True})
+        assert_equal(self.staker.staking(False), {"staking": False})
+        assert_equal(self.other.staking(True), {"staking": False, "error": "Staking is disabled for this node"})
+
+        self.test_addresses()
+        self.test_reserve()
+        self.test_encrypted_wallet()
+        self.test_spend_stake()
+        self.test_orphaned_stake()
+
+    def test_addresses(self):
+        self.q_address = self.staker.getnewpqaddress("stake")
+        self.q_script = self.staker.getaddressinfo(self.q_address)["scriptPubKey"]
+        self.mine(MATURITY + 1)
+        for _ in range(12):
+            self.other.sendtoaddress(self.q_address, 100)
+        self.other.sendtoaddress(self.staker.getnewaddress(), 100)
+        self.sync_mempools()
+        self.mine(MATURITY - 1)
+        assert_equal(self.staker.getbalance(), 1300)
+        assert_equal(self.staker.getstakinginfo()["weight"], 0)
+
+        self.log.info("Coins stake once they have ten confirmations")
+        self.check_no_stake()
+        self.mine(1)
+        info = self.staker.getstakinginfo()
+        assert_equal((info["enabled"], info["staking"], info["weight"]), (False, False, 1300 * 100000000))
+
+        self.log.info("Q coins and classic coins stake, but not together. Small coins are combined, ten at a time")
+        stakes = sorted(self.check_coinstake(self.stake()) for _ in range(3))
+        assert_equal(stakes, [("classic", 1), ("q", 2), ("q", 10)])
+        # All coins wait for new confirmations
+        self.check_no_stake()
+        assert_equal(self.staker.getbalances()["mine"]["trusted"], 0)
+        assert_equal(self.staker.getbalances()["mine"]["stake"], 1300 + 3 * REWARD)
+        self.mine(MATURITY)
+        assert_equal(self.staker.getbalance(), 1300 + 3 * REWARD)
+
+    def test_reserve(self):
+        self.log.info("Reserved coins do not stake")
+        assert_equal(self.staker.reservebalance(True, 2000), {"reserve": True, "amount": 2000})
+        self.check_no_stake()
+        assert_equal(self.staker.reservebalance(False), {"reserve": False, "amount": 0})
+
+        self.log.info("A big stake is divided in two coins")
+        self.other.sendtoaddress(self.q_address, 1500)
+        self.sync_mempools()
+        self.mine(MATURITY)
+        self.staker.lockunspent(False, [{"txid": coin["txid"], "vout": coin["vout"]} for coin in self.staker.listunspent() if coin["amount"] != 1500])
+        block = self.stake()
+        assert_equal(self.check_coinstake(block), ("q", 1))
+        assert_equal([txout["value"] for txout in block["tx"][1]["vout"]], [0, 0, 760, 760])
+        self.staker.lockunspent(True)
+        self.mine(MATURITY)
+
+    def test_encrypted_wallet(self):
+        self.log.info("An encrypted wallet stakes when it has its passphrase")
+        balance = self.staker.getbalance()
+        self.staker.encryptwallet(PASSPHRASE)
+        self.check_no_stake()
+        self.staker.walletpassphrase(PASSPHRASE, 1000000, True)
+        assert_equal(self.staker.getwalletinfo()["unlocked_staking_only"], True)
+        assert_raises_rpc_error(-13, "unlocked for staking only", self.staker.sendtoaddress, self.other.getnewaddress(), 1)
+        stakes = {self.check_coinstake(self.stake())[0] for _ in range(4)}
+        assert_equal(stakes, {"classic", "q"})
+        self.staker.walletlock()
+        self.mine(MATURITY)
+        assert_equal(self.staker.getbalance(), balance + 4 * REWARD)
+
+    def test_spend_stake(self):
+        self.log.info("Staked Q coins can be spent, the fee goes to the next stake")
+        self.staker.walletpassphrase(PASSPHRASE, 1000000)
+        coin = next(coin for coin in self.staker.listunspent(MATURITY) if coin["scriptPubKey"] == self.q_script)
+        assert_equal(coin["address"], self.q_address)
+        address = self.other.getnewaddress()
+        fee = Decimal("0.01")
+        tx = self.staker.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], {address: 50, self.q_address: coin["amount"] - 50 - fee})
+        tx = self.staker.signrawtransactionwithwallet(tx)
+        assert_equal(tx["complete"], True)
+        self.staker.sendrawtransaction(tx["hex"])
+        self.sync_mempools()
+        block = self.stake()
+        assert_equal(len(block["tx"]), 3)
+        self.check_coinstake(block, fee)
+        assert_equal(self.other.getreceivedbyaddress(address), 50)
+
+        self.log.info("The fee of a mined block goes to its miner")
+        self.other.sendtoaddress(self.q_address, 100)
+        self.sync_mempools()
+        block = self.other.getblock(self.mine(1)[0], 2)
+        assert_equal(block["flags"], "proof-of-work")
+        assert_equal(block["tx"][0]["vout"][0]["value"], 100 + sum(tx.get("fee", 0) for tx in block["tx"][1:]))
+        assert block["tx"][0]["vout"][0]["value"] > 100
+        self.mine(MATURITY)
+
+    def test_orphaned_stake(self):
+        self.log.info("The coins of a stake come back when its block is replaced by others")
+        balances = self.staker.getbalances()["mine"]
+        assert_equal((balances["stake"], balances["untrusted_pending"]), (0, 0))
+        coins = sorted((coin["txid"], coin["vout"]) for coin in self.staker.listunspent())
+        height = self.staker.getblockcount()
+        self.disconnect_nodes(0, 1)
+        block = self.stake()
+        coinstake = block["tx"][1]
+        assert_equal(self.staker.gettransaction(coinstake["txid"])["confirmations"], 1)
+        assert self.staker.getbalances()["mine"]["stake"] > 0
+        # A payment that spends the stake right away
+        amount = coinstake["vout"][-1]["value"]
+        address = self.other.getnewaddress()
+        tx = self.staker.createrawtransaction([{"txid": coinstake["txid"], "vout": len(coinstake["vout"]) - 1}], {address: amount - Decimal("0.01")})
+        tx = self.staker.signrawtransactionwithwallet(tx)
+        assert_equal(tx["complete"], True)
+        txid = self.staker.sendrawtransaction(tx["hex"])
+        assert_equal(self.staker.getrawmempool(), [txid])
+
+        self.mine(2, sync_fun=self.no_op)
+        self.connect_nodes(0, 1)
+        self.sync_blocks()
+        assert_equal(self.staker.getblockcount(), height + 2)
+        assert_equal(self.staker.getblockheader(block["hash"])["confirmations"], -1)
+        assert_equal(self.staker.getrawmempool(), [])
+        self.staker.syncwithvalidationinterfacequeue()
+        assert_equal(self.staker.gettransaction(coinstake["txid"])["confirmations"], 0)
+        assert_equal(self.staker.getbalances()["mine"], balances)
+        assert_equal(sorted((coin["txid"], coin["vout"]) for coin in self.staker.listunspent()), coins)
+
+        self.log.info("They can stake again, also after a restart")
+        self.check_coinstake(self.stake())
+        self.restart_node(0, extra_args=self.extra_args[0] + [f"-mocktime={self.now}"])
+        self.connect_nodes(0, 1)
+        self.set_clocks()
+        self.staker.staking(False)
+        # Below zero once its coins are part of another stake
+        assert self.staker.gettransaction(coinstake["txid"])["confirmations"] <= 0
+        self.staker.walletpassphrase(PASSPHRASE, 1000000, True)
+        self.check_coinstake(self.stake())
+        self.mine(MATURITY)
+        assert_equal(self.staker.getbalance(), balances["trusted"] + 2 * REWARD)
+
+
+if __name__ == '__main__':
+    WalletStakingTest(__file__).main()

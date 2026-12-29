@@ -1,3 +1,17 @@
+The program is based on Bitcoin Core, and this is the list of Bitcoin Core. The rules of Kotia are different in these
+points:
+
+* BIP 68 and BIP 113 are not in force. A block may have a transaction before its relative lock time (`nSequence`) is over,
+  only the nodes do not relay it earlier. BIP 112 (`OP_CHECKSEQUENCEVERIFY`) is in force, but it does nothing else than to
+  compare a number in the script with one in the transaction. **A relative lock time, like `older(n)` in a descriptor, does
+  not protect coins.** An absolute one (BIP 65, `after(n)`) does. A lock time is compared with the time of the block, and not
+  with the median time of the blocks before it.
+* BIP 34, BIP 65, BIP 66 and the new rule for `OP_CHECKMULTISIG` of BIP 147 are in force since the first block.
+* SegWit (BIP 141, BIP 143, BIP 144) and Taproot (BIP 341, BIP 342, BIP 86) are not in force on any network. That is why there
+  are no compact blocks (BIP 152) either.
+* Nothing is voted on (BIP 9), a transaction is never replaced by another one with a higher fee (BIP 125), and there is no
+  testnet4 (BIP 94) and no signet (BIP 325).
+
 BIPs that are implemented by Bitcoin Core:
 
 * [`BIP 9`](https://github.com/bitcoin/bips/blob/master/bip-0009.mediawiki): The changes allowing multiple soft-forks to be deployed in parallel have been implemented since **v0.12.1**  ([PR #7575](https://github.com/bitcoin/bitcoin/pull/7575))

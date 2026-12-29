@@ -43,8 +43,10 @@ TestingSetup* g_setup;
 template <bool INVALID>
 void initialize_chain()
 {
-    const auto params{CreateChainParams(ArgsManager{}, ChainType::REGTEST)};
-    static const auto chain{CreateBlockChain(2 * Params().GetConsensus().nCoinbaseMaturity, *params)};
+    ArgsManager args;
+    args.ForceSetArg("-testlowdifficulty", "1"); // as in the setup below, otherwise it takes minutes to make the blocks
+    const auto params{CreateChainParams(args, ChainType::REGTEST)};
+    static const auto chain{CreateBlockChain(2 * params->GetConsensus().nCoinbaseMaturity, *params)};
     g_chain = &chain;
     static const auto setup{
         MakeNoLogFileContext<TestingSetup>(ChainType::REGTEST,

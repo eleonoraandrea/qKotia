@@ -27,7 +27,7 @@ CFeeRate GetMinimumFeeRate(const CWallet& wallet, const CCoinControl& coin_contr
     /* User control of how to calculate fee uses the following parameter precedence:
        1. coin_control.m_feerate
        2. m_pay_tx_fee (user-set member variable of wallet)
-       3. TX_FEE_PER_KB
+       3. the larger of the mempool minimum fee and TX_FEE_PER_KB
        The first parameter that is set is used.
     */
     CFeeRate feerate_needed;
@@ -38,6 +38,10 @@ CFeeRate GetMinimumFeeRate(const CWallet& wallet, const CCoinControl& coin_contr
     }
     else if (wallet.m_pay_tx_fee != CFeeRate(0)) { // 2. TODO: remove magic value of 0 for wallet member m_pay_tx_fee
         feerate_needed = wallet.m_pay_tx_fee;
+    }
+    else { // 3.
+        // Obey the mempool min fee, it rises while the mempool is full
+        feerate_needed = wallet.chain().mempoolMinFee();
     }
 
     // prevent user from paying a fee below the required fee rate

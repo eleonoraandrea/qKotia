@@ -141,15 +141,11 @@ static constexpr size_t DUMMY_NESTED_P2WPKH_INPUT_SIZE = 91;
 static const CAmount DEFAULT_MIN_STAKING_AMOUNT = 0.1 * COIN;
 //! -reservebalance default
 static const CAmount DEFAULT_RESERVE_BALANCE = 0;
-//! -donatetodevfund default
-static const unsigned int DEFAULT_DONATION_PERCENTAGE = 20;
-static const unsigned int MIN_DONATION_PERCENTAGE = 0;
-static const unsigned int MAX_DONATION_PERCENTAGE = 95;
 
 class CCoinControl;
 
 //! Default for -addresstype
-constexpr OutputType DEFAULT_ADDRESS_TYPE{OutputType::BECH32};
+constexpr OutputType DEFAULT_ADDRESS_TYPE{OutputType::LEGACY};
 
 static constexpr uint64_t KNOWN_WALLET_FLAGS =
         WALLET_FLAG_AVOID_REUSE
@@ -670,7 +666,6 @@ public:
     /** Sign the tx given the input coins and sighash. */
     bool SignTransaction(CMutableTransaction& tx, const std::map<COutPoint, Coin>& coins, int sighash, std::map<int, bilingual_str>& input_errors) const;
     SigningResult SignMessage(const std::string& message, const PKHash& pkhash, std::string& str_sig) const;
-    SigningResult SignBlockHash(const uint256 &hash, const PKHash& pkhash, std::vector<unsigned char>& vchSig) const;
 
     /**
      * Fills out a PSBT with information from the wallet. Fills in UTXOs if we have
@@ -747,7 +742,6 @@ public:
     std::atomic<int64_t> m_last_coin_stake_search_interval{0};
     CAmount m_min_staking_amount{DEFAULT_MIN_STAKING_AMOUNT};
     CAmount m_reserve_balance{DEFAULT_RESERVE_BALANCE};
-    unsigned int m_donation_percentage{DEFAULT_DONATION_PERCENTAGE};
     std::atomic<bool> m_enabled_staking{false};
     std::atomic<bool> m_stop_staking_thread{false};
     uint64_t GetStakeWeight() const;
@@ -795,6 +789,8 @@ public:
     void MarkDestinationsDirty(const std::set<CTxDestination>& destinations) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
 
     util::Result<CTxDestination> GetNewDestination(const OutputType type, const std::string label);
+    //! A new Q address. Only legacy wallets can hold its key.
+    util::Result<CTxDestination> GetNewPQDestination(const std::string& label);
     util::Result<CTxDestination> GetNewChangeDestination(const OutputType type);
 
     isminetype IsMine(const CTxDestination& dest) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
@@ -956,6 +952,9 @@ public:
     {
         LogPrintf(("%s " + std::string{fmt}).c_str(), GetDisplayName(), parameters...);
     };
+
+    /** Looks for the coins of a wallet restored from words in the whole block chain. The wallet has to be unlocked. */
+    bool ScanForMnemonic();
 
     /** Upgrade the wallet */
     bool UpgradeWallet(int version, bilingual_str& error);

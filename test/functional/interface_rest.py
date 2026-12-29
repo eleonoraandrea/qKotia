@@ -296,6 +296,7 @@ class RESTTest (BitcoinTestFramework):
         self.generate(self.nodes[1], 5)
         expected_filter = {
             'basic block filter index': {'synced': True, 'best_block_height': 208},
+            'txindex': {'synced': True, 'best_block_height': 208},
         }
         self.wait_until(lambda: self.nodes[0].getindexinfo() == expected_filter)
         json_obj = self.test_rest_request(f"/headers/{bb_hash}", query_params={"count": 5})
@@ -337,8 +338,8 @@ class RESTTest (BitcoinTestFramework):
         # Check that there are exactly 3 transactions in the TX memory pool before generating the block
         json_obj = self.test_rest_request("/mempool/info")
         assert_equal(json_obj['size'], 3)
-        # the size of the memory pool should be greater than 3x ~100 bytes
-        assert_greater_than(json_obj['bytes'], 300)
+        # the size of the memory pool should be greater than 3x ~80 bytes
+        assert_greater_than(json_obj['bytes'], 240)
 
         mempool_info = self.nodes[0].getmempoolinfo()
         # pop unstable unbroadcastcount before check

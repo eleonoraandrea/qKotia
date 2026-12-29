@@ -507,26 +507,30 @@ BOOST_AUTO_TEST_CASE(updatecoins_simulation_test)
 
 BOOST_AUTO_TEST_CASE(ccoins_serialization)
 {
-    // Good example
-    DataStream ss1{ParseHex("97f23c835800816115944e077fe7c803cfa57f29b36bf87c1d35")};
+    // Good example. The code holds 4 * height + 2 * coinstake + coinbase, and after it comes the time
+    DataStream ss1{ParseHex("b0e578" "85a9cee100" "835800816115944e077fe7c803cfa57f29b36bf87c1d35")};
     Coin cc1;
     ss1 >> cc1;
     BOOST_CHECK_EQUAL(cc1.fCoinBase, false);
+    BOOST_CHECK_EQUAL(cc1.fCoinStake, false);
+    BOOST_CHECK_EQUAL(cc1.nTime, 1700000000U);
     BOOST_CHECK_EQUAL(cc1.nHeight, 203998U);
     BOOST_CHECK_EQUAL(cc1.out.nValue, CAmount{60000000000});
     BOOST_CHECK_EQUAL(HexStr(cc1.out.scriptPubKey), HexStr(GetScriptForDestination(PKHash(uint160(ParseHex("816115944e077fe7c803cfa57f29b36bf87c1d35"))))));
 
     // Good example
-    DataStream ss2{ParseHex("8ddf77bbd123008c988f1a4a4de2161e0f50aac7f17e7f9555caa4")};
+    DataStream ss2{ParseHex("9cc06d" "85a9cee100" "bbd123008c988f1a4a4de2161e0f50aac7f17e7f9555caa4")};
     Coin cc2;
     ss2 >> cc2;
     BOOST_CHECK_EQUAL(cc2.fCoinBase, true);
+    BOOST_CHECK_EQUAL(cc2.fCoinStake, false);
+    BOOST_CHECK_EQUAL(cc2.nTime, 1700000000U);
     BOOST_CHECK_EQUAL(cc2.nHeight, 120891U);
     BOOST_CHECK_EQUAL(cc2.out.nValue, 110397);
     BOOST_CHECK_EQUAL(HexStr(cc2.out.scriptPubKey), HexStr(GetScriptForDestination(PKHash(uint160(ParseHex("8c988f1a4a4de2161e0f50aac7f17e7f9555caa4"))))));
 
     // Smallest possible example
-    DataStream ss3{ParseHex("000006")};
+    DataStream ss3{ParseHex("00000006")};
     Coin cc3;
     ss3 >> cc3;
     BOOST_CHECK_EQUAL(cc3.fCoinBase, false);
@@ -535,7 +539,7 @@ BOOST_AUTO_TEST_CASE(ccoins_serialization)
     BOOST_CHECK_EQUAL(cc3.out.scriptPubKey.size(), 0U);
 
     // scriptPubKey that ends beyond the end of the stream
-    DataStream ss4{ParseHex("000007")};
+    DataStream ss4{ParseHex("00000007")};
     try {
         Coin cc4;
         ss4 >> cc4;
@@ -548,7 +552,7 @@ BOOST_AUTO_TEST_CASE(ccoins_serialization)
     uint64_t x = 3000000000ULL;
     tmp << VARINT(x);
     BOOST_CHECK_EQUAL(HexStr(tmp), "8a95c0bb00");
-    DataStream ss5{ParseHex("00008a95c0bb00")};
+    DataStream ss5{ParseHex("0000008a95c0bb00")};
     try {
         Coin cc5;
         ss5 >> cc5;
@@ -1118,59 +1122,57 @@ BOOST_AUTO_TEST_CASE(coins_resource_is_used)
     PoolResourceTester::CheckAllDataAccountedFor(resource);
 }
 
-BOOST_AUTO_TEST_CASE(addcoins_v2_ntime_is_zero_restored)
+BOOST_AUTO_TEST_CASE(addcoins_keeps_the_time)
 {
-    // v2 transactions do not serialize nTime on the wire. Under the restored
-    // v262 behavior, AddCoins must store coin.nTime = tx.nTime directly,
-    // which is 0 for v2 transactions.
+    // Every transaction of Kotia has a time, and its coins have the same one
     CCoinsViewTest backend;
     CCoinsViewCache cache(&backend);
 
     CMutableTransaction tx2;
     tx2.version = 2;
-    tx2.nTime = 0; // as it would be after wire deserialization
+    tx2.nTime = 1700000000;
+    tx2.vout.emplace_back(0, CScript() << OP_TRUE);
     tx2.vout.emplace_back(0, CScript());
     AddCoins(cache, CTransaction(tx2), 100, false);
 
     Coin coin2;
     BOOST_CHECK(cache.GetCoin(COutPoint(tx2.GetHash(), 0), coin2));
-    BOOST_CHECK_EQUAL(coin2.nTime, 0u);
+    BOOST_CHECK_EQUAL(coin2.nTime, 1700000000U);
+    // Empty outputs are no coins
+    BOOST_CHECK(!cache.GetCoin(COutPoint(tx2.GetHash(), 1), coin2));
 }
 
-BOOST_AUTO_TEST_CASE(checktxinputs_v2_chained_in_same_block_restored)
+BOOST_AUTO_TEST_CASE(checktxinputs_coin_from_the_same_block)
 {
-    // Regression test for the restored v2 chained transaction validation.
-    // Since coin.nTime is 0 for v2 outputs, CheckTxInputs' time-warp/futuristic check
-    // (coin.nTime > nTimeTx) is always false, which naturally allows chained v2 txs
-    // to spend parent inputs inside the same block without being subject to wall-clock
-    // or blocktime mismatches.
-    CCoinsViewTest backend;
-    CCoinsViewCache cache(&backend);
+    // A transaction may spend a coin of its own block, but no coin that is younger than itself.
+    // That holds for every transaction version.
+    for (const uint32_t version : {1U, 2U}) {
+        CCoinsViewTest backend;
+        CCoinsViewCache cache(&backend);
 
-    // Simulate parent v2 tx. After AddCoins, its output coin.nTime will be 0.
-    CMutableTransaction mtx_parent;
-    mtx_parent.version = 2;
-    mtx_parent.nTime = 0;
-    mtx_parent.vout.emplace_back(100 * COIN, CScript() << OP_TRUE);
-    AddCoins(cache, CTransaction(mtx_parent), 100, false);
+        CMutableTransaction mtx_parent;
+        mtx_parent.version = version;
+        mtx_parent.nTime = 1700000000;
+        mtx_parent.vout.emplace_back(100 * COIN, CScript() << OP_TRUE);
+        AddCoins(cache, CTransaction(mtx_parent), 100, false);
 
-    Coin coin;
-    BOOST_CHECK(cache.GetCoin(COutPoint(mtx_parent.GetHash(), 0), coin));
-    BOOST_CHECK_EQUAL(coin.nTime, 0u);
+        Coin coin;
+        BOOST_CHECK(cache.GetCoin(COutPoint(mtx_parent.GetHash(), 0), coin));
+        BOOST_CHECK_EQUAL(coin.nTime, 1700000000U);
 
-    // Create child v2 transaction spending parent's output.
-    CMutableTransaction mtx_child;
-    mtx_child.version = 2;
-    mtx_child.nTime = 0;
-    mtx_child.vin.emplace_back(COutPoint(mtx_parent.GetHash(), 0));
-    mtx_child.vout.emplace_back(100 * COIN, CScript() << OP_TRUE);
-    CTransaction tx_child(mtx_child);
+        CMutableTransaction mtx_child;
+        mtx_child.version = version;
+        mtx_child.vin.emplace_back(COutPoint(mtx_parent.GetHash(), 0));
+        mtx_child.vout.emplace_back(100 * COIN, CScript() << OP_TRUE);
 
-    TxValidationState state;
-    CAmount txfee = 0;
-
-    // CheckTxInputs should succeed under all block heights / times.
-    BOOST_CHECK(Consensus::CheckTxInputs(tx_child, state, cache, 101, txfee));
+        TxValidationState state;
+        CAmount txfee = 0;
+        mtx_child.nTime = 1700000000;
+        BOOST_CHECK(Consensus::CheckTxInputs(CTransaction(mtx_child), state, cache, 100, txfee));
+        mtx_child.nTime = 1699999999;
+        BOOST_CHECK(!Consensus::CheckTxInputs(CTransaction(mtx_child), state, cache, 100, txfee));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-time-earlier-than-input");
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

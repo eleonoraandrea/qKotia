@@ -308,8 +308,7 @@ protected:
 
     mutable int64_t lastRollingFeeUpdate GUARDED_BY(cs){GetTime()};
     mutable bool blockSinceLastRollingFeeBump GUARDED_BY(cs){false};
-    // Blackcoin: no rolling fees
-    // mutable double rollingMinimumFeeRate GUARDED_BY(cs){0}; //!< minimum fee to get into the pool, decreases exponentially
+    mutable double rollingMinimumFeeRate GUARDED_BY(cs){0}; //!< minimum fee to get into the pool, decreases exponentially
     mutable Epoch m_epoch GUARDED_BY(cs){};
 
     // In-memory counter for external mempool tracking purposes.
@@ -321,10 +320,7 @@ protected:
 
     bool m_load_tried GUARDED_BY(cs){false};
 
-    /*
-    // Blackcoin
     CFeeRate GetMinFee(size_t sizelimit) const;
-    */
 
 public:
 
@@ -606,16 +602,13 @@ public:
 
     /** The minimum fee to get into the mempool, which may itself not be enough
      *  for larger-sized transactions.
-     *  The m_incremental_relay_feerate policy variable is used to bound the time it
+     *  DEFAULT_INCREMENTAL_RELAY_FEE is used to bound the time it
      *  takes the fee rate to go back down all the way to 0. When the feerate
      *  would otherwise be half of this, it is set to 0 instead.
      */
-    /*
-    // Blackcoin
     CFeeRate GetMinFee() const {
         return GetMinFee(m_opts.max_size_bytes);
     }
-    */
 
     /** Remove transactions from the mempool until its dynamic size is <= sizelimit.
       *  pvNoSpendsRemaining, if set, will be populated with the list of outpoints

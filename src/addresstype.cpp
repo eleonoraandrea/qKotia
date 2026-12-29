@@ -26,6 +26,13 @@ PKHash::PKHash(const CKeyID& pubkey_id) : BaseHash(pubkey_id) {}
 WitnessV0KeyHash::WitnessV0KeyHash(const CPubKey& pubkey) : BaseHash(pubkey.GetID()) {}
 WitnessV0KeyHash::WitnessV0KeyHash(const PKHash& pubkey_hash) : BaseHash{pubkey_hash} {}
 
+PQKeyHash::PQKeyHash(const CPQKeyID& key_id) : BaseHash(key_id) {}
+
+CPQKeyID ToPQKeyID(const PQKeyHash& key_hash)
+{
+    return CPQKeyID{uint160{key_hash}};
+}
+
 CKeyID ToKeyID(const PKHash& key_hash)
 {
     return CKeyID{uint160{key_hash}};
@@ -79,6 +86,10 @@ bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet)
     }
     case TxoutType::SCRIPTHASH: {
         addressRet = ScriptHash(uint160(vSolutions[0]));
+        return true;
+    }
+    case TxoutType::PQKEYHASH: {
+        addressRet = PQKeyHash(uint160(vSolutions[0]));
         return true;
     }
     case TxoutType::WITNESS_V0_KEYHASH: {
@@ -147,6 +158,11 @@ public:
         return CScript() << OP_HASH160 << ToByteVector(scriptID) << OP_EQUAL;
     }
 
+    CScript operator()(const PQKeyHash& id) const
+    {
+        return CScript() << ToByteVector(id) << OP_NOP4;
+    }
+
     CScript operator()(const WitnessV0KeyHash& id) const
     {
         return CScript() << OP_0 << ToByteVector(id);
@@ -175,6 +191,7 @@ public:
     bool operator()(const PubKeyDestination& dest) const { return false; }
     bool operator()(const PKHash& dest) const { return true; }
     bool operator()(const ScriptHash& dest) const { return true; }
+    bool operator()(const PQKeyHash& dest) const { return true; }
     bool operator()(const WitnessV0KeyHash& dest) const { return true; }
     bool operator()(const WitnessV0ScriptHash& dest) const { return true; }
     bool operator()(const WitnessV1Taproot& dest) const { return true; }

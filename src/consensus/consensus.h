@@ -18,6 +18,9 @@ static const int64_t MAX_BLOCK_SIGOPS_COST = 80000;
 
 static const int WITNESS_SCALE_FACTOR = 4;
 
+/** What spending a coin on a Q address counts as, in signature checks (network rule) */
+static constexpr int64_t PQ_SIGOP_COST = 100;
+
 static const size_t MIN_TRANSACTION_WEIGHT = WITNESS_SCALE_FACTOR * 60; // 60 is the lower bound for the size of a valid serialized CTransaction
 static const size_t MIN_SERIALIZABLE_TRANSACTION_WEIGHT = WITNESS_SCALE_FACTOR * 10; // 10 is the lower bound for the size of a serialized CTransaction
 

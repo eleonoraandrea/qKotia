@@ -1,13 +1,13 @@
-Building Blackcoin More with Visual Studio
+Building kotia with Visual Studio
 ==========================================
 
 Introduction
 ---------------------
-Visual Studio 2022 is minimum required to build Blackcoin More.
+Visual Studio 2022 is minimum required to build kotia.
 
 Solution and project files to build with `msbuild` or Visual Studio can be found in the `build_msvc` directory.
 
-To build Blackcoin More from the command-line, it is sufficient to only install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) component.
+To build kotia from the command-line, it is sufficient to only install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) component.
 
 The "Desktop development with C++" workload must be installed as well.
 
@@ -30,7 +30,7 @@ Add-Content -Path "vcpkg\triplets\x64-windows-static.cmake" -Value "set(VCPKG_BU
 
 Qt
 ---------------------
-To build Blackcoin More with the GUI, a static build of Qt is required.
+To build kotia with the GUI, a static build of Qt is required.
 
 1. Download a single ZIP archive of Qt source code from https://download.qt.io/archive/qt/ (e.g., [`qt-everywhere-opensource-src-5.15.11.zip`](https://download.qt.io/archive/qt/5.15/5.15.11/single/qt-everywhere-opensource-src-5.15.11.zip)), and expand it into a dedicated folder. The following instructions assume that this folder is `C:\dev\qt-source`.
 
@@ -48,7 +48,7 @@ nmake install
 
 One could speed up building with [`jom`](https://wiki.qt.io/Jom), a replacement for `nmake` which makes use of all CPU cores.
 
-To build Blackcoin More without Qt, unload or disable the `blackmore-qt`, `libblackmore_qt` and `test_blackmore-qt` projects.
+To build kotia without Qt, unload or disable the `kotia-qt`, `libkotia_qt` and `test_kotia-qt` projects.
 
 
 Building
@@ -64,19 +64,19 @@ python build_msvc\msvc-autogen.py
 3. To build from the command-line with the Visual Studio toolchain use:
 
 ```cmd
-msbuild build_msvc\blackcoin.sln -property:Configuration=Release -maxCpuCount -verbosity:minimal
+msbuild build_msvc\kotia.sln -property:Configuration=Release -maxCpuCount -verbosity:minimal
 ```
 
-Alternatively, open the `build_msvc/blackcoin.sln` file in Visual Studio.
+Alternatively, open the `build_msvc/kotia.sln` file in Visual Studio.
 
 Security
 ---------------------
-[Base address randomization](https://learn.microsoft.com/en-us/cpp/build/reference/dynamicbase-use-address-space-layout-randomization) is used to make Blackcoin More more secure. When building Blackcoin using the `build_msvc` process base address randomization can be disabled by editing `common.init.vcproj` to change `RandomizedBaseAddress` from `true` to `false` and then rebuilding the project.
+[Base address randomization](https://learn.microsoft.com/en-us/cpp/build/reference/dynamicbase-use-address-space-layout-randomization) is used to make kotia more secure. When building Kotia using the `build_msvc` process base address randomization can be disabled by editing `common.init.vcproj` to change `RandomizedBaseAddress` from `true` to `false` and then rebuilding the project.
 
-To check if `blackmored` has `RandomizedBaseAddress` enabled or disabled run
+To check if `kotiad` has `RandomizedBaseAddress` enabled or disabled run
 
 ```
-.\dumpbin.exe /headers src/blackmored.exe
+.\dumpbin.exe /headers src/kotiad.exe
 ```
 
 If is it enabled then in the output `Dynamic base` will be listed in the `DLL characteristics` under `OPTIONAL HEADER VALUES` as shown below

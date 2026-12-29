@@ -13,79 +13,38 @@
 
 BOOST_FIXTURE_TEST_SUITE(pow_tests, BasicTestingSetup)
 
-/* Test calculation of next difficulty target with no constraints applying */
-BOOST_AUTO_TEST_CASE(get_next_work)
+// Mined and staked blocks have a difficulty of their own. All values are from the main network.
+BOOST_AUTO_TEST_CASE(next_target)
 {
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    int64_t nLastRetargetTime = 1261130161; // Block #30240
-    CBlockIndex pindexLast;
-    pindexLast.nHeight = 32255;
-    pindexLast.nTime = 1395223285;  // Block #32255
-    pindexLast.nBits = 0x1d028699;
-
-    // Here (and below): expected_nbits is calculated in
-    // CalculateNextWorkRequired(); redoing the calculation here would be just
-    // reimplementing the same code that is written in pow.cpp. Rather than
-    // copy that code, we just hardcode the expected result.
-    unsigned int expected_nbits = 0x1e029263;
-    // Blackcoin
-    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus(), false), expected_nbits);
-    // BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
-}
-
-/* Test the constraint on the upper bound for next work */
-BOOST_AUTO_TEST_CASE(get_next_work_pow_limit)
-{
-    const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    int64_t nLastRetargetTime = 1231006505; // Block #0
-    CBlockIndex pindexLast;
-    pindexLast.nHeight = 2015;
-    pindexLast.nTime = 1393345424;  // Block #2015
-    pindexLast.nBits = 0x1c06a7a5;
-    unsigned int expected_nbits = 0x1d06559e;
-    // Blackcoin
-    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus(), false), expected_nbits);
-    // BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
-}
-
-/* Test the constraint on the lower bound for actual time taken */
-BOOST_AUTO_TEST_CASE(get_next_work_lower_limit_actual)
-{
-    const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    int64_t nLastRetargetTime = 1279008237; // Block #66528
-    CBlockIndex pindexLast;
-    pindexLast.nHeight = 68543;
-    pindexLast.nTime = 1397374088;  // Block #68543
-    pindexLast.nBits = 0x1d055260;
-    unsigned int expected_nbits = 0x1e0428e3;
-    // Blackcoin
-    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus(), false), expected_nbits);
-    /*
-    BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
-    // Test that reducing nbits further would not be a PermittedDifficultyTransition.
-    unsigned int invalid_nbits = expected_nbits-1;
-    BOOST_CHECK(!PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, invalid_nbits));
-    */
-}
-
-/* Test the constraint on the upper bound for actual time taken */
-BOOST_AUTO_TEST_CASE(get_next_work_upper_limit_actual)
-{
-    const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    int64_t nLastRetargetTime = 1263163443; // NOTE: Not an actual block time
-    CBlockIndex pindexLast;
-    pindexLast.nHeight = 46367;
-    pindexLast.nTime = 1396132439;  // Block #46367
-    pindexLast.nBits = 0x1d045f46;
-    unsigned int expected_nbits = 0x1e0fffff;
-    // Blackcoin
-    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus(), false), expected_nbits);
-    /*
-    BOOST_CHECK(PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, expected_nbits));
-    // Test that increasing nbits further would not be a PermittedDifficultyTransition.
-    unsigned int invalid_nbits = expected_nbits+1;
-    BOOST_CHECK(!PermittedDifficultyTransition(chainParams->GetConsensus(), pindexLast.nHeight+1, pindexLast.nBits, invalid_nbits));
-    */
+    const Consensus::Params& consensus{chainParams->GetConsensus()};
+    struct Example {
+        bool stake;
+        int64_t time_before_last;
+        uint32_t time_last;
+        uint32_t bits_last;
+        uint32_t bits_next;
+    };
+    for (const Example& example : std::vector<Example>{
+             {false, 1635960016, 1635960121, 0x1e0fffff, 0x1e0f5554}, // block 3
+             {false, 1635960121, 1635960310, 0x1e0f5554, 0x1e0fffff}, // block 4, at the limit
+             {false, 1635966456, 1635966470, 0x1e0fffff, 0x1e0b49f3}, // block 10
+             {false, 1717185554, 1717185555, 0x1c0660e8, 0x1c044523}, // block 999999, the last one mined
+             {true, 1717185616, 1717185632, 0x1a04ddc7, 0x1a0375e2},  // block 1000001
+             {true, 1798273488, 1798273584, 0x1a0398d2, 0x1a035b6e},  // block 1566053
+         }) {
+        CBlockIndex last;
+        last.nTime = example.time_last;
+        last.nBits = example.bits_last;
+        BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&last, example.time_before_last, consensus, example.stake), example.bits_next);
+    }
+    // More than ten times the usual distance counts as ten times
+    CBlockIndex last;
+    last.nTime = 1798273584;
+    last.nBits = 0x1a035b6e;
+    const unsigned int longest{CalculateNextTargetRequired(&last, last.nTime - 1200, consensus, true)};
+    BOOST_CHECK_EQUAL(CalculateNextTargetRequired(&last, last.nTime - 100000, consensus, true), longest);
+    BOOST_CHECK(CalculateNextTargetRequired(&last, last.nTime - 1199, consensus, true) != longest);
 }
 
 BOOST_AUTO_TEST_CASE(CheckProofOfWork_test_negative_target)
@@ -181,8 +140,7 @@ void sanity_check_chainparams(const ArgsManager& args, ChainType chain_type)
     pow_compact.SetCompact(chainParams->GenesisBlock().nBits, &neg, &over);
     BOOST_CHECK(!neg && pow_compact != 0);
     BOOST_CHECK(!over);
-    // Blackcoin
-    // BOOST_CHECK(UintToArith256(consensus.powLimit) >= pow_compact);
+    BOOST_CHECK(UintToArith256(consensus.powLimit) >= pow_compact);
 
     // check max target * 4*nPowTargetTimespan doesn't overflow -- see pow.cpp:CalculateNextWorkRequired()
     if (!consensus.fPowNoRetargeting) {
@@ -205,16 +163,6 @@ BOOST_AUTO_TEST_CASE(ChainParams_REGTEST_sanity)
 BOOST_AUTO_TEST_CASE(ChainParams_TESTNET_sanity)
 {
     sanity_check_chainparams(*m_node.args, ChainType::TESTNET);
-}
-
-BOOST_AUTO_TEST_CASE(ChainParams_TESTNET4_sanity)
-{
-    sanity_check_chainparams(*m_node.args, ChainType::TESTNET4);
-}
-
-BOOST_AUTO_TEST_CASE(ChainParams_SIGNET_sanity)
-{
-    sanity_check_chainparams(*m_node.args, ChainType::SIGNET);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

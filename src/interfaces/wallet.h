@@ -101,6 +101,15 @@ public:
     // Get a new address.
     virtual util::Result<CTxDestination> getNewDestination(const OutputType type, const std::string& label) = 0;
 
+    //! Get a new Q address.
+    virtual util::Result<CTxDestination> getNewPQDestination(const std::string& label) = 0;
+
+    //! Return whether the wallet can have Q addresses.
+    virtual bool canHavePQAddresses() = 0;
+
+    //! Return whether words can restore the wallet.
+    virtual bool hasMnemonic() = 0;
+
     //! Get public key.
     virtual bool getPubKey(const CScript& script, const CKeyID& address, CPubKey& pub_key) = 0;
 
@@ -258,9 +267,6 @@ public:
     // Remove wallet.
     virtual void remove() = 0;
 
-    //! Get donation percentage
-    virtual unsigned int getDonationPercentage() = 0;
-
     //! Try get the stake weight
     virtual bool tryGetStakeWeight(uint64_t& nWeight) = 0;
 
@@ -331,6 +337,11 @@ class WalletLoader : public ChainClient
 public:
     //! Create new wallet.
     virtual util::Result<std::unique_ptr<Wallet>> createWallet(const std::string& name, const SecureString& passphrase, uint64_t wallet_creation_flags, std::vector<bilingual_str>& warnings) = 0;
+
+    //! Create new wallet whose keys all come from words (see wallet/mnemonic.h).
+    //! @param[in] entropy  entropy of the words
+    //! @param[in] restore  the words were used before: look for their coins in the block chain
+    virtual util::Result<std::unique_ptr<Wallet>> createMnemonicWallet(const std::string& name, const SecureString& passphrase, const std::vector<unsigned char, secure_allocator<unsigned char>>& entropy, bool restore, std::vector<bilingual_str>& warnings) = 0;
 
     //! Load existing wallet.
     virtual util::Result<std::unique_ptr<Wallet>> loadWallet(const std::string& name, std::vector<bilingual_str>& warnings) = 0;

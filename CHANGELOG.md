@@ -1,5 +1,21 @@
 # Changelog
 
+This file starts with the changes of Kotia. The entries of Blackcoin More, on
+which it is based, follow below.
+
+## Kotia, new base
+- Based on Blackcoin More 28.4.2 (Bitcoin Core 28.4) instead of Bitcoin Core 0.13.2/0.14. The rules of the chain are
+  those of qKotia 2.0.27.
+- The index of the blocks has another format. Start once with `-reindex` after the update; the blocks on disk are kept.
+- New wallets can be made from 12 words (BIP39), which also restore the keys of Q addresses.
+- Coins on Q addresses can be used for staking.
+- A payment is never older than the coins it spends, even if the clock of the computer is slow.
+- Wallets with Q addresses use Berkeley DB 5.3 like qKotia 2.0.27, so that both can open the same file.
+- Addresses are written in Base58. `kotia:q...` and `kotia:p...` are still understood.
+- Not included: CoinJoin, stealth addresses, accounts and the commands that belong to them.
+
+# Changelog of Blackcoin More
+
 ## v28.4.2 (2026-12-20)
 - **Checkpoints & chain data:**
   - Updated hardened Protocol V3.2 checkpoints, `defaultAssumeValid`, `nMinimumChainWork`, and `chainTxData` on mainnet (`6132000`) and testnet (`3056000`), and enforced hardened checkpoints in `AcceptBlockHeader()` so peers on pre-V3.2 forks are disconnected and discouraged immediately during header sync

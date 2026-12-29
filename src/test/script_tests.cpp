@@ -1625,6 +1625,7 @@ BOOST_AUTO_TEST_CASE(bip341_keypath_test_vectors)
 
     for (const auto& vec : vectors.getValues()) {
         auto txhex = ParseHex(vec["given"]["rawUnsignedTx"].get_str());
+        txhex.insert(txhex.begin() + 4, 4, 0); // Kotia: every transaction has a time behind the version
         CMutableTransaction tx;
         SpanReader{txhex} >> TX_WITH_WITNESS(tx);
         std::vector<CTxOut> utxos;

@@ -8,9 +8,14 @@
 #include <crypto/ripemd160.h>
 #include <crypto/sha1.h>
 #include <crypto/sha256.h>
+#include <hash.h>
+#include <pqkey.h>
 #include <pubkey.h>
 #include <script/script.h>
 #include <uint256.h>
+
+#include <algorithm>
+#include <array>
 
 typedef std::vector<unsigned char> valtype;
 
@@ -222,7 +227,7 @@ bool CheckSignatureEncoding(const std::vector<unsigned char> &vchSig, unsigned i
 }
 
 bool static CheckPubKeyEncoding(const valtype &vchPubKey, unsigned int flags, const SigVersion &sigversion, ScriptError* serror) {
-    if ((flags & SCRIPT_VERIFY_STRICTENC) != 0 && !IsCompressedOrUncompressedPubKey(vchPubKey)) {
+    if ((flags & (SCRIPT_VERIFY_STRICTENC | SCRIPT_VERIFY_DERKEY)) != 0 && !IsCompressedOrUncompressedPubKey(vchPubKey)) {
         return set_error(serror, SCRIPT_ERR_PUBKEYTYPE);
     }
     // Only compressed keys are accepted in segwit
@@ -598,7 +603,57 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     break;
                 }
 
-                case OP_NOP1: case OP_NOP4: case OP_NOP5:
+                case OP_NOP4:
+                {
+                    if (!(flags & SCRIPT_VERIFY_CHECKPQ)) {
+                        // not enabled; treat as a NOP4
+                        if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_NOPS)
+                            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_NOPS);
+                        break;
+                    }
+
+                    // (key1 key2 key3 sig1 .. sig5 hash -- bool)
+                    // The public key and the signature are longer than a stack element may
+                    // be, so they come in pieces. These sizes are part of the rule, and so
+                    // is that nothing else is on the stack.
+                    static constexpr std::array<size_t, 3> KEY_PARTS{520, 520, 272};
+                    static constexpr std::array<size_t, 5> SIG_PARTS{520, 520, 520, 520, 340};
+                    if (stack.size() != KEY_PARTS.size() + SIG_PARTS.size() + 1)
+                        return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                    const valtype& commitment = stacktop(-1);
+                    if (commitment.size() != CHash160::OUTPUT_SIZE)
+                        return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+
+                    valtype pubkey;
+                    pubkey.reserve(MLDSA44_PUBLIC_KEY_SIZE);
+                    for (size_t i = 0; i < KEY_PARTS.size(); ++i) {
+                        const valtype& part = stack.at(i);
+                        if (part.size() != KEY_PARTS[i])
+                            return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                        pubkey.insert(pubkey.end(), part.begin(), part.end());
+                    }
+                    valtype signature;
+                    signature.reserve(MLDSA44_SIGNATURE_SIZE);
+                    for (size_t i = 0; i < SIG_PARTS.size(); ++i) {
+                        const valtype& part = stack.at(KEY_PARTS.size() + i);
+                        if (part.size() != SIG_PARTS[i])
+                            return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                        signature.insert(signature.end(), part.begin(), part.end());
+                    }
+
+                    const uint160 hash{Hash160(pubkey)};
+                    bool fSuccess = std::equal(hash.begin(), hash.end(), commitment.begin());
+                    if (fSuccess) {
+                        // As in OP_CHECKSIG: from the last OP_CODESEPARATOR to the end of the script
+                        const CScript scriptCode(pbegincodehash, pend);
+                        fSuccess = checker.CheckPQSignature(signature, pubkey, scriptCode, sigversion);
+                    }
+                    stack.clear();
+                    stack.push_back(fSuccess ? vchTrue : vchFalse);
+                }
+                break;
+
+                case OP_NOP1: case OP_NOP5:
                 case OP_NOP6: case OP_NOP7: case OP_NOP8: case OP_NOP9: case OP_NOP10:
                 {
                     if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_NOPS)
@@ -1330,11 +1385,8 @@ public:
     void Serialize(S &s) const {
         // Serialize version
         ::Serialize(s, txTo.version);
-        // Use signed comparison to match legacy int32_t sighash serialization (26.2 compatibility)
-        if (static_cast<int32_t>(txTo.version) < 2) {
-            // Serialize nTime
-            ::Serialize(s, txTo.nTime);
-        }
+        // Serialize nTime
+        ::Serialize(s, txTo.nTime);
         // Serialize vin
         unsigned int nInputs = fAnyoneCanPay ? 1 : txTo.vin.size();
         ::WriteCompactSize(s, nInputs);
@@ -1607,11 +1659,8 @@ uint256 SignatureHash(const CScript& scriptCode, const T& txTo, unsigned int nIn
         HashWriter ss{};
         // Version
         ss << txTo.version;
-        // Use signed comparison to match legacy int32_t sighash serialization (26.2 compatibility)
-        if (static_cast<int32_t>(txTo.version) < 2) {
-            // nTime
-            ss << txTo.nTime;
-        }
+        // nTime
+        ss << txTo.nTime;
         // Input prevouts/nSequence (none/all, depending on flags)
         ss << hashPrevouts;
         ss << hashSequence;
@@ -1712,6 +1761,13 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(Span<const uns
     }
     if (!VerifySchnorrSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG);
     return true;
+}
+
+template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckPQSignature(const std::vector<unsigned char>& sig, const std::vector<unsigned char>& pubkey, const CScript& scriptCode, SigVersion sigversion) const
+{
+    const uint256 sighash = SignatureHash(scriptCode, *txTo, nIn, SIGHASH_ALL, amount, sigversion, this->txdata);
+    return VerifyMLDSA44(pubkey, sighash, sig);
 }
 
 template <class T>

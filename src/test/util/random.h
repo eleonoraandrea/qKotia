@@ -52,9 +52,10 @@ static inline bool InsecureRandBool()
     return g_insecure_rand_ctx.randbool();
 }
 
+/** At most as much as all coins together. MAX_MONEY is far more in Kotia, and CompressAmount() has no room for that. */
 static inline CAmount InsecureRandMoneyAmount()
 {
-    return static_cast<CAmount>(InsecureRandRange(static_cast<uint64_t>(MAX_MONEY) + 1));
+    return static_cast<CAmount>(InsecureRandRange(100'000'000 * COIN + 1));
 }
 
 #endif // BITCOIN_TEST_UTIL_RANDOM_H

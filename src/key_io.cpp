@@ -6,6 +6,7 @@
 
 #include <base58.h>
 #include <bech32.h>
+#include <cashaddr.h>
 #include <script/interpreter.h>
 #include <script/solver.h>
 #include <tinyformat.h>
@@ -37,6 +38,13 @@ public:
     std::string operator()(const ScriptHash& id) const
     {
         std::vector<unsigned char> data = m_params.Base58Prefix(CChainParams::SCRIPT_ADDRESS);
+        data.insert(data.end(), id.begin(), id.end());
+        return EncodeBase58Check(data);
+    }
+
+    std::string operator()(const PQKeyHash& id) const
+    {
+        std::vector<unsigned char> data = m_params.Base58Prefix(CChainParams::PQ_ADDRESS);
         data.insert(data.end(), id.begin(), id.end());
         return EncodeBase58Check(data);
     }
@@ -91,12 +99,22 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
     uint160 hash;
     error_str = "";
 
+    // Kotia: another spelling of P2PKH and P2SH addresses
+    if (const auto cash{cashaddr::Decode(str, params.CashAddrPrefix())}) {
+        if (cash->is_script) return ScriptHash(cash->hash);
+        return PKHash(cash->hash);
+    }
+    if (cashaddr::HasPrefix(str, params.CashAddrPrefix())) {
+        error_str = strprintf("Invalid length, character or checksum of the address after \"%s:\"", params.CashAddrPrefix());
+        return CNoDestination();
+    }
+
     // Note this will be false if it is a valid Bech32 address for a different network
     bool is_bech32 = (ToLower(str.substr(0, params.Bech32HRP().size())) == params.Bech32HRP());
 
-    // Blackcoin: mainnet Base58 prefixes (25 / 85) can produce valid P2PKH/P2SH
-    // addresses starting with [bB]L[kK], colliding case-insensitively with the
-    // "blk" Bech32 HRP (CoinBlack/blackcoin-more#55). Let a valid Base58Check
+    // Kotia: P2PKH addresses (46) can start with "Kot" or "KoT", and P2SH addresses of
+    // the testnet (65) with "TKot" or "TKoT", which is the Bech32 HRP in another case
+    // (compare CoinBlack/blackcoin-more#55). Let a valid Base58Check
     // address take precedence (matching Qtum); valid Bech32/Bech32m addresses
     // cannot pass DecodeBase58Check(..., 21).
     const bool is_valid_base58 = DecodeBase58Check(str, data, 21);
@@ -119,6 +137,12 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
         if (data.size() == hash.size() + script_prefix.size() && std::equal(script_prefix.begin(), script_prefix.end(), data.begin())) {
             std::copy(data.begin() + script_prefix.size(), data.end(), hash.begin());
             return ScriptHash(hash);
+        }
+        // Q addresses, the hash of an ML-DSA-44 public key
+        const std::vector<unsigned char>& pq_prefix = params.Base58Prefix(CChainParams::PQ_ADDRESS);
+        if (data.size() == hash.size() + pq_prefix.size() && std::equal(pq_prefix.begin(), pq_prefix.end(), data.begin())) {
+            std::copy(data.begin() + pq_prefix.size(), data.end(), hash.begin());
+            return PQKeyHash(hash);
         }
 
         // If the prefix of data matches either the script or pubkey prefix, the length must have been wrong
@@ -153,7 +177,15 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
             error_str = strprintf("Invalid or unsupported prefix for Segwit (Bech32) address (expected %s, got %s).", params.Bech32HRP(), dec.hrp);
             return CNoDestination();
         }
+        if (!params.GetConsensus().HasSegwit()) {
+            error_str = "SegWit (Bech32) addresses are not in use on this chain. Anyone could take coins sent to them.";
+            return CNoDestination();
+        }
         int version = dec.data[0]; // The first 5 bit symbol is the witness version (0-16)
+        if (version == 1 && !params.GetConsensus().HasTaproot()) {
+            error_str = "Taproot (Bech32m) addresses are not in use on this chain. Anyone could take coins sent to them.";
+            return CNoDestination();
+        }
         if (version == 0 && dec.encoding != bech32::Encoding::BECH32) {
             error_str = "Version 0 witness address must use Bech32 checksum";
             return CNoDestination();

@@ -10,6 +10,28 @@
 #include <primitives/block.h>
 #include <uint256.h>
 
+bool IsScryptReactivationEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params)
+{
+    return pindexPrev && pindexPrev->nHeight >= params.nLastPOWBlock &&
+           params.nScryptReactivationTime > 0 &&
+           pindexPrev->GetMedianTimeOfLastBlocks() >= params.nScryptReactivationTime;
+}
+
+bool IsProofOfWorkAllowed(const CBlockIndex* pindexPrev, const Consensus::Params& params)
+{
+    return pindexPrev && (pindexPrev->nHeight < params.nLastPOWBlock ||
+                          IsScryptReactivationEnabled(pindexPrev, params));
+}
+
+HeaderProof GetHeaderProof(const CBlockHeader& header, const CBlockIndex* pindexPrev, const Consensus::Params& params)
+{
+    if (!pindexPrev || pindexPrev->nHeight < params.nLastPOWBlock) return HeaderProof::UNKNOWN;
+    if (IsScryptReactivationEnabled(pindexPrev, params) && (header.nVersion & SCRYPT_POW_VERSION_BIT)) {
+        return HeaderProof::WORK;
+    }
+    return HeaderProof::STAKE;
+}
+
 static arith_uint256 GetTargetLimit(int64_t nTime, const Consensus::Params& params, bool fProofOfStake)
 {
     uint256 nLimit;
@@ -40,13 +62,6 @@ unsigned int GetNextTargetRequired(const CBlockIndex* pindexLast, const Consensu
     const CBlockIndex* pindexPrevPrev = GetLastBlockIndex(pindexPrev->pprev, fProofOfStake);
     if (pindexPrevPrev->pprev == nullptr)
         return nTargetLimit; // second block
-
-    // Mindiff for regtest
-    if (Params().GetChainType() == ChainType::REGTEST) {
-        arith_uint256 lowDiff;
-        lowDiff.SetCompact(0x207fffff);
-        return lowDiff.GetCompact();
-    }
 
     return CalculateNextTargetRequired(pindexPrev, pindexPrevPrev->GetBlockTime(), params, fProofOfStake);
 }
@@ -85,41 +100,21 @@ unsigned int CalculateNextTargetRequired(const CBlockIndex* pindexLast, int64_t 
     return bnNew.GetCompact();
 }
 
-// Check that on difficulty adjustments, the new difficulty does not increase
-// or decrease beyond the permitted limits.
+// Mined and staked blocks have their own difficulty, and most headers do not say which
+// of the two they are. So all that can be checked here is that the target is possible.
 bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits)
 {
-    if (params.fPoSNoRetargeting) return true;
-    // Skip mixed PoW/PoS eras (also skips testnet/signet/regtest where nLastPOWBlock == 0x7fffffff).
-    if (height <= static_cast<int64_t>(params.nLastPOWBlock) + 1) return true;
+    return IsPossibleTarget(new_nbits, params);
+}
 
-    bool fNegative{false}, fOverflow{false};
-    arith_uint256 old_target, new_target;
-    old_target.SetCompact(old_nbits, &fNegative, &fOverflow);
-    if (fNegative || fOverflow || old_target == 0) return false;
-    new_target.SetCompact(new_nbits, &fNegative, &fOverflow);
-    if (fNegative || fOverflow || new_target == 0) return false;
-
-    const arith_uint256 pos_limit = UintToArith256(params.posLimit);
-    arith_uint256 pos_limit_v2 = UintToArith256(params.posLimitV2);
-    pos_limit_v2.SetCompact(pos_limit_v2.GetCompact());
-    if (new_target > pos_limit) return false;
-
-    // Bound single-block difficulty increases during PRESYNC (blocks forged jumps like 0x03000001):
-    // - When old_target <= posLimitV2 (Protocol V2/V3), protocol rules guarantee new_target >= 14/16 * old_target (0.875).
-    // - When old_target > posLimitV2 (Protocol V1), allow pre-V1-fix drops (>= old_target / 8), and
-    //   gate the posLimitV2 clamp strictly to the single mainnet V1->V2 transition block (319002).
-    arith_uint256 min_target;
-    if (old_target <= pos_limit_v2) {
-        min_target = old_target - (old_target >> 2); // 0.75 * old_target (safe margin below 0.875)
-    } else if (height == 319002) {
-        // blackcoin: single historical mainnet V1->V2 transition block clamping down to posLimitV2
-        const arith_uint256 eighth = old_target >> 3;
-        min_target = eighth < pos_limit_v2 ? eighth : pos_limit_v2;
-    } else {
-        min_target = old_target >> 3;
-    }
-    return new_target >= min_target;
+bool IsPossibleTarget(unsigned int nBits, const Consensus::Params& params)
+{
+    bool fNegative;
+    bool fOverflow;
+    arith_uint256 bnTarget;
+    bnTarget.SetCompact(nBits, &fNegative, &fOverflow);
+    return !fNegative && !fOverflow && bnTarget != 0 &&
+           bnTarget <= std::max(UintToArith256(params.powLimit), UintToArith256(params.posLimit));
 }
 
 bool CheckProofOfWork(uint256 hash, unsigned int nBits, const Consensus::Params& params)

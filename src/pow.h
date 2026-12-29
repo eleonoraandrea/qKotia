@@ -14,23 +14,34 @@ class CBlockHeader;
 class CBlockIndex;
 class uint256;
 
+/** Marks a mined block in nVersion once mining is back after the proof-of-stake-only era. */
+static constexpr int32_t SCRYPT_POW_VERSION_BIT = 1 << 27;
+
+/** Whether mined blocks are allowed again on top of pindexPrev, after the proof-of-stake-only era. */
+bool IsScryptReactivationEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params);
+/** Whether the block on top of pindexPrev may be a mined one. */
+bool IsProofOfWorkAllowed(const CBlockIndex* pindexPrev, const Consensus::Params& params);
+
+/** What a header says about the proof of its block. */
+enum class HeaderProof {
+    UNKNOWN, //!< up to nLastPOWBlock only the transactions of a block tell
+    WORK,
+    STAKE,
+};
+HeaderProof GetHeaderProof(const CBlockHeader& header, const CBlockIndex* pindexPrev, const Consensus::Params& params);
+
 unsigned int GetNextTargetRequired(const CBlockIndex* pindexLast, const Consensus::Params&, bool fProofOfStake);
 unsigned int CalculateNextTargetRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params&, bool fProofOfStake);
 
 /** Check whether a block hash satisfies the proof-of-work requirement specified by nBits */
 bool CheckProofOfWork(uint256 hash, unsigned int nBits, const Consensus::Params&);
 
+/** Whether nBits is a target that some block of this chain can have. */
+bool IsPossibleTarget(unsigned int nBits, const Consensus::Params& params);
+
 /**
- * Return false if the proof-of-work requirement specified by new_nbits at a
- * given height is not possible, given the proof-of-work on the prior block as
- * specified by old_nbits.
- *
- * This function only checks that the new value is within a factor of 4 of the
- * old value for blocks at the difficulty adjustment interval, and otherwise
- * requires the values to be the same.
- *
- * Always returns true on networks where min difficulty blocks are allowed,
- * such as regtest/testnet.
+ * Return false if no block at this height can have the target new_nbits. A header does
+ * not say whether it follows a mined or a staked block, so old_nbits does not help.
  */
 bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits);
 

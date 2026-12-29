@@ -1,30 +1,30 @@
-Blackcoin More
+kotia
 =============
 
 Setup
 ---------------------
-Blackcoin More is the original Blackcoin client and it builds the backbone of the network. It downloads and, by default, stores the entire history of Blackcoin transactions, which requires a few hundred gigabytes of disk space. Depending on the speed of your computer and network connection, the synchronization process can take anywhere from a few hours to a day or more.
+kotia is the client of the Kotia network. It downloads, checks and stores the entire history of Kotia transactions, which needs about 2 GB of disk space (end of 2026). Depending on the speed of your computer and network connection, the first synchronization can take a few hours.
 
-To download Blackcoin More, visit [blackcoinmore.org](https://blackcoinmore.org).
+To download kotia, visit the [releases page](https://github.com/eleonoraandrea/qKotia/releases).
 
 Running
 ---------------------
-The following are some helpful notes on how to run Blackcoin More on your native platform.
+The following are some helpful notes on how to run kotia on your native platform.
 
 ### Unix
 
 Unpack the files into a directory and run:
 
-- `bin/blackmore-qt` (GUI) or
-- `bin/blackmored` (headless)
+- `bin/kotia-qt` (GUI) or
+- `bin/kotiad` (headless)
 
 ### Windows
 
-Unpack the files into a directory, and then run blackmore-qt.exe.
+Unpack the files into a directory, and then run kotia-qt.exe.
 
 ### macOS
 
-Drag Blackcoin More to your applications folder, and then run Blackcoin More.
+Drag kotia to your applications folder, and then run kotia.
 
 ### Need Help?
 

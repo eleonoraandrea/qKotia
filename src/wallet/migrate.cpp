@@ -503,7 +503,8 @@ public:
             s >> rec_hdr;
             to_jump += RecordHeader::SIZE;
 
-            if (rec_hdr.type != RecordType::KEYDATA) {
+            // The key of a Q address is so long that it is in pages of its own, then the data says where
+            if (rec_hdr.type != RecordType::KEYDATA && rec_hdr.type != RecordType::OVERFLOW_DATA) {
                 throw std::runtime_error("Unknown record type in internal page");
             }
             InternalRecord record(rec_hdr);

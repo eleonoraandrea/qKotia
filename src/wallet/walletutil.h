@@ -27,7 +27,11 @@ enum WalletFeature
 
     FEATURE_PRE_SPLIT_KEYPOOL = 169900, // Upgraded to HD SPLIT and can have a pre-split keypool
 
-    FEATURE_LATEST = FEATURE_PRE_SPLIT_KEYPOOL
+    FEATURE_MNEMONIC = 2002800, // All keys are derived from words after BIP39/BIP44
+
+    FEATURE_KOTIA_3 = 3000000, // Not for the 2.0 versions, which would store the seed of a wallet with HD chain split incompletely
+
+    FEATURE_LATEST = FEATURE_KOTIA_3
 };
 
 bool IsFeatureSupported(int wallet_version, int feature_version);

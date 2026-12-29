@@ -25,26 +25,16 @@
 
 using util::SplitString;
 
-void ReadSigNetArgs(const ArgsManager& args, CChainParams::SigNetOptions& options)
-{
-    if (args.IsArgSet("-signetseednode")) {
-        options.seeds.emplace(args.GetArgs("-signetseednode"));
-    }
-    if (args.IsArgSet("-signetchallenge")) {
-        const auto signet_challenge = args.GetArgs("-signetchallenge");
-        if (signet_challenge.size() != 1) {
-            throw std::runtime_error("-signetchallenge cannot be multiple values.");
-        }
-        const auto val{TryParseHex<uint8_t>(signet_challenge[0])};
-        if (!val) {
-            throw std::runtime_error(strprintf("-signetchallenge must be hex, not '%s'.", signet_challenge[0]));
-        }
-        options.challenge.emplace(*val);
-    }
-}
-
 void ReadRegTestArgs(const ArgsManager& args, CChainParams::RegTestOptions& options)
 {
+    options.low_difficulty = args.GetBoolArg("-testlowdifficulty", false);
+    if (const auto height{args.GetIntArg("-testlastpowblock")}) {
+        if (*height < 0 || *height > std::numeric_limits<int>::max()) {
+            throw std::runtime_error(strprintf("Invalid height value (%d) for -testlastpowblock.", *height));
+        }
+        options.last_pow_block = int(*height);
+    }
+
     for (const std::string& arg : args.GetArgs("-testactivationheight")) {
         const auto found{arg.find('@')};
         if (found == std::string::npos) {
@@ -117,11 +107,8 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, c
         return CChainParams::TestNet();
     case ChainType::TESTNET4:
         return CChainParams::TestNet4();
-    case ChainType::SIGNET: {
-        auto opts = CChainParams::SigNetOptions{};
-        ReadSigNetArgs(args, opts);
-        return CChainParams::SigNet(opts);
-    }
+    case ChainType::SIGNET:
+        return CChainParams::SigNet({});
     case ChainType::REGTEST: {
         auto opts = CChainParams::RegTestOptions{};
         ReadRegTestArgs(args, opts);
@@ -135,17 +122,4 @@ void SelectParams(const ChainType chain)
 {
     SelectBaseParams(chain);
     globalChainParams = CreateChainParams(gArgs, chain);
-}
-
-// Blackcoin: Donations to dev fund 
-std::string CChainParams::GetDevFundAddress() const
-{
-    return !vDevFundAddress.empty() ? vDevFundAddress[0] : "";
-}
-
-CScript CChainParams::GetDevRewardScript() const
-{
-    CTxDestination dest = DecodeDestination(GetDevFundAddress());
-    CScript scriptPubKey = GetScriptForDestination(dest);
-    return scriptPubKey;
 }

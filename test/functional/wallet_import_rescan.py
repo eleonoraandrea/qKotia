@@ -41,7 +41,7 @@ Data = enum.Enum("Data", "address pub priv")
 Rescan = enum.Enum("Rescan", "no yes late_timestamp")
 
 
-class Variant(collections.namedtuple("Variant", "call data address_type rescan prune")):
+class Variant(collections.namedtuple("Variant", "call data address_type rescan")):
     """Helper for importing one key and verifying scanned transactions."""
     def do_import(self, timestamp):
         """Call one key import RPC."""
@@ -128,21 +128,20 @@ class Variant(collections.namedtuple("Variant", "call data address_type rescan p
 
 
 # List of Variants for each way a key or address could be imported.
-IMPORT_VARIANTS = [Variant(*variants) for variants in itertools.product(Call, Data, AddressType, Rescan, (False, True))]
+IMPORT_VARIANTS = [Variant(*variants) for variants in itertools.product(Call, Data, AddressType, Rescan)]
 
-# List of nodes to import keys to. Half the nodes will have pruning disabled,
-# half will have it enabled. Different nodes will be used for imports that are
+# List of nodes to import keys to. Different nodes will be used for imports that are
 # expected to cause rescans, and imports that are not expected to cause
 # rescans, in order to prevent rescans during later imports picking up
 # transactions associated with earlier imports. This makes it easier to keep
 # track of expected balances and transactions.
-ImportNode = collections.namedtuple("ImportNode", "prune rescan")
-IMPORT_NODES = [ImportNode(*fields) for fields in itertools.product((False, True), repeat=2)]
+ImportNode = collections.namedtuple("ImportNode", "rescan")
+IMPORT_NODES = [ImportNode(rescan) for rescan in (False, True)]
 
 # Rescans start at the earliest block up to 2 hours before the key timestamp.
 TIMESTAMP_WINDOW = 2 * 60 * 60
 
-AMOUNT_DUST = 0.00000546
+AMOUNT_DUST = 0.00005460
 
 
 def get_rand_amount(min_amount=AMOUNT_DUST):
@@ -167,19 +166,9 @@ class ImportRescanTest(BitcoinTestFramework):
         self.skip_if_no_wallet()
 
     def setup_network(self):
-        self.extra_args = [[] for _ in range(self.num_nodes)]
-        for i, import_node in enumerate(IMPORT_NODES, 2):
-            if import_node.prune:
-                self.extra_args[i] += ["-prune=1"]
-
-        self.add_nodes(self.num_nodes, extra_args=self.extra_args)
-
-        # Import keys with pruning disabled
-        self.start_nodes(extra_args=[[]] * self.num_nodes)
-        self.import_deterministic_coinbase_privkeys()
-        self.stop_nodes()
-
+        self.add_nodes(self.num_nodes)
         self.start_nodes()
+        self.import_deterministic_coinbase_privkeys()
         for i in range(1, self.num_nodes):
             self.connect_nodes(i, 0)
 
@@ -228,7 +217,7 @@ class ImportRescanTest(BitcoinTestFramework):
         for variant in IMPORT_VARIANTS:
             self.log.info('Run import for variant {}'.format(variant))
             expect_rescan = variant.rescan == Rescan.yes
-            variant.node = self.nodes[2 + IMPORT_NODES.index(ImportNode(variant.prune, expect_rescan))]
+            variant.node = self.nodes[2 + IMPORT_NODES.index(ImportNode(expect_rescan))]
             variant.do_import(variant.timestamp)
             if expect_rescan:
                 variant.amount_received = variant.initial_amount
@@ -261,8 +250,8 @@ class ImportRescanTest(BitcoinTestFramework):
 
         self.log.info('Test that the mempool is rescanned as well if the rescan parameter is set to true')
 
-        # The late timestamp and pruned variants are not necessary when testing mempool rescan
-        mempool_variants = [variant for variant in IMPORT_VARIANTS if variant.rescan != Rescan.late_timestamp and not variant.prune]
+        # The late timestamp variants are not necessary when testing mempool rescan
+        mempool_variants = [variant for variant in IMPORT_VARIANTS if variant.rescan != Rescan.late_timestamp]
         # No further blocks are mined so the timestamp will stay the same
         timestamp = self.nodes[0].getblockheader(self.nodes[0].getbestblockhash())["time"]
 
@@ -321,7 +310,7 @@ class ImportRescanTest(BitcoinTestFramework):
         for variant in mempool_variants:
             self.log.info('Run import for mempool variant {}'.format(variant))
             expect_rescan = variant.rescan == Rescan.yes
-            variant.node = self.nodes[2 + IMPORT_NODES.index(ImportNode(variant.prune, expect_rescan))]
+            variant.node = self.nodes[2 + IMPORT_NODES.index(ImportNode(expect_rescan))]
             variant.do_import(variant.timestamp)
             if expect_rescan:
                 # Ensure both transactions were rescanned. This would raise a JSONRPCError if the

@@ -7,10 +7,12 @@
 
 #include <core_io.h>
 #include <key_io.h>
+#include <random.h>
 #include <rpc/server.h>
 #include <rpc/util.h>
 #include <util/translation.h>
 #include <wallet/context.h>
+#include <wallet/mnemonic.h>
 #include <wallet/receive.h>
 #include <wallet/rpc/wallet.h>
 #include <wallet/rpc/util.h>
@@ -61,7 +63,9 @@ static RPCHelpMan getwalletinfo()
                         {RPCResult::Type::NUM, "keypoolsize_hd_internal", /*optional=*/true, "how many new keys are pre-generated for internal use (used for change outputs, only appears if the wallet is using this feature, otherwise external keys are used)"},
                         {RPCResult::Type::NUM_TIME, "unlocked_until", /*optional=*/true, "the " + UNIX_EPOCH_TIME + " until which the wallet is unlocked for transfers, or 0 if the wallet is locked (only present for passphrase-encrypted wallets)"},
                         {RPCResult::Type::STR_AMOUNT, "paytxfee", "the transaction fee configuration, set in " + CURRENCY_UNIT + "/kvB"},
-                        {RPCResult::Type::STR_HEX, "hdseedid", /*optional=*/true, "the Hash160 of the HD seed (only present when HD is enabled)"},
+                        {RPCResult::Type::STR_HEX, "hdseedid", /*optional=*/true, "the Hash160 of the HD seed, or of the root key of the words (only present when HD is enabled)"},
+                        {RPCResult::Type::BOOL, "mnemonic", "whether words can restore this wallet, see dumpmnemonic"},
+                        {RPCResult::Type::BOOL, "mnemonic_scan_needed", /*optional=*/true, "true if payments may have been missed because the wallet was locked: unlock it once and then load it again (only present for wallets with words)"},
                         {RPCResult::Type::BOOL, "private_keys_enabled", "false if privatekeys are disabled for this wallet (enforced watch-only wallet)"},
                         {RPCResult::Type::BOOL, "unlocked_staking_only", /*optional=*/true, "true if wallet is unlocked for staking only"},
                         {RPCResult::Type::BOOL, "avoid_reuse", "whether this wallet tracks clean/dirty coins in terms of reuse"},
@@ -112,10 +116,14 @@ static RPCHelpMan getwalletinfo()
 
     LegacyScriptPubKeyMan* spk_man = pwallet->GetLegacyScriptPubKeyMan();
     if (spk_man) {
-        CKeyID seed_id = spk_man->GetHDChain().seed_id;
+        CKeyID seed_id = spk_man->HaveMnemonic() ? spk_man->GetMnemonicChain().masterKeyID : spk_man->GetHDChain().seed_id;
         if (!seed_id.IsNull()) {
             obj.pushKV("hdseedid", seed_id.GetHex());
         }
+    }
+    obj.pushKV("mnemonic", spk_man && spk_man->HaveMnemonic());
+    if (spk_man && spk_man->HaveMnemonic()) {
+        obj.pushKV("mnemonic_scan_needed", spk_man->MnemonicScanNeeded());
     }
 
     if (pwallet->CanSupportFeature(FEATURE_HD_SPLIT)) {
@@ -222,7 +230,7 @@ static RPCHelpMan loadwallet()
 {
     return RPCHelpMan{"loadwallet",
                 "\nLoads a wallet from a wallet file or directory."
-                "\nNote that all wallet command-line options used when starting blackmored will be"
+                "\nNote that all wallet command-line options used when starting kotiad will be"
                 "\napplied to the new wallet.\n",
                 {
                     {"filename", RPCArg::Type::STR, RPCArg::Optional::NO, "The wallet directory or .dat file."},
@@ -353,11 +361,11 @@ static RPCHelpMan createwallet()
             {"blank", RPCArg::Type::BOOL, RPCArg::Default{false}, "Create a blank wallet. A blank wallet has no keys or HD seed. One can be set using sethdseed."},
             {"passphrase", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Encrypt the wallet with this passphrase."},
             {"avoid_reuse", RPCArg::Type::BOOL, RPCArg::Default{false}, "Keep track of coin reuse, and treat dirty and clean coins differently with privacy considerations in mind."},
-            {"descriptors", RPCArg::Type::BOOL, RPCArg::Default{true}, "Create a native descriptor wallet. The wallet will use descriptors internally to handle address creation."
-                                                                       " Setting to \"false\" will create a legacy wallet; This is only possible with the -deprecatedrpc=create_bdb setting because, the legacy wallet type is being deprecated and"
-                                                                       " support for creating and opening legacy wallets will be removed in the future."},
+            {"descriptors", RPCArg::Type::BOOL, RPCArg::Default{false}, "Create a native descriptor wallet. The wallet will use descriptors internally to handle address creation."
+                                                                        " Such a wallet can neither have Q addresses nor words."},
             {"load_on_startup", RPCArg::Type::BOOL, RPCArg::Optional::OMITTED, "Save wallet name to persistent settings and load on startup. True to add wallet to startup list, false to remove, null to leave unchanged."},
             {"external_signer", RPCArg::Type::BOOL, RPCArg::Default{false}, "Use an external signer such as a hardware wallet. Requires -signer to be configured. Wallet creation will fail if keys cannot be fetched. Requires disable_private_keys and descriptors set to true."},
+            {"mnemonic", RPCArg::Type::BOOL, RPCArg::Default{false}, "Derive all keys from 12 new words, which can restore the wallet. Read them with dumpmnemonic and write them down: anyone who has them can take all coins."},
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "",
@@ -372,8 +380,8 @@ static RPCHelpMan createwallet()
         RPCExamples{
             HelpExampleCli("createwallet", "\"testwallet\"")
             + HelpExampleRpc("createwallet", "\"testwallet\"")
-            + HelpExampleCliNamed("createwallet", {{"wallet_name", "descriptors"}, {"avoid_reuse", true}, {"descriptors", true}, {"load_on_startup", true}})
-            + HelpExampleRpcNamed("createwallet", {{"wallet_name", "descriptors"}, {"avoid_reuse", true}, {"descriptors", true}, {"load_on_startup", true}})
+            + HelpExampleCliNamed("createwallet", {{"wallet_name", "words"}, {"mnemonic", true}, {"load_on_startup", true}})
+            + HelpExampleRpcNamed("createwallet", {{"wallet_name", "words"}, {"mnemonic", true}, {"load_on_startup", true}})
         },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
 {
@@ -405,11 +413,6 @@ static RPCHelpMan createwallet()
         throw JSONRPCError(RPC_WALLET_ERROR, "Compiled without sqlite support (required for descriptor wallets)");
 #endif
         flags |= WALLET_FLAG_DESCRIPTORS;
-    } else {
-        if (!context.chain->rpcEnableDeprecated("create_bdb")) {
-            throw JSONRPCError(RPC_WALLET_ERROR, "BDB wallet creation is deprecated and will be removed in a future release."
-                                                 " In this release it can be re-enabled temporarily with the -deprecatedrpc=create_bdb setting.");
-        }
     }
     if (!request.params[7].isNull() && request.params[7].get_bool()) {
 #ifdef ENABLE_EXTERNAL_SIGNER
@@ -431,8 +434,79 @@ static RPCHelpMan createwallet()
     options.require_create = true;
     options.create_flags = flags;
     options.create_passphrase = passphrase;
+    if (self.Arg<bool>("mnemonic")) {
+        options.create_mnemonic.resize(mnemonic::NEW_ENTROPY_SIZE);
+        GetStrongRandBytes(options.create_mnemonic);
+    }
     bilingual_str error;
     std::optional<bool> load_on_start = request.params[6].isNull() ? std::nullopt : std::optional<bool>(request.params[6].get_bool());
+    const std::shared_ptr<CWallet> wallet = CreateWallet(context, request.params[0].get_str(), load_on_start, options, status, error, warnings);
+    if (!wallet) {
+        RPCErrorCode code = status == DatabaseStatus::FAILED_ENCRYPT ? RPC_WALLET_ENCRYPTION_FAILED : RPC_WALLET_ERROR;
+        throw JSONRPCError(code, error.original);
+    }
+
+    UniValue obj(UniValue::VOBJ);
+    obj.pushKV("name", wallet->GetName());
+    PushWarnings(warnings, obj);
+
+    return obj;
+},
+    };
+}
+
+static RPCHelpMan restoremnemonic()
+{
+    return RPCHelpMan{
+        "restoremnemonic",
+        "\nCreates and loads a new wallet from its words, and scans the block chain for its coins.\n"
+        "The scan can take some minutes. It is repeated when the wallet is loaded again if it was not completed.\n"
+        "The words do not restore labels, imported keys and multisig addresses.\n"
+        "Use kotia-cli -stdin to keep the words out of the history of your shell.\n",
+        {
+            {"wallet_name", RPCArg::Type::STR, RPCArg::Optional::NO, "The name for the new wallet. If this is a path, the wallet will be created at the path location."},
+            {"words", RPCArg::Type::STR, RPCArg::Optional::NO, "The 12, 15, 18, 21 or 24 words, separated by spaces."},
+            {"passphrase", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Encrypt the wallet with this passphrase."},
+            {"load_on_startup", RPCArg::Type::BOOL, RPCArg::Optional::OMITTED, "Save wallet name to persistent settings and load on startup. True to add wallet to startup list, false to remove, null to leave unchanged."},
+        },
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::STR, "name", "The wallet name if created successfully. If the wallet was created using a full path, the wallet_name will be the full path."},
+                {RPCResult::Type::ARR, "warnings", /*optional=*/true, "Warning messages, if any, related to creating and loading the wallet.",
+                {
+                    {RPCResult::Type::STR, "", ""},
+                }},
+            }
+        },
+        RPCExamples{
+            HelpExampleCli("restoremnemonic", "\"restored\" \"word1 word2 ... word12\"")
+            + HelpExampleRpc("restoremnemonic", "\"restored\", \"word1 word2 ... word12\"")
+        },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+{
+#ifndef USE_BDB
+    throw JSONRPCError(RPC_WALLET_ERROR, "Compiled without bdb support (required for wallets with words)");
+#endif
+    WalletContext& context = EnsureWalletContext(request.context);
+    DatabaseOptions options;
+    DatabaseStatus status;
+    ReadDatabaseArgs(*context.args, options);
+    options.require_create = true;
+    options.restore_mnemonic = true;
+    SecureString words;
+    words = std::string_view{request.params[1].get_str()};
+    bilingual_str error;
+    if (!mnemonic::WordsToEntropy(words, options.create_mnemonic, error)) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, error.original);
+    }
+    if (!request.params[2].isNull()) {
+        options.create_passphrase.reserve(100);
+        options.create_passphrase = std::string_view{request.params[2].get_str()};
+    }
+
+    std::vector<bilingual_str> warnings;
+    std::optional<bool> load_on_start = request.params[3].isNull() ? std::nullopt : std::optional<bool>(request.params[3].get_bool());
     const std::shared_ptr<CWallet> wallet = CreateWallet(context, request.params[0].get_str(), load_on_start, options, status, error, warnings);
     if (!wallet) {
         RPCErrorCode code = status == DatabaseStatus::FAILED_ENCRYPT ? RPC_WALLET_ENCRYPTION_FAILED : RPC_WALLET_ERROR;
@@ -549,6 +623,9 @@ static RPCHelpMan sethdseed()
     if (!pwallet->CanSupportFeature(FEATURE_HD)) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Cannot set an HD seed on a non-HD wallet. Use the upgradewallet RPC in order to upgrade a non-HD wallet to HD");
     }
+    if (spk_man.HaveMnemonic()) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "The keys of this wallet come from its words. It can not have another HD seed");
+    }
 
     EnsureWalletIsUnlocked(*pwallet);
 
@@ -600,8 +677,8 @@ static RPCHelpMan upgradewallet()
             },
         },
         RPCExamples{
-            HelpExampleCli("upgradewallet", "169900")
-            + HelpExampleRpc("upgradewallet", "169900")
+            HelpExampleCli("upgradewallet", util::ToString(int{FEATURE_LATEST}))
+            + HelpExampleRpc("upgradewallet", util::ToString(int{FEATURE_LATEST}))
         },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
 {
@@ -967,6 +1044,9 @@ static RPCHelpMan createwalletdescriptor()
             if (!output_type) {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[0].get_str()));
             }
+            if (!IsOutputTypeAvailable(*output_type)) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
+            }
 
             UniValue options{request.params[1].isNull() ? UniValue::VOBJ : request.params[1]};
             UniValue internal_only{options["internal"]};
@@ -1034,6 +1114,7 @@ static RPCHelpMan createwalletdescriptor()
 // addresses
 RPCHelpMan getaddressinfo();
 RPCHelpMan getnewaddress();
+RPCHelpMan getnewpqaddress();
 RPCHelpMan getrawchangeaddress();
 RPCHelpMan setlabel();
 RPCHelpMan listaddressgroupings();
@@ -1047,6 +1128,7 @@ RPCHelpMan walletdisplayaddress();
 #endif // ENABLE_EXTERNAL_SIGNER
 
 // backup
+RPCHelpMan dumpmnemonic();
 RPCHelpMan dumpprivkey();
 RPCHelpMan importprivkey();
 RPCHelpMan importaddress();
@@ -1116,6 +1198,7 @@ Span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &createwallet},
         {"wallet", &createwalletdescriptor},
         {"wallet", &restorewallet},
+        {"wallet", &dumpmnemonic},
         {"wallet", &dumpprivkey},
         {"wallet", &dumpwallet},
         {"wallet", &encryptwallet},
@@ -1124,6 +1207,7 @@ Span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &getbalance},
         {"wallet", &gethdkeys},
         {"wallet", &getnewaddress},
+        {"wallet", &getnewpqaddress},
         {"wallet", &getrawchangeaddress},
         {"wallet", &getreceivedbyaddress},
         {"wallet", &getreceivedbylabel},
@@ -1155,6 +1239,7 @@ Span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &newkeypool},
         {"wallet", &optimizeutxoset},
         {"wallet", &rescanblockchain},
+        {"wallet", &restoremnemonic},
         {"wallet", &send},
         {"wallet", &sendmany},
         {"wallet", &sendtoaddress},

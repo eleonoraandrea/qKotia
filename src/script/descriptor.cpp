@@ -6,6 +6,7 @@
 
 #include <hash.h>
 #include <key_io.h>
+#include <pqkey.h>
 #include <pubkey.h>
 #include <script/miniscript.h>
 #include <script/parsing.h>
@@ -881,6 +882,34 @@ public:
     std::optional<int64_t> MaxSatisfactionElems() const override { return 2; }
 };
 
+/** A parsed pqkh(K) descriptor: a Q address, given by its ML-DSA-44 public key in hex. */
+class PQKHDescriptor final : public DescriptorImpl
+{
+    const std::vector<unsigned char> m_pubkey;
+protected:
+    std::string ToStringExtra() const override { return HexStr(m_pubkey); }
+    std::vector<CScript> MakeScripts(const std::vector<CPubKey>&, Span<const CScript>, FlatSigningProvider& out) const override
+    {
+        const CPQKeyID id{GetPQKeyID(m_pubkey)};
+        out.pq_pubkeys.emplace(id, m_pubkey);
+        return Vector(GetScriptForDestination(PQKeyHash(id)));
+    }
+public:
+    explicit PQKHDescriptor(std::vector<unsigned char> pubkey) : DescriptorImpl({}, "pqkh"), m_pubkey(std::move(pubkey)) {}
+    bool IsSingleType() const final { return true; }
+    bool ToPrivateString(const SigningProvider& arg, std::string& out) const final { return false; }
+
+    std::optional<int64_t> ScriptSize() const override { return 1 + 20 + 1; }
+
+    std::optional<int64_t> MaxSatSize(bool use_max_sig) const override { return PQ_SCRIPTSIG_SIZE; }
+
+    std::optional<int64_t> MaxSatisfactionWeight(bool use_max_sig) const override {
+        return *MaxSatSize(use_max_sig) * WITNESS_SCALE_FACTOR;
+    }
+
+    std::optional<int64_t> MaxSatisfactionElems() const override { return 8; }
+};
+
 /** A parsed wpkh(P) descriptor. */
 class WPKHDescriptor final : public DescriptorImpl
 {
@@ -921,7 +950,8 @@ protected:
         out.pubkeys.emplace(id, keys[0]);
         ret.emplace_back(GetScriptForRawPubKey(keys[0])); // P2PK
         ret.emplace_back(GetScriptForDestination(PKHash(id))); // P2PKH
-        if (keys[0].IsCompressed()) {
+        // A key has SegWit addresses only on a chain with SegWit
+        if (keys[0].IsCompressed() && IsOutputTypeAvailable(OutputType::BECH32)) {
             CScript p2wpkh = GetScriptForDestination(WitnessV0KeyHash(id));
             out.scripts.emplace(CScriptID(p2wpkh), p2wpkh);
             ret.emplace_back(p2wpkh);
@@ -1730,6 +1760,17 @@ std::unique_ptr<DescriptorImpl> ParseScript(uint32_t& key_exp_index, Span<const 
         error = "Can only have addr() at top level";
         return nullptr;
     }
+    if (ctx == ParseScriptContext::TOP && Func("pqkh", expr)) {
+        const auto pubkey{TryParseHex<unsigned char>(std::string(expr.begin(), expr.end()))};
+        if (!pubkey || pubkey->size() != MLDSA44_PUBLIC_KEY_SIZE) {
+            error = "pqkh(): this is not an ML-DSA-44 public key in hex";
+            return nullptr;
+        }
+        return std::make_unique<PQKHDescriptor>(*pubkey);
+    } else if (Func("pqkh", expr)) {
+        error = "Can only have pqkh() at top level";
+        return nullptr;
+    }
     if (ctx == ParseScriptContext::TOP && Func("tr", expr)) {
         auto arg = Expr(expr);
         auto internal_key = ParsePubkey(key_exp_index, arg, ParseScriptContext::P2TR, out, error);
@@ -1922,6 +1963,12 @@ std::unique_ptr<DescriptorImpl> InferScript(const CScript& script, ParseScriptCo
             if (auto pubkey_provider = InferPubkey(pubkey, ctx, provider)) {
                 return std::make_unique<PKHDescriptor>(std::move(pubkey_provider));
             }
+        }
+    }
+    if (txntype == TxoutType::PQKEYHASH && ctx == ParseScriptContext::TOP) {
+        std::vector<unsigned char> pubkey;
+        if (provider.GetPQPubKey(CPQKeyID(uint160(data[0])), pubkey)) {
+            return std::make_unique<PQKHDescriptor>(std::move(pubkey));
         }
     }
     if (txntype == TxoutType::WITNESS_V0_KEYHASH && (ctx == ParseScriptContext::TOP || ctx == ParseScriptContext::P2SH)) {

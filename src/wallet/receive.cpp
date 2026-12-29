@@ -41,9 +41,10 @@ CAmount TxGetCredit(const CWallet& wallet, const CTransaction& tx, const isminef
     CAmount nCredit = 0;
     for (const CTxOut& txout : tx.vout)
     {
-        nCredit += OutputGetCredit(wallet, txout, filter);
-        if (!MoneyRange(nCredit))
+        const CAmount credit{OutputGetCredit(wallet, txout, filter)};
+        if (credit > MAX_MONEY - nCredit)
             throw std::runtime_error(std::string(__func__) + ": value out of range");
+        nCredit += credit;
     }
     return nCredit;
 }
@@ -89,9 +90,10 @@ CAmount TxGetChange(const CWallet& wallet, const CTransaction& tx)
     CAmount nChange = 0;
     for (const CTxOut& txout : tx.vout)
     {
-        nChange += OutputGetChange(wallet, txout);
-        if (!MoneyRange(nChange))
+        const CAmount change{OutputGetChange(wallet, txout)};
+        if (change > MAX_MONEY - nChange)
             throw std::runtime_error(std::string(__func__) + ": value out of range");
+        nChange += change;
     }
     return nChange;
 }
@@ -188,9 +190,10 @@ CAmount CachedTxGetAvailableCredit(const CWallet& wallet, const CWalletTx& wtx, 
     for (unsigned int i = 0; i < wtx.tx->vout.size(); i++) {
         const CTxOut& txout = wtx.tx->vout[i];
         if (!wallet.IsSpent(COutPoint(hashTx, i)) && (allow_used_addresses || !wallet.IsSpentKey(txout.scriptPubKey))) {
-            nCredit += OutputGetCredit(wallet, txout, filter);
-            if (!MoneyRange(nCredit))
+            const CAmount credit{OutputGetCredit(wallet, txout, filter)};
+            if (credit > MAX_MONEY - nCredit)
                 throw std::runtime_error(std::string(__func__) + " : value out of range");
+            nCredit += credit;
         }
     }
 

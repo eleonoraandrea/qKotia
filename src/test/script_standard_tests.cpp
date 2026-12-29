@@ -4,6 +4,8 @@
 
 #include <test/data/bip341_wallet_vectors.json.h>
 
+#include <bech32.h>
+#include <chainparams.h>
 #include <key.h>
 #include <key_io.h>
 #include <script/script.h>
@@ -18,6 +20,13 @@
 
 
 BOOST_FIXTURE_TEST_SUITE(script_standard_tests, BasicTestingSetup)
+
+/** The test vectors come from Bitcoin. This is the same address in the notation of Kotia. */
+static std::string KotiaAddress(const std::string& address)
+{
+    const bech32::DecodeResult decoded{bech32::Decode(address)};
+    return bech32::Encode(decoded.encoding, Params().Bech32HRP(), decoded.data);
+}
 
 BOOST_AUTO_TEST_CASE(dest_default_is_no_dest)
 {
@@ -227,8 +236,9 @@ BOOST_AUTO_TEST_CASE(script_standard_ExtractDestination)
     // TxoutType::PUBKEY
     s.clear();
     s << ToByteVector(pubkey) << OP_CHECKSIG;
-    BOOST_CHECK(!ExtractDestination(s, address));
-    BOOST_CHECK(std::get<PubKeyDestination>(address) == PubKeyDestination(pubkey));
+    // Stakes pay to public keys, so these outputs count as payments to the address
+    BOOST_CHECK(ExtractDestination(s, address));
+    BOOST_CHECK(std::get<PKHash>(address) == PKHash(pubkey));
 
     // TxoutType::PUBKEYHASH
     s.clear();
@@ -407,7 +417,7 @@ BOOST_AUTO_TEST_CASE(script_standard_taproot_builder)
     BOOST_CHECK(builder.IsValid() && builder.IsComplete());
     builder.Finalize(key_inner);
     BOOST_CHECK(builder.IsValid() && builder.IsComplete());
-    BOOST_CHECK_EQUAL(EncodeDestination(builder.GetOutput()), "bc1pj6gaw944fy0xpmzzu45ugqde4rz7mqj5kj0tg8kmr5f0pjq8vnaqgynnge");
+    BOOST_CHECK_EQUAL(EncodeDestination(builder.GetOutput()), KotiaAddress("bc1pj6gaw944fy0xpmzzu45ugqde4rz7mqj5kj0tg8kmr5f0pjq8vnaqgynnge"));
 }
 
 BOOST_AUTO_TEST_CASE(bip341_spk_test_vectors)
@@ -438,7 +448,7 @@ BOOST_AUTO_TEST_CASE(bip341_spk_test_vectors)
         parse_tree(vec["given"]["scriptTree"], 0);
         spktest.Finalize(XOnlyPubKey(ParseHex(vec["given"]["internalPubkey"].get_str())));
         BOOST_CHECK_EQUAL(HexStr(GetScriptForDestination(spktest.GetOutput())), vec["expected"]["scriptPubKey"].get_str());
-        BOOST_CHECK_EQUAL(EncodeDestination(spktest.GetOutput()), vec["expected"]["bip350Address"].get_str());
+        BOOST_CHECK_EQUAL(EncodeDestination(spktest.GetOutput()), KotiaAddress(vec["expected"]["bip350Address"].get_str()));
         auto spend_data = spktest.GetSpendData();
         BOOST_CHECK_EQUAL(vec["intermediary"]["merkleRoot"].isNull(), spend_data.merkle_root.IsNull());
         if (!spend_data.merkle_root.IsNull()) {

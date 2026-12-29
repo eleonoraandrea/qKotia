@@ -79,9 +79,10 @@ class P2PIBDStallingTest(BitcoinTestFramework):
             peers[-1].block_store = block_dict
             peers[-1].send_message(headers_message)
 
-        # Need to wait until 1023 blocks are received - the magic total bytes number is a workaround in lack of an rpc
+        # Need to wait until 1023 blocks are received - the total bytes number is a workaround in lack of an rpc
         # returning the number of downloaded (but not connected) blocks.
-        bytes_recv = 172761 if not self.options.v2transport else 169692
+        message_overhead = 24 if not self.options.v2transport else 21
+        bytes_recv = sum(len(b.serialize()) + message_overhead for b in blocks[1:NUM_BLOCKS-1])
         self.wait_until(lambda: self.total_bytes_recv_for_blocks() == bytes_recv)
 
         self.all_sync_send_with_ping(peers)

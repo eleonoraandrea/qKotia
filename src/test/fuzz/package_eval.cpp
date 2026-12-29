@@ -147,9 +147,10 @@ FUZZ_TARGET(tx_package_eval, .init = initialize_tx_pool)
     // All RBF-spendable outpoints outside of the unsubmitted package
     std::set<COutPoint> mempool_outpoints;
     std::map<COutPoint, CAmount> outpoints_value;
+    int height{0};
     for (const auto& outpoint : g_outpoints_coinbase_init_mature) {
         Assert(mempool_outpoints.insert(outpoint).second);
-        outpoints_value[outpoint] = 50 * COIN;
+        outpoints_value[outpoint] = GetBlockSubsidy(++height, Params().GetConsensus());
     }
 
     auto outpoints_updater = std::make_shared<OutpointsUpdater>(mempool_outpoints);
@@ -180,6 +181,7 @@ FUZZ_TARGET(tx_package_eval, .init = initialize_tx_pool)
             const CTransactionRef tx = [&] {
                 CMutableTransaction tx_mut;
                 tx_mut.version = fuzzed_data_provider.ConsumeBool() ? TRUC_VERSION : CTransaction::CURRENT_VERSION;
+                tx_mut.nTime = fuzzed_data_provider.ConsumeBool() ? GetTime() : fuzzed_data_provider.ConsumeIntegral<uint32_t>();
                 tx_mut.nLockTime = fuzzed_data_provider.ConsumeBool() ? 0 : fuzzed_data_provider.ConsumeIntegral<uint32_t>();
                 // Last tx will sweep all outpoints in package
                 const auto num_in = last_tx ? package_outpoints.size()  : fuzzed_data_provider.ConsumeIntegralInRange<int>(1, mempool_outpoints.size());

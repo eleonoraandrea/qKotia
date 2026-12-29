@@ -6,6 +6,9 @@
 #include <test/data/key_io_valid.json.h>
 
 #include <bech32.h>
+#include <chainparams.h>
+#include <common/args.h>
+#include <consensus/params.h>
 #include <key.h>
 #include <key_io.h>
 #include <script/descriptor.h>
@@ -15,12 +18,28 @@
 #include <test/util/setup_common.h>
 #include <util/chaintype.h>
 #include <util/strencodings.h>
+#include <util/string.h>
 
 #include <boost/test/unit_test.hpp>
 
+#include <string>
+#include <tuple>
+#include <vector>
+
 #include <univalue.h>
 
-BOOST_FIXTURE_TEST_SUITE(key_io_tests, BasicTestingSetup)
+namespace {
+//! SegWit addresses can only be tested on a chain that has SegWit
+struct KeyIoTestingSetup : public BasicTestingSetup {
+    KeyIoTestingSetup()
+    {
+        gArgs.ForceSetArg("-testactivationheight", "segwit@1");
+        gArgs.ForceSetArg("-vbparams", strprintf("taproot:%d:%d", Consensus::BIP9Deployment::ALWAYS_ACTIVE, Consensus::BIP9Deployment::NO_TIMEOUT));
+    }
+};
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(key_io_tests, KeyIoTestingSetup)
 
 // Goal: check that parsed keys match test payload
 BOOST_AUTO_TEST_CASE(key_io_valid_parse)
@@ -54,6 +73,8 @@ BOOST_AUTO_TEST_CASE(key_io_valid_parse)
             // Private key must be invalid public key
             destination = DecodeDestination(exp_base58string);
             BOOST_CHECK_MESSAGE(!IsValidDestination(destination), "IsValid privkey as pubkey:" + strTest);
+        } else if (try_case_flip && !Params().GetConsensus().HasSegwit()) {
+            BOOST_CHECK_MESSAGE(!IsValidDestination(DecodeDestination(exp_base58string)), "IsValid without SegWit:" + strTest);
         } else {
             // Must be valid public key
             destination = DecodeDestination(exp_base58string);
@@ -139,7 +160,7 @@ BOOST_AUTO_TEST_CASE(key_io_invalid)
         std::string exp_base58string = test[0].get_str();
 
         // must be invalid as public and as private key
-        for (const auto& chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::SIGNET, ChainType::REGTEST}) {
+        for (const auto& chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::REGTEST}) {
             SelectParams(chain);
             destination = DecodeDestination(exp_base58string);
             BOOST_CHECK_MESSAGE(!IsValidDestination(destination), "IsValid pubkey in mainnet:" + strTest);
@@ -149,46 +170,71 @@ BOOST_AUTO_TEST_CASE(key_io_invalid)
     }
 }
 
-// Regression test for CoinBlack/blackcoin-more#55: valid mainnet Base58 P2PKH/P2SH
-// addresses starting with [bB]L[kK] must not be misclassified as Bech32 ("blk" HRP),
-// while valid BIP-173/BIP-350 Bech32/Bech32m addresses (blk1q/blk1p) continue to work.
+// Regression test (compare CoinBlack/blackcoin-more#55): a Base58 address that starts like the Bech32 HRP in some
+// case ("Kot" on the main chain, "TKot" on the testnet) is a Base58 address.
 BOOST_AUTO_TEST_CASE(key_io_base58_bech32_hrp_collision)
 {
-    SelectParams(ChainType::MAIN);
+    for (const auto& [chain, address, script] : std::vector<std::tuple<ChainType, std::string, std::string>>{
+             {ChainType::MAIN, "Kot1my56EG41UZv3nBQYT8Yp24gMXXfahc", "76a914be1ef72e185f1705b3b33013800e0481b083f8fa88ac"},
+             {ChainType::MAIN, "KoTJkAA1eJZn6hV7K4pQ4fgS8QgoEqqNaV", "76a914b972bb39fd878b1c95f1b04317a90af7b22bc7d688ac"},
+             {ChainType::TESTNET, "TKotW393213pjYM8BpSLUENo8NMan8ePcZ", "a9146bee12236649b7081f7a8a8cb5e8a8c01c767ac887"},
+             {ChainType::TESTNET, "TKoTGFtaqk7nSX62P9q3uJ9VXXzNxBpG7f", "a9146bd900ea3fbf7e130ee98c17eb130462c2e8fa3387"},
+         }) {
+        SelectParams(chain);
+        BOOST_CHECK_EQUAL(ToLower(address.substr(0, Params().Bech32HRP().size())), Params().Bech32HRP());
+        const CTxDestination dest{DecodeDestination(address)};
+        BOOST_CHECK(IsValidDestination(dest));
+        BOOST_CHECK_EQUAL(EncodeDestination(dest), address);
+        BOOST_CHECK_EQUAL(HexStr(GetScriptForDestination(dest)), script);
+    }
 
-    // P2SH (version 85) starting with "bLk"
-    const std::string p2sh_addr{"bLkzP6W2Lrv9kMP5JdG7WRrPo52AMvYdWi"};
-    const CTxDestination p2sh_dest = DecodeDestination(p2sh_addr);
-    BOOST_CHECK(IsValidDestination(p2sh_dest));
-    BOOST_CHECK(std::holds_alternative<ScriptHash>(p2sh_dest));
-    BOOST_CHECK_EQUAL(EncodeDestination(p2sh_dest), p2sh_addr);
-    BOOST_CHECK_EQUAL(HexStr(GetScriptForDestination(p2sh_dest)), "a91458143897566fdb5f2e7c67cff03244970d47d0be87");
-
-    // P2PKH (version 25) starting with "BLK"
-    const std::string p2pkh_addr{"BLKZnbdxRAZCUtoPcVjZ6Q8RuS1XSKQtu9"};
-    const CTxDestination p2pkh_dest = DecodeDestination(p2pkh_addr);
-    BOOST_CHECK(IsValidDestination(p2pkh_dest));
-    BOOST_CHECK(std::holds_alternative<PKHash>(p2pkh_dest));
-    BOOST_CHECK_EQUAL(EncodeDestination(p2pkh_dest), p2pkh_addr);
-    BOOST_CHECK_EQUAL(HexStr(GetScriptForDestination(p2pkh_dest)), "76a914ae163346fb3dc882322cb33174e2a73acf6caee388ac");
-
-    // BIP-173 Bech32 v0 (blk1q / BLK1Q) and BIP-350 Bech32m v1 (blk1p / BLK1P) still work
+    // On a chain with SegWit the Bech32 addresses still work, in one case only
+    SelectParams(ChainType::REGTEST);
     const WitnessV0KeyHash wv0{uint160{ParseHex("ae163346fb3dc882322cb33174e2a73acf6caee3")}};
-    const std::string bech32_v0 = EncodeDestination(wv0);
-    BOOST_CHECK(bech32_v0.rfind("blk1q", 0) == 0);
+    const std::string bech32_v0{EncodeDestination(wv0)};
+    BOOST_CHECK(bech32_v0.starts_with("kotrt1q"));
     BOOST_CHECK(DecodeDestination(bech32_v0) == CTxDestination{wv0});
     BOOST_CHECK(DecodeDestination(ToUpper(bech32_v0)) == CTxDestination{wv0});
 
     const WitnessV1Taproot wv1{XOnlyPubKey{uint256::ONE}};
-    const std::string bech32m_v1 = EncodeDestination(wv1);
-    BOOST_CHECK(bech32m_v1.rfind("blk1p", 0) == 0);
+    const std::string bech32m_v1{EncodeDestination(wv1)};
+    BOOST_CHECK(bech32m_v1.starts_with("kotrt1p"));
     BOOST_CHECK(DecodeDestination(bech32m_v1) == CTxDestination{wv1});
     BOOST_CHECK(DecodeDestination(ToUpper(bech32m_v1)) == CTxDestination{wv1});
 
-    // Mixed-case Bech32 must still be rejected per BIP-173
-    std::string mixed_v0 = bech32_v0;
-    mixed_v0[0] = 'B';
+    std::string mixed_v0{bech32_v0};
+    mixed_v0[0] = 'K';
     BOOST_CHECK(!IsValidDestination(DecodeDestination(mixed_v0)));
+}
+
+// Nobody checks the coins of a SegWit address on a chain without SegWit, so there must be no way to send to one.
+BOOST_AUTO_TEST_CASE(key_io_no_segwit)
+{
+    const auto error_of = [](const CTxDestination& dest) {
+        std::string error;
+        BOOST_CHECK(!IsValidDestination(DecodeDestination(EncodeDestination(dest), error)));
+        return error;
+    };
+    const std::vector<CTxDestination> v0{WitnessV0KeyHash{uint160{ParseHex("ae163346fb3dc882322cb33174e2a73acf6caee3")}}, WitnessV0ScriptHash{uint256::ONE}};
+    const CTxDestination v1{WitnessV1Taproot{XOnlyPubKey{uint256::ONE}}};
+    const std::string no_segwit{"SegWit (Bech32) addresses are not in use on this chain. Anyone could take coins sent to them."};
+    const std::string no_taproot{"Taproot (Bech32m) addresses are not in use on this chain. Anyone could take coins sent to them."};
+
+    for (const ChainType chain : {ChainType::MAIN, ChainType::TESTNET}) {
+        SelectParams(chain);
+        for (const auto& dest : v0) BOOST_CHECK_EQUAL(error_of(dest), no_segwit);
+        BOOST_CHECK_EQUAL(error_of(v1), no_segwit);
+    }
+
+    gArgs.ForceSetArg("-vbparams", strprintf("taproot:%d:%d", Consensus::BIP9Deployment::NEVER_ACTIVE, Consensus::BIP9Deployment::NO_TIMEOUT));
+    SelectParams(ChainType::REGTEST);
+    for (const auto& dest : v0) BOOST_CHECK(DecodeDestination(EncodeDestination(dest)) == dest);
+    BOOST_CHECK_EQUAL(error_of(v1), no_taproot);
+
+    gArgs.LockSettings([](common::Settings& settings) { settings.forced_settings.erase("testactivationheight"); });
+    SelectParams(ChainType::REGTEST);
+    for (const auto& dest : v0) BOOST_CHECK_EQUAL(error_of(dest), no_segwit);
+    BOOST_CHECK_EQUAL(error_of(v1), no_segwit);
 }
 
 // blackcoin: verify DecodeDestination() rejects unknown witness versions (v2..v16) and
@@ -197,9 +243,9 @@ BOOST_AUTO_TEST_CASE(key_io_base58_bech32_hrp_collision)
 // to a parseable raw(...) descriptor.
 BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
 {
-    SelectParams(ChainType::MAIN);
+    SelectParams(ChainType::REGTEST);
 
-    // 1. Witness versions v2..v16 (e.g. v14 blk1w..., v15 blk10..., v16 blk1s...)
+    // 1. Witness versions v2..v16 (e.g. v14 kotrt1w..., v15 kotrt10..., v16 kotrt1s...)
     for (unsigned int ver : {2U, 3U, 14U, 15U, 16U}) {
         const std::vector<unsigned char> prog(32, static_cast<unsigned char>(ver));
         const WitnessUnknown wu{ver, prog};
@@ -211,9 +257,9 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
         BOOST_CHECK(extracted == CTxDestination{wu});
         const std::string encoded = EncodeDestination(extracted);
         BOOST_REQUIRE(!encoded.empty());
-        if (ver == 14U) BOOST_CHECK(encoded.rfind("blk1w", 0) == 0);
-        if (ver == 15U) BOOST_CHECK(encoded.rfind("blk10", 0) == 0);
-        if (ver == 16U) BOOST_CHECK(encoded.rfind("blk1s", 0) == 0);
+        if (ver == 14U) BOOST_CHECK(encoded.rfind("kotrt1w", 0) == 0);
+        if (ver == 15U) BOOST_CHECK(encoded.rfind("kotrt10", 0) == 0);
+        if (ver == 16U) BOOST_CHECK(encoded.rfind("kotrt1s", 0) == 0);
 
         // DecodeDestination() must reject with clear version error and empty error_locations
         std::string err;
@@ -265,7 +311,7 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
         std::vector<unsigned char> data5 = {17}; // invalid witness version 17
         const std::vector<unsigned char> prog(20, 0x11);
         ConvertBits<8, 5, true>([&](unsigned char c) { data5.push_back(c); }, prog.begin(), prog.end());
-        const std::string v17_addr = bech32::Encode(bech32::Encoding::BECH32M, "blk", data5);
+        const std::string v17_addr = bech32::Encode(bech32::Encoding::BECH32M, "kotrt", data5);
         std::string err;
         std::vector<int> err_locs;
         BOOST_CHECK(!IsValidDestination(DecodeDestination(v17_addr, err, &err_locs)));
@@ -280,6 +326,81 @@ BOOST_AUTO_TEST_CASE(key_io_reject_unknown_witness_versions)
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv0_pkh)) == CTxDestination{wv0_pkh});
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv0_sh)) == CTxDestination{wv0_sh});
     BOOST_CHECK(DecodeDestination(EncodeDestination(wv1_tr)) == CTxDestination{wv1_tr});
+}
+
+// A second spelling of addresses that all versions of the Kotia wallet read. The examples are from version 2.0.27.
+BOOST_AUTO_TEST_CASE(key_io_cashaddr)
+{
+    struct Example {
+        ChainType chain;
+        bool is_script;
+        std::string hash;
+        std::string base58;
+        std::string cashaddr;
+    };
+    const std::vector<Example> examples{
+        {ChainType::MAIN, false, "0000000000000000000000000000000000000000", "KWYkHziFfJKJcwQz8JKfJmXBxCrPkUrNjU", "kotia:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzdvdh3zy"},
+        {ChainType::MAIN, true, "0000000000000000000000000000000000000000", "K7D9JtQxx7rRoWGu6szLpeFQKhbSzyUbC8", "kotia:pqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq4g3zsjee"},
+        {ChainType::MAIN, false, "ffffffffffffffffffffffffffffffffffffffff", "KutMH71YNUnBSNZ59ieyntnyai7LPjYmCa", "kotia:qrlllllllllllllllllllllllllllllllul696c3vh"},
+        {ChainType::MAIN, true, "ffffffffffffffffffffffffffffffffffffffff", "KWYkHziFfJKJcwQz8JKfJmXBxCrPhWv5xk", "kotia:prllllllllllllllllllllllllllllllluglc4ljh2"},
+        {ChainType::MAIN, false, "142ba7d1d5c49f01a983f8aecb213f9cc7077147", "KYPQ75Bb8Y6AXDe67wUZxuDHFGYWP2Vqmx", "kotia:qq2zhf736hzf7qdfs0u2ajep87wvwpm3gu5uspt2nh"},
+        {ChainType::MAIN, true, "142ba7d1d5c49f01a983f8aecb213f9cc7077147", "K93o7xtJRMdHhnW16X9FUmwVcmHZdsJCzJ", "kotia:pq2zhf736hzf7qdfs0u2ajep87wvwpm3guredwvfg2"},
+        {ChainType::TESTNET, false, "c6ae4bdc72e7a809f7c667abcea1688080cceb89", "TsRLaUJPT38qz65eGbU7V1x4sNGZUqBdw8", "kottest:qrr2uj7uwtn6sz0hcen6hn4pdzqgpn8t3yms4w2shw"},
+        {ChainType::TESTNET, true, "c6ae4bdc72e7a809f7c667abcea1688080cceb89", "TU5jbN16jrfyAewZFB8nztgHEs1ckFzLUx", "kottest:prr2uj7uwtn6sz0hcen6hn4pdzqgpn8t3yv4gpdnvn"},
+        {ChainType::REGTEST, false, "e83a128f8d62ece3224f3bbfd0db6fc06e8ee43a", "TvUiKcwZpFJ86E6FwNVBAbdCS43uatuQax", "kotreg:qr5r5y50343wecezfuaml5xmdlqxarhy8geqxmxyeg"},
+        {ChainType::REGTEST, true, "e83a128f8d62ece3224f3bbfd0db6fc06e8ee43a", "TX97LWeH74qFGnxAux9rgUMQoYnxvPU9Sv", "kotreg:pr5r5y50343wecezfuaml5xmdlqxarhy8gw9m5p8z4"},
+    };
+    for (const Example& example : examples) {
+        SelectParams(example.chain);
+        const uint160 hash{ParseHex(example.hash)};
+        const CTxDestination expected{example.is_script ? CTxDestination{ScriptHash{hash}} : CTxDestination{PKHash{hash}}};
+        BOOST_CHECK(DecodeDestination(example.base58) == expected);
+        BOOST_CHECK(DecodeDestination(example.cashaddr) == expected);
+        BOOST_CHECK(DecodeDestination(ToUpper(example.cashaddr)) == expected);
+        const size_t colon{example.cashaddr.find(':')};
+        BOOST_CHECK(DecodeDestination(example.cashaddr.substr(colon + 1)) == expected);
+        // The wallet itself writes addresses in Base58
+        BOOST_CHECK_EQUAL(EncodeDestination(expected), example.base58);
+
+        // Any other character makes the checksum wrong
+        for (size_t i = 0; i < example.cashaddr.size(); ++i) {
+            for (const char c : std::string{"qpl7:1Q"}) {
+                std::string changed{example.cashaddr};
+                if (changed[i] == c) continue;
+                changed[i] = c;
+                BOOST_CHECK_MESSAGE(!IsValidDestinationString(changed), changed);
+            }
+        }
+        // Lower and upper case are mixed, or something is missing or too much
+        for (const std::string& changed : {ToUpper(example.cashaddr.substr(0, colon)) + example.cashaddr.substr(colon),
+                                           example.cashaddr + "q", example.cashaddr.substr(0, example.cashaddr.size() - 1),
+                                           example.cashaddr.substr(colon), "q" + example.cashaddr, " " + example.cashaddr,
+                                           example.cashaddr.substr(0, colon + 1)}) {
+            BOOST_CHECK_MESSAGE(!IsValidDestinationString(changed), changed);
+        }
+        std::string error;
+        BOOST_CHECK(!IsValidDestination(DecodeDestination(example.cashaddr + "q", error)));
+        BOOST_CHECK_EQUAL(error, "Invalid length, character or checksum of the address after \"" + example.cashaddr.substr(0, colon + 1) + "\"");
+        // Addresses of another chain
+        for (const Example& other : examples) {
+            BOOST_CHECK_EQUAL(IsValidDestinationString(other.cashaddr), other.chain == example.chain);
+        }
+    }
+    SelectParams(ChainType::REGTEST);
+    // The checksum is right, but the hash has another length, the type is unknown or the unused bits are not zero
+    for (const std::string invalid : {"kotreg:zr5r5y50343wecezfuaml5xmdlqxarhy8g7249gzxm",
+                                      "kotreg:sr5r5y50343wecezfuaml5xmdlqxarhy8ggznadaha",
+                                      "kotreg:q85r5y50343wecezfuaml5xmdlqxarhy8gker7pjyg",
+                                      "kotreg:qr5r5y50343wecezfuaml5xmdlqxarhy8f2rlsl82f",
+                                      "kotreg:qr5r5y50343wecezfuaml5xmdlqxarhy82kxadazk2",
+                                      "kotreg:q05r5y50343wecezfuaml5xmdlqxarhy8t5r5y50343wecezfuam7p2jyzspj",
+                                      "kotreg:qr5r5y50343wecezfuaml5xmdlqxarhyc4hkwhq2",
+                                      "kotreg:lgfh7w3v",
+                                      "kotreg:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqglvm2eyq",
+                                      "kotreg:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqwjvjs2jt"}) {
+        BOOST_CHECK_MESSAGE(!IsValidDestinationString(invalid), invalid);
+    }
+    SelectParams(ChainType::MAIN);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

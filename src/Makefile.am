@@ -83,33 +83,33 @@ EXTRA_LIBRARIES += \
   $(LIBBITCOIN_ZMQ)
 
 if BUILD_BITCOIND
-  bin_PROGRAMS += blackmored
+  bin_PROGRAMS += kotiad
 endif
 
 if BUILD_BITCOIN_NODE
-  bin_PROGRAMS += blackmore-node
+  bin_PROGRAMS += kotia-node
 endif
 
 if BUILD_BITCOIN_CLI
-  bin_PROGRAMS += blackmore-cli
+  bin_PROGRAMS += kotia-cli
 endif
 
 if BUILD_BITCOIN_TX
-  bin_PROGRAMS += blackmore-tx
+  bin_PROGRAMS += kotia-tx
 endif
 
 if ENABLE_WALLET
 if BUILD_BITCOIN_WALLET
-  bin_PROGRAMS += blackmore-wallet
+  bin_PROGRAMS += kotia-wallet
 endif
 endif
 
 if BUILD_BITCOIN_UTIL
-  bin_PROGRAMS += blackmore-util
+  bin_PROGRAMS += kotia-util
 endif
 
 if BUILD_BITCOIN_CHAINSTATE
-  bin_PROGRAMS += blackmore-chainstate
+  bin_PROGRAMS += kotia-chainstate
 endif
 
 .PHONY: FORCE check-symbols check-security
@@ -127,6 +127,7 @@ BITCOIN_CORE_H = \
   bip324.h \
   blockencodings.h \
   blockfilter.h \
+  cashaddr.h \
   chain.h \
   chainparams.h \
   chainparamsbase.h \
@@ -356,6 +357,8 @@ BITCOIN_CORE_H = \
   wallet/external_signer_scriptpubkeyman.h \
   wallet/fees.h \
   wallet/load.h \
+  wallet/mnemonic.h \
+  wallet/mnemonic_english.h \
   wallet/migrate.h \
   wallet/receive.h \
   wallet/rpc/staking.h \
@@ -519,6 +522,7 @@ libbitcoin_wallet_a_SOURCES = \
   wallet/fees.cpp \
   wallet/interfaces.cpp \
   wallet/load.cpp \
+  wallet/mnemonic.cpp \
   wallet/migrate.cpp \
   wallet/receive.cpp \
   wallet/rpc/addresses.cpp \
@@ -663,6 +667,8 @@ libbitcoin_consensus_a_SOURCES = \
   primitives/block.h \
   primitives/transaction.cpp \
   primitives/transaction.h \
+  pqkey.h \
+  pqverify.cpp \
   pubkey.cpp \
   pubkey.h \
   script/interpreter.cpp \
@@ -685,6 +691,7 @@ libbitcoin_common_a_SOURCES = \
   addresstype.cpp \
   base58.cpp \
   bech32.cpp \
+  cashaddr.cpp \
   chainparamsbase.cpp \
   chainparams.cpp \
   coins.cpp \
@@ -717,6 +724,7 @@ libbitcoin_common_a_SOURCES = \
   outputtype.cpp \
   policy/feerate.cpp \
   policy/policy.cpp \
+  pqkey.cpp \
   protocol.cpp \
   psbt.cpp \
   rpc/external_signer.cpp \
@@ -783,17 +791,17 @@ libbitcoin_cli_a_SOURCES = \
 nodist_libbitcoin_util_a_SOURCES = $(srcdir)/obj/build.h
 #
 
-# blackmored & blackmore-node binaries #
-blackmore_daemon_sources = bitcoind.cpp
-blackmore_bin_cppflags = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-blackmore_bin_cxxflags = $(AM_CXXFLAGS) $(PIE_FLAGS)
-blackmore_bin_ldflags = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
+# kotiad & kotia-node binaries #
+kotia_daemon_sources = bitcoind.cpp
+kotia_bin_cppflags = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+kotia_bin_cxxflags = $(AM_CXXFLAGS) $(PIE_FLAGS)
+kotia_bin_ldflags = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
 
 if TARGET_WINDOWS
-blackmore_daemon_sources += bitcoind-res.rc
+kotia_daemon_sources += bitcoind-res.rc
 endif
 
-blackmore_bin_ldadd = \
+kotia_bin_ldadd = \
   $(LIBBITCOIN_WALLET) \
   $(LIBBITCOIN_COMMON) \
   $(LIBBITCOIN_UTIL) \
@@ -801,71 +809,73 @@ blackmore_bin_ldadd = \
   $(LIBBITCOIN_ZMQ) \
   $(LIBBITCOIN_CONSENSUS) \
   $(LIBBITCOIN_CRYPTO) \
+  $(CRYPTO_LIBS) \
   $(LIBLEVELDB) \
   $(LIBMEMENV) \
   $(LIBSECP256K1)
 
-blackmore_bin_ldadd += $(BDB_LIBS) $(MINIUPNPC_LIBS) $(NATPMP_LIBS) $(EVENT_PTHREADS_LIBS) $(EVENT_LIBS) $(ZMQ_LIBS) $(SQLITE_LIBS)
+kotia_bin_ldadd += $(BDB_LIBS) $(MINIUPNPC_LIBS) $(NATPMP_LIBS) $(EVENT_PTHREADS_LIBS) $(EVENT_LIBS) $(ZMQ_LIBS) $(SQLITE_LIBS)
 
-blackmored_SOURCES = $(blackmore_daemon_sources) init/bitcoind.cpp
-blackmored_CPPFLAGS = $(blackmore_bin_cppflags)
-blackmored_CXXFLAGS = $(blackmore_bin_cxxflags)
-blackmored_LDFLAGS = $(blackmore_bin_ldflags)
-blackmored_LDADD = $(LIBBITCOIN_NODE) $(blackmore_bin_ldadd)
+kotiad_SOURCES = $(kotia_daemon_sources) init/bitcoind.cpp
+kotiad_CPPFLAGS = $(kotia_bin_cppflags)
+kotiad_CXXFLAGS = $(kotia_bin_cxxflags)
+kotiad_LDFLAGS = $(kotia_bin_ldflags)
+kotiad_LDADD = $(LIBBITCOIN_NODE) $(kotia_bin_ldadd)
 
-blackmore_node_SOURCES = $(blackmore_daemon_sources) init/bitcoin-node.cpp
-blackmore_node_CPPFLAGS = $(blackmore_bin_cppflags)
-blackmore_node_CXXFLAGS = $(blackmore_bin_cxxflags)
-blackmore_node_LDFLAGS = $(blackmore_bin_ldflags)
-blackmore_node_LDADD = $(LIBBITCOIN_NODE) $(blackmore_bin_ldadd) $(LIBBITCOIN_IPC) $(LIBMULTIPROCESS_LIBS)
+kotia_node_SOURCES = $(kotia_daemon_sources) init/bitcoin-node.cpp
+kotia_node_CPPFLAGS = $(kotia_bin_cppflags)
+kotia_node_CXXFLAGS = $(kotia_bin_cxxflags)
+kotia_node_LDFLAGS = $(kotia_bin_ldflags)
+kotia_node_LDADD = $(LIBBITCOIN_NODE) $(kotia_bin_ldadd) $(LIBBITCOIN_IPC) $(LIBMULTIPROCESS_LIBS)
 
-# blackmore-cli binary #
-blackmore_cli_SOURCES = bitcoin-cli.cpp
-blackmore_cli_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(EVENT_CFLAGS)
-blackmore_cli_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-blackmore_cli_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
+# kotia-cli binary #
+kotia_cli_SOURCES = bitcoin-cli.cpp
+kotia_cli_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(EVENT_CFLAGS)
+kotia_cli_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+kotia_cli_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
 
 if TARGET_WINDOWS
-blackmore_cli_SOURCES += bitcoin-cli-res.rc
+kotia_cli_SOURCES += bitcoin-cli-res.rc
 endif
 
-blackmore_cli_LDADD = \
+kotia_cli_LDADD = \
   $(LIBBITCOIN_CLI) \
   $(LIBUNIVALUE) \
   $(LIBBITCOIN_COMMON) \
   $(LIBBITCOIN_UTIL) \
   $(LIBBITCOIN_CRYPTO)
 
-blackmore_cli_LDADD += $(EVENT_LIBS)
+kotia_cli_LDADD += $(EVENT_LIBS)
 #
 
-# blackmore-tx binary #
-blackmore_tx_SOURCES = \
+# kotia-tx binary #
+kotia_tx_SOURCES = \
   bitcoin-tx.cpp
-blackmore_tx_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-blackmore_tx_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-blackmore_tx_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
+kotia_tx_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+kotia_tx_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+kotia_tx_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
 
 if TARGET_WINDOWS
-blackmore_tx_SOURCES += bitcoin-tx-res.rc
+kotia_tx_SOURCES += bitcoin-tx-res.rc
 endif
 
-blackmore_tx_LDADD = \
+kotia_tx_LDADD = \
   $(LIBUNIVALUE) \
   $(LIBBITCOIN_COMMON) \
   $(LIBBITCOIN_UTIL) \
   $(LIBBITCOIN_CONSENSUS) \
   $(LIBBITCOIN_CRYPTO) \
+  $(CRYPTO_LIBS) \
   $(LIBSECP256K1)
 #
 
-# blackmore-wallet binary #
-blackmore_wallet_SOURCES = bitcoin-wallet.cpp
-blackmore_wallet_SOURCES += init/bitcoin-wallet.cpp
-blackmore_wallet_CPPFLAGS = $(blackmore_bin_cppflags)
-blackmore_wallet_CXXFLAGS = $(blackmore_bin_cxxflags)
-blackmore_wallet_LDFLAGS = $(blackmore_bin_ldflags)
-blackmore_wallet_LDADD = \
+# kotia-wallet binary #
+kotia_wallet_SOURCES = bitcoin-wallet.cpp
+kotia_wallet_SOURCES += init/bitcoin-wallet.cpp
+kotia_wallet_CPPFLAGS = $(kotia_bin_cppflags)
+kotia_wallet_CXXFLAGS = $(kotia_bin_cxxflags)
+kotia_wallet_LDFLAGS = $(kotia_bin_ldflags)
+kotia_wallet_LDADD = \
   $(LIBBITCOIN_WALLET_TOOL) \
   $(LIBBITCOIN_WALLET) \
   $(LIBBITCOIN_NODE) \
@@ -874,6 +884,7 @@ blackmore_wallet_LDADD = \
   $(LIBUNIVALUE) \
   $(LIBBITCOIN_CONSENSUS) \
   $(LIBBITCOIN_CRYPTO) \
+  $(CRYPTO_LIBS) \
   $(LIBLEVELDB) \
   $(LIBMEMENV) \
   $(LIBSECP256K1) \
@@ -881,40 +892,41 @@ blackmore_wallet_LDADD = \
   $(SQLITE_LIBS)
 
 if TARGET_WINDOWS
-blackmore_wallet_SOURCES += bitcoin-wallet-res.rc
+kotia_wallet_SOURCES += bitcoin-wallet-res.rc
 endif
 #
 
-# blackmore-util binary #
-blackmore_util_SOURCES = bitcoin-util.cpp
-blackmore_util_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-blackmore_util_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-blackmore_util_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
+# kotia-util binary #
+kotia_util_SOURCES = bitcoin-util.cpp
+kotia_util_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+kotia_util_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+kotia_util_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
 
 if TARGET_WINDOWS
-blackmore_util_SOURCES += bitcoin-util-res.rc
+kotia_util_SOURCES += bitcoin-util-res.rc
 endif
 
-blackmore_util_LDADD = \
+kotia_util_LDADD = \
   $(LIBBITCOIN_COMMON) \
   $(LIBBITCOIN_UTIL) \
   $(LIBUNIVALUE) \
   $(LIBBITCOIN_CONSENSUS) \
   $(LIBBITCOIN_CRYPTO) \
+  $(CRYPTO_LIBS) \
   $(LIBSECP256K1)
 #
 
-# blackmore-chainstate binary #
-blackmore_chainstate_SOURCES = bitcoin-chainstate.cpp
-blackmore_chainstate_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BOOST_CPPFLAGS)
-blackmore_chainstate_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+# kotia-chainstate binary #
+kotia_chainstate_SOURCES = bitcoin-chainstate.cpp
+kotia_chainstate_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BOOST_CPPFLAGS)
+kotia_chainstate_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 
-blackmore_chainstate_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(PTHREAD_FLAGS) $(LIBTOOL_APP_LDFLAGS) -static
-blackmore_chainstate_LDADD = $(LIBBITCOINKERNEL)
+kotia_chainstate_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(PTHREAD_FLAGS) $(LIBTOOL_APP_LDFLAGS) -static
+kotia_chainstate_LDADD = $(LIBBITCOINKERNEL)
 
 # libtool is unable to calculate this indirect dependency, presumably because it's a subproject.
 # libsecp256k1 only needs to be linked in when libbitcoinkernel is static.
-blackmore_chainstate_LDADD += $(LIBSECP256K1)
+kotia_chainstate_LDADD += $(LIBSECP256K1)
 #
 
 # bitcoinkernel library #
@@ -922,7 +934,7 @@ if BUILD_BITCOIN_KERNEL_LIB
 lib_LTLIBRARIES += $(LIBBITCOINKERNEL)
 
 libbitcoinkernel_la_LDFLAGS = $(AM_LDFLAGS) -no-undefined $(RELDFLAGS) $(PTHREAD_FLAGS)
-libbitcoinkernel_la_LIBADD = $(LIBBITCOIN_CRYPTO) $(LIBLEVELDB) $(LIBMEMENV) $(LIBSECP256K1)
+libbitcoinkernel_la_LIBADD = $(LIBBITCOIN_CRYPTO) $(CRYPTO_LIBS) $(LIBLEVELDB) $(LIBMEMENV) $(LIBSECP256K1)
 libbitcoinkernel_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/obj -I$(srcdir)/secp256k1/include $(BOOST_CPPFLAGS) $(LEVELDB_CPPFLAGS)
 
 # libbitcoinkernel requires default symbol visibility, explicitly specify that
@@ -972,6 +984,7 @@ libbitcoinkernel_la_SOURCES = \
   pow.cpp \
   primitives/block.cpp \
   primitives/transaction.cpp \
+  pqverify.cpp \
   pubkey.cpp \
   random.cpp \
   randomenv.cpp \

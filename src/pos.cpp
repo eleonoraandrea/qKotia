@@ -174,7 +174,8 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
         // Only enforce SegWit and Taproot script flags once their respective
         // deployments are active after pindexPrev, to avoid mixed-version
         // consensus splits during BIP-9 signaling and pre-activation IBD.
-        uint32_t script_flags{SCRIPT_VERIFY_P2SH};
+        // Without the Q rule anyone could use the Q coins of others as kernels here.
+        uint32_t script_flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_CHECKPQ};
         if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
             script_flags |= SCRIPT_VERIFY_WITNESS;
         }
@@ -188,7 +189,7 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
         }
     }
 
-    if (!CheckStakeKernelHash(pindexPrev, nBits, (coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime), coinPrev.out.nValue, txin.prevout, nTimeTx, LogInstance().WillLogCategory(BCLog::COINSTAKE)))
+    if (!CheckStakeKernelHash(pindexPrev, nBits, coinPrev.nTime, coinPrev.out.nValue, txin.prevout, nTimeTx, LogInstance().WillLogCategory(BCLog::COINSTAKE)))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "stake-check-kernel-failed", strprintf("CheckProofOfStake(): check kernel failed on coinstake %s", tx.GetHash().ToString()));
 
     return true;
@@ -226,7 +227,7 @@ bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, co
             return false;
         }
 
-        return CheckStakeKernelHash(pindexPrev, nBits, (coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime), coinPrev.out.nValue, prevout, nTime);
+        return CheckStakeKernelHash(pindexPrev, nBits, coinPrev.nTime, coinPrev.out.nValue, prevout, nTime);
     } else {
         // found in cache
         const CStakeCache& stake = it->second;
@@ -272,6 +273,6 @@ void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevo
         return;
     }
 
-    CStakeCache c(coinPrev.nHeight, blockFrom->GetBlockHash(), (coinPrev.nTime ? coinPrev.nTime : blockFrom->nTime), coinPrev.out.nValue);
+    CStakeCache c(coinPrev.nHeight, blockFrom->GetBlockHash(), coinPrev.nTime, coinPrev.out.nValue);
     cache.emplace(prevout, c);
 } // blackcoin: stakecache

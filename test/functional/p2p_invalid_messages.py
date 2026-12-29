@@ -7,6 +7,10 @@
 import random
 import time
 
+from test_framework.blocktools import (
+    create_block,
+    create_coinbase,
+)
 from test_framework.messages import (
     CBlockHeader,
     CInv,
@@ -15,6 +19,7 @@ from test_framework.messages import (
     MAX_PROTOCOL_MESSAGE_LENGTH,
     MSG_TX,
     from_hex,
+    msg_block,
     msg_getdata,
     msg_headers,
     msg_inv,
@@ -236,7 +241,7 @@ class InvalidMessagesTest(BitcoinTestFramework):
         self.test_addrv2('unrecognized network',
             [
                 'received: addrv2 (25 bytes)',
-                '9.9.9.9:15714',
+                '9.9.9.9:8333',
                 'Added 1 addresses',
             ],
             bytes.fromhex(
@@ -289,9 +294,9 @@ class InvalidMessagesTest(BitcoinTestFramework):
         blockheader.nTime = int(time.time())
         blockheader.nBits = blockheader_tip.nBits
         blockheader.rehash()
-        while not blockheader.hash.startswith('0'):
+        while blockheader.calc_pow_hash() >> 252 != 0x0:
             blockheader.nNonce += 1
-            blockheader.rehash()
+        blockheader.rehash()
         peer = self.nodes[0].add_p2p_connection(P2PInterface())
         peer.send_and_ping(msg_headers([blockheader]))
         assert_equal(self.nodes[0].getblockchaininfo()['headers'], 1)
@@ -299,10 +304,20 @@ class InvalidMessagesTest(BitcoinTestFramework):
         assert_equal(chaintips[0]['status'], 'headers-only')
         assert_equal(chaintips[0]['hash'], blockheader.hash)
 
-        # invalidate PoW
-        while not blockheader.hash.startswith('f'):
-            blockheader.nNonce += 1
-            blockheader.rehash()
+        # A header alone does not say whether its block is mined or staked, so its work is checked with the block
+        block = create_block(int(blockheader_tip_hash, 16), create_coinbase(1), int(time.time()))
+        while block.calc_pow_hash() >> 252 != 0xf:
+            block.nNonce += 1
+        block.rehash()
+        peer.send_and_ping(msg_headers([CBlockHeader(block)]))
+        with self.nodes[0].assert_debug_log(['Misbehaving', 'high-hash']):
+            peer.send_message(msg_block(block))
+            peer.wait_for_disconnect()
+
+        # But no block can have a target above the limit
+        blockheader.nBits = 0x2100ffff
+        blockheader.rehash()
+        peer = self.nodes[0].add_p2p_connection(P2PInterface())
         with self.nodes[0].assert_debug_log(['Misbehaving', 'header with invalid proof of work']):
             peer.send_message(msg_headers([blockheader]))
             peer.wait_for_disconnect()

@@ -4,11 +4,10 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test the listsinceblock RPC."""
 
-from test_framework.address import key_to_p2wpkh
+from test_framework.address import key_to_p2pkh
 from test_framework.blocktools import COINBASE_MATURITY
 from test_framework.descriptors import descsum_create
 from test_framework.test_framework import BitcoinTestFramework
-from test_framework.messages import MAX_BIP125_RBF_SEQUENCE
 from test_framework.util import (
     assert_array_result,
     assert_equal,
@@ -43,7 +42,6 @@ class ListSinceBlockTest(BitcoinTestFramework):
         self.test_cant_read_block()
         self.test_double_spend()
         self.test_double_send()
-        self.double_spends_filtered()
         self.test_targetconfirmations()
         if self.options.descriptors:
             self.test_desc()
@@ -228,7 +226,7 @@ class ListSinceBlockTest(BitcoinTestFramework):
 
         # share utxo between nodes[1] and nodes[2]
         privkey, pubkey = generate_keypair(wif=True)
-        address = key_to_p2wpkh(pubkey)
+        address = key_to_p2pkh(pubkey)
         self.nodes[2].sendtoaddress(address, 10)
         self.generate(self.nodes[2], 6)
         self.nodes[2].importprivkey(privkey)
@@ -370,60 +368,13 @@ class ListSinceBlockTest(BitcoinTestFramework):
             if tx['txid'] == txid1:
                 assert_equal(tx['confirmations'], 2)
 
-    def double_spends_filtered(self):
-        '''
-        `listsinceblock` was returning conflicted transactions even if they
-        occurred before the specified cutoff blockhash
-        '''
-        self.log.info("Test spends filtered")
-        spending_node = self.nodes[2]
-        dest_address = spending_node.getnewaddress()
-
-        tx_input = dict(
-            sequence=MAX_BIP125_RBF_SEQUENCE, **next(u for u in spending_node.listunspent()))
-        rawtx = spending_node.createrawtransaction(
-            [tx_input], {dest_address: tx_input["amount"] - Decimal("0.00051000"),
-                         spending_node.getrawchangeaddress(): Decimal("0.00050000")})
-        signedtx = spending_node.signrawtransactionwithwallet(rawtx)
-        orig_tx_id = spending_node.sendrawtransaction(signedtx["hex"])
-        original_tx = spending_node.gettransaction(orig_tx_id)
-
-        double_tx = spending_node.bumpfee(orig_tx_id)
-
-        # check that both transactions exist
-        block_hash = spending_node.listsinceblock(
-            spending_node.getblockhash(spending_node.getblockcount()))
-        original_found = False
-        double_found = False
-        for tx in block_hash['transactions']:
-            if tx['txid'] == original_tx['txid']:
-                original_found = True
-            if tx['txid'] == double_tx['txid']:
-                double_found = True
-        assert_equal(original_found, True)
-        assert_equal(double_found, True)
-
-        lastblockhash = self.generate(spending_node, 1)[0]
-
-        # check that neither transaction exists
-        block_hash = spending_node.listsinceblock(lastblockhash)
-        original_found = False
-        double_found = False
-        for tx in block_hash['transactions']:
-            if tx['txid'] == original_tx['txid']:
-                original_found = True
-            if tx['txid'] == double_tx['txid']:
-                double_found = True
-        assert_equal(original_found, False)
-        assert_equal(double_found, False)
-
     def test_desc(self):
         """Make sure we can track coins by descriptor."""
         self.log.info("Test descriptor lookup by scriptPubKey.")
 
         # Create a watchonly wallet tracking two multisig descriptors.
-        multi_a = descsum_create("wsh(multi(1,tpubD6NzVbkrYhZ4YBNjUo96Jxd1u4XKWgnoc7LsA1jz3Yc2NiDbhtfBhaBtemB73n9V5vtJHwU6FVXwggTbeoJWQ1rzdz8ysDuQkpnaHyvnvzR/*,tpubD6NzVbkrYhZ4YHdDGMAYGaWxMSC1B6tPRTHuU5t3BcfcS3nrF523iFm5waFd1pP3ZvJt4Jr8XmCmsTBNx5suhcSgtzpGjGMASR3tau1hJz4/*))")
-        multi_b = descsum_create("wsh(multi(1,tpubD6NzVbkrYhZ4YHdDGMAYGaWxMSC1B6tPRTHuU5t3BcfcS3nrF523iFm5waFd1pP3ZvJt4Jr8XmCmsTBNx5suhcSgtzpGjGMASR3tau1hJz4/*,tpubD6NzVbkrYhZ4Y2RLiuEzNQkntjmsLpPYDm3LTRBYynUQtDtpzeUKAcb9sYthSFL3YR74cdFgF5mW8yKxv2W2CWuZDFR2dUpE5PF9kbrVXNZ/*))")
+        multi_a = descsum_create("sh(multi(1,xpub661MyMwAqRbcGPBt2cA173HeZwRfXJHk4UkZoTgqhdr8dRYtdfp6Z8X4Qj6KXHCFJ2MPgMxDiPhtzVxzFwTGWaQhaPPgBhFBAsCAXxzXiov/*,xpub661MyMwAqRbcGVSMpABT4fBb2K6MBiPKsphc7Xptqhuigm89ArAxZp6FhYAqVKRon1mySjLFzfNjBGgmZE2fpAzPqQ4y3jgvrTTUpqk8yj2/*))")
+        multi_b = descsum_create("sh(multi(1,xpub661MyMwAqRbcGVSMpABT4fBb2K6MBiPKsphc7Xptqhuigm89ArAxZp6FhYAqVKRon1mySjLFzfNjBGgmZE2fpAzPqQ4y3jgvrTTUpqk8yj2/*,xpub661MyMwAqRbcGEEVGiFuAVRRZcgDMRtUg8T36s8QdsiX8wE7vRdE2AvKdWouukNokWaA13johywTSnqMXAenK5TG9efiwx9zVRejzYk8SMz/*))")
         self.nodes[0].createwallet(wallet_name="wo", descriptors=True, disable_private_keys=True)
         wo_wallet = self.nodes[0].get_wallet_rpc("wo")
         wo_wallet.importdescriptors([
@@ -491,7 +442,7 @@ class ListSinceBlockTest(BitcoinTestFramework):
 
     def test_label(self):
         self.log.info('Test passing "label" argument fetches incoming transactions having the specified label')
-        new_addr = self.nodes[1].getnewaddress(label="new_addr", address_type="bech32")
+        new_addr = self.nodes[1].getnewaddress(label="new_addr")
 
         self.nodes[2].sendtoaddress(address=new_addr, amount="0.001")
         self.generate(self.nodes[2], 1)

@@ -22,6 +22,7 @@ std::string GetTxnOutputType(TxoutType t)
     case TxoutType::PUBKEY: return "pubkey";
     case TxoutType::PUBKEYHASH: return "pubkeyhash";
     case TxoutType::SCRIPTHASH: return "scripthash";
+    case TxoutType::PQKEYHASH: return "pqkeyhash";
     case TxoutType::MULTISIG: return "multisig";
     case TxoutType::NULL_DATA: return "nulldata";
     case TxoutType::ANCHOR: return "anchor";
@@ -50,6 +51,15 @@ static bool MatchPayToPubkeyHash(const CScript& script, valtype& pubkeyhash)
 {
     if (script.size() == 25 && script[0] == OP_DUP && script[1] == OP_HASH160 && script[2] == 20 && script[23] == OP_EQUALVERIFY && script[24] == OP_CHECKSIG) {
         pubkeyhash = valtype(script.begin () + 3, script.begin() + 23);
+        return true;
+    }
+    return false;
+}
+
+static bool MatchPayToPQKeyHash(const CScript& script, valtype& pubkeyhash)
+{
+    if (script.IsPayToPQKeyHash()) {
+        pubkeyhash = valtype(script.begin() + 1, script.begin() + 21);
         return true;
     }
     return false;
@@ -192,6 +202,11 @@ TxoutType Solver(const CScript& scriptPubKey, std::vector<std::vector<unsigned c
     if (MatchPayToPubkeyHash(scriptPubKey, data)) {
         vSolutionsRet.push_back(std::move(data));
         return TxoutType::PUBKEYHASH;
+    }
+
+    if (MatchPayToPQKeyHash(scriptPubKey, data)) {
+        vSolutionsRet.push_back(std::move(data));
+        return TxoutType::PQKEYHASH;
     }
 
     int required;

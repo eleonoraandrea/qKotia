@@ -10,7 +10,7 @@ from time import sleep
 from io import BytesIO
 
 from test_framework.address import (
-    ADDRESS_BCRT1_P2WSH_OP_TRUE,
+    ADDRESS_BCRT1_P2SH_OP_TRUE,
     ADDRESS_BCRT1_UNSPENDABLE,
 )
 from test_framework.blocktools import (
@@ -282,7 +282,7 @@ class ZMQTest (BitcoinTestFramework):
         assert_equal(hashtx.receive().hex(), disconnect_cb)
 
         # Generate 2 blocks in nodes[1] to a different address to ensure split
-        connect_blocks = self.generatetoaddress(self.nodes[1], 2, ADDRESS_BCRT1_P2WSH_OP_TRUE, sync_fun=self.no_op)
+        connect_blocks = self.generatetoaddress(self.nodes[1], 2, ADDRESS_BCRT1_P2SH_OP_TRUE, sync_fun=self.no_op)
 
         # nodes[0] will reorg chain after connecting back nodes[1]
         self.connect_nodes(0, 1)
@@ -332,7 +332,7 @@ class ZMQTest (BitcoinTestFramework):
         assert_equal((self.nodes[0].getbestblockhash(), "C", None), seq.receive_sequence())
 
         # Generate 2 blocks in nodes[1] to a different address to ensure a chain split
-        self.generatetoaddress(self.nodes[1], 2, ADDRESS_BCRT1_P2WSH_OP_TRUE, sync_fun=self.no_op)
+        self.generatetoaddress(self.nodes[1], 2, ADDRESS_BCRT1_P2SH_OP_TRUE, sync_fun=self.no_op)
 
         # nodes[0] will reorg chain after connecting back nodes[1]
         self.connect_nodes(0, 1)
@@ -344,23 +344,12 @@ class ZMQTest (BitcoinTestFramework):
         assert_equal((self.nodes[1].getblockhash(block_count), "C", None), seq.receive_sequence())
 
         self.log.info("Wait for tx from second node")
-        payment_tx = self.wallet.send_self_transfer(from_node=self.nodes[1])
-        payment_txid = payment_tx['txid']
+        payment_txid = self.wallet.send_self_transfer(from_node=self.nodes[1])['txid']
         self.sync_all()
         self.log.info("Testing sequence notifications with mempool sequence values")
 
         # Should receive the broadcasted txid.
         assert_equal((payment_txid, "A", seq_num), seq.receive_sequence())
-        seq_num += 1
-
-        self.log.info("Testing RBF notification")
-        # Replace it to test eviction/addition notification
-        payment_tx['tx'].vout[0].nValue -= 1000
-        rbf_txid = self.nodes[1].sendrawtransaction(payment_tx['tx'].serialize().hex())
-        self.sync_all()
-        assert_equal((payment_txid, "R", seq_num), seq.receive_sequence())
-        seq_num += 1
-        assert_equal((rbf_txid, "A", seq_num), seq.receive_sequence())
         seq_num += 1
 
         # Doesn't get published when mined, make a block and tx to "flush" the possibility
@@ -401,7 +390,7 @@ class ZMQTest (BitcoinTestFramework):
         assert self.nodes[0].getrawmempool(mempool_sequence=True)["mempool_sequence"] > seq_num
 
         assert_equal((best_hash, "D", None), seq.receive_sequence())
-        assert_equal((rbf_txid, "A", seq_num), seq.receive_sequence())
+        assert_equal((payment_txid, "A", seq_num), seq.receive_sequence())
         seq_num += 1
 
         # Other things may happen but aren't wallet-deterministic so we don't test for them currently
@@ -409,50 +398,46 @@ class ZMQTest (BitcoinTestFramework):
         self.generatetoaddress(self.nodes[1], 1, ADDRESS_BCRT1_UNSPENDABLE)
 
         self.log.info("Evict mempool transaction by block conflict")
-        orig_tx = self.wallet.send_self_transfer(from_node=self.nodes[0])
-        orig_txid = orig_tx['txid']
+        # Kotia has no replacement (RBF): the payment that gets mined never was in the mempool, another one with the same coin was
+        mined_tx = self.wallet.create_self_transfer()
+        mined_tx['tx'].vout[0].nValue -= 1000
+        evicted_txid = self.nodes[0].sendrawtransaction(mined_tx['tx'].serialize().hex())
 
         # More to be simply mined
         more_tx = []
         for _ in range(5):
             more_tx.append(self.wallet.send_self_transfer(from_node=self.nodes[0]))
 
-        orig_tx['tx'].vout[0].nValue -= 1000
-        bump_txid = self.nodes[0].sendrawtransaction(orig_tx['tx'].serialize().hex())
-        # Mine the pre-bump tx
-        txs_to_add = [orig_tx['hex']] + [tx['hex'] for tx in more_tx]
-        block = create_block(int(self.nodes[0].getbestblockhash(), 16), create_coinbase(self.nodes[0].getblockcount()+1), txlist=txs_to_add)
+        txs_to_add = [mined_tx['hex']] + [tx['hex'] for tx in more_tx]
+        # Not in the future, this node starts again with the real time
+        best = self.nodes[0].getblockheader(self.nodes[0].getbestblockhash())
+        block = create_block(int(best['hash'], 16), create_coinbase(best['height'] + 1), ntime=best['time'] + 1, txlist=txs_to_add)
         add_witness_commitment(block)
         block.solve()
         assert_equal(self.nodes[0].submitblock(block.serialize().hex()), None)
         tip = self.nodes[0].getbestblockhash()
         assert_equal(int(tip, 16), block.sha256)
-        orig_txid_2 = self.wallet.send_self_transfer(from_node=self.nodes[0])['txid']
+        last_txid = self.wallet.send_self_transfer(from_node=self.nodes[0])['txid']
 
         # Flush old notifications until evicted tx original entry
         (hash_str, label, mempool_seq) = seq.receive_sequence()
-        while hash_str != orig_txid:
+        while hash_str != evicted_txid:
             (hash_str, label, mempool_seq) = seq.receive_sequence()
         mempool_seq += 1
 
-        # Added original tx
+        # Added the payment that will be evicted
         assert_equal(label, "A")
         # More transactions to be simply mined
         for i in range(len(more_tx)):
             assert_equal((more_tx[i]['txid'], "A", mempool_seq), seq.receive_sequence())
             mempool_seq += 1
-        # Bumped by rbf
-        assert_equal((orig_txid, "R", mempool_seq), seq.receive_sequence())
-        mempool_seq += 1
-        assert_equal((bump_txid, "A", mempool_seq), seq.receive_sequence())
-        mempool_seq += 1
         # Conflict announced first, then block
-        assert_equal((bump_txid, "R", mempool_seq), seq.receive_sequence())
+        assert_equal((evicted_txid, "R", mempool_seq), seq.receive_sequence())
         mempool_seq += 1
         assert_equal((tip, "C", None), seq.receive_sequence())
         mempool_seq += len(more_tx)
         # Last tx
-        assert_equal((orig_txid_2, "A", mempool_seq), seq.receive_sequence())
+        assert_equal((last_txid, "A", mempool_seq), seq.receive_sequence())
         mempool_seq += 1
         self.generatetoaddress(self.nodes[0], 1, ADDRESS_BCRT1_UNSPENDABLE)
         self.sync_all()  # want to make sure we didn't break "consensus" for other tests
@@ -498,11 +483,8 @@ class ZMQTest (BitcoinTestFramework):
             get_raw_seq = mempool_snapshot["mempool_sequence"]
 
         # Things continue to happen in the "interim" while waiting for snapshot results
-        # We have node 0 do all these to avoid p2p races with RBF announcements
         for _ in range(num_txs):
             txs.append(self.wallet.send_self_transfer(from_node=self.nodes[0]))
-        txs[-1]['tx'].vout[0].nValue -= 1000
-        self.nodes[0].sendrawtransaction(txs[-1]['tx'].serialize().hex())
         self.sync_all()
         self.generatetoaddress(self.nodes[0], 1, ADDRESS_BCRT1_UNSPENDABLE)
         final_txid = self.wallet.send_self_transfer(from_node=self.nodes[0])['txid']
@@ -518,10 +500,10 @@ class ZMQTest (BitcoinTestFramework):
                     raise Exception(f"We somehow jumped mempool sequence numbers! zmq_mem_seq: {zmq_mem_seq} > get_raw_seq: {get_raw_seq}")
 
         # 4) Moving forward, we apply the delta to our local view
-        #    remaining txs(5) + 1 rbf(A+R) + 1 block connect + 1 final tx
+        #    remaining txs(5) + 1 block connect + 1 final tx
         expected_sequence = get_raw_seq
         r_gap = 0
-        for _ in range(num_txs + 2 + 1 + 1):
+        for _ in range(num_txs + 1 + 1):
             (hash_str, label, mempool_sequence) = seq.receive_sequence()
             if mempool_sequence is not None:
                 if mempool_sequence != expected_sequence:

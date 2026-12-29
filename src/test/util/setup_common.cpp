@@ -135,6 +135,7 @@ BasicTestingSetup::BasicTestingSetup(const ChainType chainType, TestOpts opts)
             "-debug",
             "-debugexclude=libevent",
             "-debugexclude=leveldb",
+            "-testlowdifficulty",
         },
         opts.extra_args);
     if (G_TEST_COMMAND_LINE_ARGUMENTS) {
@@ -354,7 +355,7 @@ TestChain100Setup::TestChain100Setup(
     TestOpts opts)
     : TestingSetup{ChainType::REGTEST, opts}
 {
-    SetMockTime(1598887952);
+    SetMockTime(1700000000); // Kotia started in November 2021
     constexpr std::array<unsigned char, 32> vchKey = {
         {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}};
     coinbaseKey.Set(vchKey.begin(), vchKey.end(), true);
@@ -567,6 +568,8 @@ void TestChain100Setup::MockMempoolMinFee(const CFeeRate& target_feerate)
     // Transactions in the mempool will affect the new minimum feerate.
     assert(m_node.mempool->size() == 0);
     // The target feerate cannot be too low...
+    // ...otherwise the transaction's feerate will need to be negative.
+    assert(target_feerate > CFeeRate(DEFAULT_INCREMENTAL_RELAY_FEE));
     // ...otherwise this is not meaningful. The feerate policy uses the maximum of both feerates.
     assert(target_feerate > m_node.mempool->m_opts.min_relay_feerate);
 
@@ -580,12 +583,14 @@ void TestChain100Setup::MockMempoolMinFee(const CFeeRate& target_feerate)
     BulkTransaction(mtx, 4000);
     const auto tx{MakeTransactionRef(mtx)};
     LockPoints lp;
-    // The new mempool min feerate is equal to the removed package's feerate .
-    const auto tx_fee = target_feerate.GetFee(GetVirtualTransactionSize(*tx));
+    // The new mempool min feerate is equal to the removed package's feerate + incremental feerate.
+    const auto tx_fee = target_feerate.GetFee(GetVirtualTransactionSize(*tx)) -
+        CFeeRate(DEFAULT_INCREMENTAL_RELAY_FEE).GetFee(GetVirtualTransactionSize(*tx));
     m_node.mempool->addUnchecked(CTxMemPoolEntry(tx, /*fee=*/tx_fee,
                                                  /*time=*/0, /*entry_height=*/1, /*entry_sequence=*/0,
                                                  /*spends_coinbase=*/true, /*sigops_cost=*/1, lp));
     m_node.mempool->TrimToSize(0);
+    assert(m_node.mempool->GetMinFee() == target_feerate);
 }
 /**
  * @returns a real block (fbdc9c2bb32f6f7c616781496a0980d83f3dd5b61aa546b6933dd235a9d0b647)

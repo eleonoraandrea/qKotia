@@ -255,7 +255,7 @@ mkdir -p "$DISTSRC"
 
     sed -i.old 's/-lstdc++ //g' config.status libtool
 
-    # Build Blackcoin More
+    # Build kotia
     make --jobs="$JOBS" ${V:+V=1}
 
     # Check that symbol/security checks tools are sane.
@@ -274,12 +274,12 @@ mkdir -p "$DISTSRC"
             ;;
     esac
 
-    # Setup the directory where our Blackcoin More build for HOST will be
+    # Setup the directory where our kotia build for HOST will be
     # installed. This directory will also later serve as the input for our
     # binary tarballs.
     INSTALLPATH="${PWD}/installed/${DISTNAME}"
     mkdir -p "${INSTALLPATH}"
-    # Install built Blackcoin More to $INSTALLPATH
+    # Install built kotia to $INSTALLPATH
     case "$HOST" in
         *darwin*)
             make install-strip DESTDIR="${INSTALLPATH}" ${V:+V=1}
@@ -315,9 +315,9 @@ mkdir -p "$DISTSRC"
                 ;;
         esac
 
-        # copy over the example blackmore.conf file. if contrib/devtools/gen-blackmore-conf.sh
+        # copy over the example kotia.conf file. if contrib/devtools/gen-kotia-conf.sh
         # has not been run before buildling, this file will be a stub
-        cp "${DISTSRC}/share/examples/blackmore.conf" "${DISTNAME}/"
+        cp "${DISTSRC}/share/examples/kotia.conf" "${DISTNAME}/"
 
         cp -r "${DISTSRC}/share/rpcauth" "${DISTNAME}/share/"
 

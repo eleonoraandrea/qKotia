@@ -31,6 +31,7 @@ public:
 
     void setSigners(const std::vector<std::unique_ptr<interfaces::ExternalSigner>>& signers);
 
+    void setWalletName(const QString& name);
     QString walletName() const;
     bool isEncryptWalletChecked() const;
     bool isDisablePrivateKeysChecked() const;

@@ -153,34 +153,34 @@ dist/
 # Blackcoin specifics
 
 #binaries
-src/blackmore
-src/blackmored
-src/blackmore-cli
-src/blackmore-gui
-src/blackmore-node
-src/blackmore-tx
-src/blackmore-util
-src/blackmore-chainstate
-src/blackmore-wallet
-src/test/test_blackmore
-src/qt/test/test_blackmore-qt
+src/kotia
+src/kotiad
+src/kotia-cli
+src/kotia-gui
+src/kotia-node
+src/kotia-tx
+src/kotia-util
+src/kotia-chainstate
+src/kotia-wallet
+src/test/test_kotia
+src/qt/test/test_kotia-qt
 
 # autoreconf
-src/qt/blackmore-qt.config
-src/qt/blackmore-qt.creator
-src/qt/blackmore-qt.creator.user
-src/qt/blackmore-qt.files
-src/qt/blackmore-qt.includes
+src/qt/kotia-qt.config
+src/qt/kotia-qt.creator
+src/qt/kotia-qt.creator.user
+src/qt/kotia-qt.files
+src/qt/kotia-qt.includes
 
 # Compilation and Qt preprocessor part
-src/qt/blackmore-qt
-Blackmore-Qt.app
+src/qt/kotia-qt
+kotia-Qt.app
 
 # Unit-tests
-blackmore-qt_test
+kotia-qt_test
 
-# Output from running db62 installation
-db62/
+# Output from running db53 installation
+db53/
 
 # VSCode
 .vscode/*

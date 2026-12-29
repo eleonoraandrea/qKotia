@@ -2,7 +2,7 @@
 
 **Updated for FreeBSD [14.0](https://www.freebsd.org/releases/14.0R/announce/)**
 
-This guide describes how to build blackmored, command-line utilities, and GUI on FreeBSD.
+This guide describes how to build kotiad, command-line utilities, and GUI on FreeBSD.
 
 ## Preparation
 
@@ -16,16 +16,16 @@ pkg install autoconf automake boost-libs git gmake libevent libtool pkgconf
 
 See [dependencies.md](dependencies.md) for a complete overview.
 
-### 2. Clone Blackcoin Repo
-Now that `git` and all the required dependencies are installed, let's clone the Blackcoin More repository to a directory. All build scripts and commands will run from this directory.
+### 2. Clone Kotia Repo
+Now that `git` and all the required dependencies are installed, let's clone the kotia repository to a directory. All build scripts and commands will run from this directory.
 ``` bash
-git clone https://github.com/CoinBlack/blackcoin-more.git
+git clone https://github.com/eleonoraandrea/qKotia.git
 ```
 
 ### 3. Install Optional Dependencies
 
 #### Wallet Dependencies
-It is not necessary to build wallet functionality to run either `blackmored` or `blackmore-qt`.
+It is not necessary to build wallet functionality to run either `kotiad` or `kotia-qt`.
 
 ###### Descriptor Wallet Support
 
@@ -38,8 +38,8 @@ pkg install sqlite3
 ###### Legacy Wallet Support
 BerkeleyDB is only required if legacy wallet support is required.
 
-It is required to use Berkeley DB 4.8. You **cannot** use the BerkeleyDB library
-from ports. However, you can build DB 4.8 yourself [using depends](/depends).
+The distributed executables use Berkeley DB 5.3. You can build it yourself
+[using depends](/depends).
 
 ```
 gmake -C depends NO_BOOST=1 NO_LIBEVENT=1 NO_QT=1 NO_SQLITE=1 NO_NATPMP=1 NO_UPNP=1 NO_ZMQ=1 NO_USDT=1
@@ -94,11 +94,11 @@ pkg install python3 databases/py-sqlite3
 ```
 ---
 
-## Building Blackcoin More
+## Building kotia
 
 ### 1. Configuration
 
-There are many ways to configure Blackcoin More, here are a few common examples:
+There are many ways to configure kotia, here are a few common examples:
 
 ##### Descriptor Wallet and GUI:
 This explicitly enables the GUI and disables legacy wallet support, assuming `sqlite` and `qt` are installed.
@@ -109,11 +109,11 @@ This explicitly enables the GUI and disables legacy wallet support, assuming `sq
 
 ##### Descriptor & Legacy Wallet. No GUI:
 This enables support for both wallet types and disables the GUI, assuming
-`sqlite3` and `db4` are both installed.
+`sqlite3` and Berkeley DB are both installed.
 ```bash
 ./autogen.sh
 ./configure --with-gui=no \
-    BDB_LIBS="-L${BDB_PREFIX}/lib -ldb_cxx-4.8" \
+    BDB_LIBS="-L${BDB_PREFIX}/lib -ldb_cxx-5.3" \
     BDB_CFLAGS="-I${BDB_PREFIX}/include" \
     MAKE=gmake
 ```

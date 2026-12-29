@@ -4,12 +4,11 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test spending coinbase transactions.
 
-The coinbase transaction in block N can appear in block
-N+100... so is valid in the mempool when the best block
-height is N+99.
-This test makes sure coinbase spends that will be mature
-in the next block are accepted into the memory pool,
-but less mature coinbase spends are NOT.
+The rules of Kotia do not ask for a number of confirmations:
+the coinbase of the last block can be spent in the next one.
+Only the wallet waits until a reward is mature.
+This test makes sure such a spend is accepted, and that it
+leaves the memory pool if the block of the reward is taken back.
 """
 
 from test_framework.test_framework import BitcoinTestFramework
@@ -22,38 +21,31 @@ class MempoolSpendCoinbaseTest(BitcoinTestFramework):
         self.num_nodes = 1
 
     def run_test(self):
-        wallet = MiniWallet(self.nodes[0])
+        node = self.nodes[0]
+        wallet = MiniWallet(node)
 
-        # Invalidate two blocks, so that miniwallet has access to a coin that will mature in the next block
+        self.log.info("The youngest reward can be spent, neither the mempool nor a block asks for its maturity")
+        # The last blocks before this height paid to the miniwallet
         chain_height = 198
-        self.nodes[0].invalidateblock(self.nodes[0].getblockhash(chain_height + 1))
-        assert_equal(chain_height, self.nodes[0].getblockcount())
+        node.invalidateblock(node.getblockhash(chain_height + 1))
+        assert_equal(chain_height, node.getblockcount())
+        coinbase_txid = node.getblock(node.getblockhash(chain_height))['tx'][0]
+        spend = wallet.send_self_transfer(from_node=node, utxo_to_spend=wallet.get_utxo(txid=coinbase_txid))
+        assert_equal(node.getrawmempool(), [spend["txid"]])
+        self.generate(node, 1)
+        assert_equal(node.getrawmempool(), [])
 
-        # Coinbase at height chain_height-100+1 ok in mempool, should
-        # get mined. Coinbase at height chain_height-100+2 is
-        # too immature to spend.
-        coinbase_txid = lambda h: self.nodes[0].getblock(self.nodes[0].getblockhash(h))['tx'][0]
-        utxo_mature = wallet.get_utxo(txid=coinbase_txid(chain_height - 100 + 1))
-        utxo_immature = wallet.get_utxo(txid=coinbase_txid(chain_height - 100 + 2))
+        self.log.info("Taking back the block with the payment drops it, but it can be sent again")
+        node.invalidateblock(node.getbestblockhash())
+        assert_equal(node.getrawmempool(), [])
+        assert_equal(node.sendrawtransaction(spend["hex"]), spend["txid"])
+        assert_equal(node.getrawmempool(), [spend["txid"]])
 
-        spend_mature_id = wallet.send_self_transfer(from_node=self.nodes[0], utxo_to_spend=utxo_mature)["txid"]
-
-        # other coinbase should be too immature to spend
-        immature_tx = wallet.create_self_transfer(utxo_to_spend=utxo_immature)
-        assert_raises_rpc_error(-26,
-                                "bad-txns-premature-spend-of-coinbase",
-                                lambda: self.nodes[0].sendrawtransaction(immature_tx['hex']))
-
-        # mempool should have just the mature one
-        assert_equal(self.nodes[0].getrawmempool(), [spend_mature_id])
-
-        # mine a block, mature one should get confirmed
-        self.generate(self.nodes[0], 1)
-        assert_equal(set(self.nodes[0].getrawmempool()), set())
-
-        # ... and now previously immature can be spent:
-        spend_new_id = self.nodes[0].sendrawtransaction(immature_tx['hex'])
-        assert_equal(self.nodes[0].getrawmempool(), [spend_new_id])
+        self.log.info("Without the block of the reward there is nothing left to spend")
+        node.invalidateblock(node.getbestblockhash())
+        assert_equal(chain_height - 1, node.getblockcount())
+        assert_equal(node.getrawmempool(), [])
+        assert_raises_rpc_error(-25, "bad-txns-inputs-missingorspent", node.sendrawtransaction, spend["hex"])
 
 
 if __name__ == '__main__':

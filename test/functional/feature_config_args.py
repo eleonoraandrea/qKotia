@@ -40,7 +40,7 @@ class ConfArgsTest(BitcoinTestFramework):
             expected_msg=conf_in_config_file_err,
         )
         inc_conf_file_path = self.nodes[0].datadir_path / 'include.conf'
-        with open(self.nodes[0].datadir_path / 'blackmore.conf', 'a', encoding='utf-8') as conf:
+        with open(self.nodes[0].datadir_path / 'kotia.conf', 'a', encoding='utf-8') as conf:
             conf.write(f'includeconf={inc_conf_file_path}\n')
         with open(inc_conf_file_path, 'w', encoding='utf-8') as conf:
             conf.write('conf=some.conf\n')
@@ -98,7 +98,7 @@ class ConfArgsTest(BitcoinTestFramework):
         self.nodes[0].assert_start_raises_init_error(expected_msg='Error: Error reading configuration file: parse error on line 4, using # in rpcpassword can be ambiguous and should be avoided')
 
         inc_conf_file2_path = self.nodes[0].datadir_path / 'include2.conf'
-        with open(self.nodes[0].datadir_path / 'blackmore.conf', 'a', encoding='utf-8') as conf:
+        with open(self.nodes[0].datadir_path / 'kotia.conf', 'a', encoding='utf-8') as conf:
             conf.write(f'includeconf={inc_conf_file2_path}\n')
 
         with open(inc_conf_file_path, 'w', encoding='utf-8') as conf:
@@ -126,11 +126,11 @@ class ConfArgsTest(BitcoinTestFramework):
         env, default_datadir = util.get_temp_default_datadir(Path(self.options.tmpdir, "test_config_file_log"))
         default_datadir.mkdir(parents=True)
 
-        # Write a blackmore.conf file in the default data directory containing a
+        # Write a kotia.conf file in the default data directory containing a
         # datadir= line pointing at the node datadir.
         node = self.nodes[0]
         conf_text = node.bitcoinconf.read_text()
-        conf_path = default_datadir / "blackmore.conf"
+        conf_path = default_datadir / "kotia.conf"
         conf_path.write_text(f"datadir={node.datadir_path}\n{conf_text}")
 
         # Drop the node -datadir= argument during this test, because if it is
@@ -320,20 +320,20 @@ class ConfArgsTest(BitcoinTestFramework):
                 self.restart_node(0, extra_args=[connect_arg, '-seednode=fakeaddress2'])
 
     def test_ignored_conf(self):
-        self.log.info('Test error is triggered when the datadir in use contains a blackmore.conf file that would be ignored '
+        self.log.info('Test error is triggered when the datadir in use contains a kotia.conf file that would be ignored '
                       'because a conflicting -conf file argument is passed.')
         node = self.nodes[0]
         with tempfile.NamedTemporaryFile(dir=self.options.tmpdir, mode="wt", delete=False) as temp_conf:
             temp_conf.write(f"datadir={node.datadir_path}\n")
         node.assert_start_raises_init_error([f"-conf={temp_conf.name}"], re.escape(
-            f'Error: Data directory "{node.datadir_path}" contains a "blackmore.conf" file which is ignored, because a '
+            f'Error: Data directory "{node.datadir_path}" contains a "kotia.conf" file which is ignored, because a '
             f'different configuration file "{temp_conf.name}" from command line argument "-conf={temp_conf.name}" '
             f'is being used instead.') + r"[\s\S]*", match=ErrorMatch.FULL_REGEX)
 
         # Test that passing a redundant -conf command line argument pointing to
-        # the same blackmore.conf that would be loaded anyway does not trigger an
+        # the same kotia.conf that would be loaded anyway does not trigger an
         # error.
-        self.start_node(0, [f'-conf={node.datadir_path}/blackmore.conf'])
+        self.start_node(0, [f'-conf={node.datadir_path}/kotia.conf'])
         self.stop_node(0)
 
     def test_ignored_default_conf(self):
@@ -342,20 +342,20 @@ class ConfArgsTest(BitcoinTestFramework):
         if platform.system() == "Windows":
             return
 
-        self.log.info('Test error is triggered when blackmore.conf in the default data directory sets another datadir '
-                      'and it contains a different blackmore.conf file that would be ignored')
+        self.log.info('Test error is triggered when kotia.conf in the default data directory sets another datadir '
+                      'and it contains a different kotia.conf file that would be ignored')
 
         # Create a temporary directory that will be treated as the default data
-        # directory by blackmored.
+        # directory by kotiad.
         env, default_datadir = util.get_temp_default_datadir(Path(self.options.tmpdir, "home"))
         default_datadir.mkdir(parents=True)
 
-        # Write a blackmore.conf file in the default data directory containing a
+        # Write a kotia.conf file in the default data directory containing a
         # datadir= line pointing at the node datadir. This will trigger a
         # startup error because the node datadir contains a different
-        # blackmore.conf that would be ignored.
+        # kotia.conf that would be ignored.
         node = self.nodes[0]
-        (default_datadir / "blackmore.conf").write_text(f"datadir={node.datadir_path}\n")
+        (default_datadir / "kotia.conf").write_text(f"datadir={node.datadir_path}\n")
 
         # Drop the node -datadir= argument during this test, because if it is
         # specified it would take precedence over the datadir setting in the
@@ -363,51 +363,18 @@ class ConfArgsTest(BitcoinTestFramework):
         node_args = node.args
         node.args = [arg for arg in node.args if not arg.startswith("-datadir=")]
         node.assert_start_raises_init_error([], re.escape(
-            f'Error: Data directory "{node.datadir_path}" contains a "blackmore.conf" file which is ignored, because a '
-            f'different configuration file "{default_datadir}/blackmore.conf" from data directory "{default_datadir}" '
+            f'Error: Data directory "{node.datadir_path}" contains a "kotia.conf" file which is ignored, because a '
+            f'different configuration file "{default_datadir}/kotia.conf" from data directory "{default_datadir}" '
             f'is being used instead.') + r"[\s\S]*", env=env, match=ErrorMatch.FULL_REGEX)
         node.args = node_args
 
     def test_acceptstalefeeestimates_arg_support(self):
         # blackcoin: CBlockPolicyEstimator / -acceptstalefeeestimates is disabled in src/init.cpp
-        self.log.info("Test -acceptstalefeeestimates option is disabled on Blackcoin")
+        self.log.info("Test -acceptstalefeeestimates option is disabled on Kotia")
         self.nodes[0].assert_start_raises_init_error(
             extra_args=['-acceptstalefeeestimates=1'],
             expected_msg='Error: Error parsing command line arguments: Invalid parameter -acceptstalefeeestimates=1',
         )
-
-    def test_testnet3_deprecation_msg(self):
-        self.log.info("Test testnet3 deprecation warning")
-        t3_warning_log = "Warning: Support for testnet3 is deprecated and will be removed in an upcoming release. Consider switching to testnet4."
-
-        def warning_msg(node, approx_size):
-            return f'Warning: Disk space for "{node.datadir_path / node.chain / "blocks" }" may not accommodate the block files. Approximately {approx_size} GB of data will be stored in this directory.'
-
-        # Blackcoin testnet does not emit Bitcoin's testnet3 deprecation warning
-        self.nodes[0].chain = 'testnet'
-        self.nodes[0].replace_in_config([('regtest=', 'testnet='), ('[regtest]', '[test]')])
-        with self.nodes[0].assert_debug_log([], unexpected_msgs=[t3_warning_log]):
-            self.start_node(0)
-        # Some CI environments will have limited space and some others won't
-        # so we need to handle both cases as a valid result.
-        self.nodes[0].stderr.seek(0)
-        err = self.nodes[0].stdout.read()
-        self.nodes[0].stderr.seek(0)
-        self.nodes[0].stderr.truncate()
-        if err != b'' and err != warning_msg(self.nodes[0], 42):
-            raise AssertionError("Unexpected stderr after shutdown of Testnet3 node")
-        self.stop_node(0)
-
-        # Testnet4 node will not log the warning
-        self.nodes[0].chain = 'testnet4'
-        self.nodes[0].replace_in_config([('testnet=', 'testnet4='), ('[test]', '[testnet4]')])
-        with self.nodes[0].assert_debug_log([], unexpected_msgs=[t3_warning_log]):
-            self.start_node(0)
-        self.stop_node(0)
-
-        # Reset to regtest
-        self.nodes[0].chain = 'regtest'
-        self.nodes[0].replace_in_config([('testnet4=', 'regtest='), ('[testnet4]', '[regtest]')])
 
     def run_test(self):
         self.test_log_buffer()
@@ -422,7 +389,6 @@ class ConfArgsTest(BitcoinTestFramework):
         self.test_ignored_conf()
         self.test_ignored_default_conf()
         self.test_acceptstalefeeestimates_arg_support()
-        self.test_testnet3_deprecation_msg()
 
         # Remove the -datadir argument so it doesn't override the config file
         self.nodes[0].args = [arg for arg in self.nodes[0].args if not arg.startswith("-datadir")]
@@ -436,7 +402,7 @@ class ConfArgsTest(BitcoinTestFramework):
         self.nodes[0].assert_start_raises_init_error([f'-datadir={new_data_dir}'], f'Error: Specified data directory "{new_data_dir}" does not exist.')
 
         # Check that using non-existent datadir in conf file fails
-        conf_file = default_data_dir / "blackmore.conf"
+        conf_file = default_data_dir / "kotia.conf"
 
         # datadir needs to be set before [chain] section
         with open(conf_file, encoding='utf8') as f:

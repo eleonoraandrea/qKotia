@@ -202,6 +202,12 @@ util::Result<SelectionResult> SelectCoins(const CWallet& wallet, CoinsResult& av
                                           const CAmount& nTargetValue, const CCoinControl& coin_control,
                                           const CoinSelectionParams& coin_selection_params) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
 
+/**
+ * A transaction that is older than a coin it spends never becomes valid. A coin that has just been received can be some
+ * seconds ahead of our clock, so give the transaction the time of its newest coin if that is later than its own.
+ */
+void RaiseTimeToInputs(const CWallet& wallet, CMutableTransaction& tx);
+
 struct CreatedTransactionResult
 {
     CTransactionRef tx;

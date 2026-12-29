@@ -87,7 +87,7 @@ class RPCPackagesTest(BitcoinTestFramework):
         self.test_multiple_children()
         self.test_multiple_parents()
         self.test_conflicting()
-        self.test_rbf()
+        self.test_no_replacement()
         self.test_submitpackage()
         self.test_maxfeerate_submitpackage()
         self.test_maxburn_submitpackage()
@@ -203,7 +203,7 @@ class RPCPackagesTest(BitcoinTestFramework):
                 parent_coins.append(parent_tx["new_utxo"])
                 package_hex.append(parent_tx["hex"])
 
-            child_tx = self.wallet.create_self_transfer_multi(utxos_to_spend=parent_coins, fee_per_output=2000)
+            child_tx = self.wallet.create_self_transfer_multi(utxos_to_spend=parent_coins, fee_per_output=20000)
             for _ in range(10):
                 random.shuffle(package_hex)
                 testres_multiple = node.testmempoolaccept(rawtxs=package_hex + [child_tx['hex']])
@@ -274,7 +274,7 @@ class RPCPackagesTest(BitcoinTestFramework):
         # Regardless of error type, the child can never enter the mempool
         assert tx_child["txid"] not in node.getrawmempool()
 
-    def test_rbf(self):
+    def test_no_replacement(self):
         node = self.nodes[0]
 
         coin = self.wallet.get_utxo()
@@ -289,7 +289,7 @@ class RPCPackagesTest(BitcoinTestFramework):
         assert_fee_amount(fee, replaceable_tx["tx"].get_vsize(), testres_replaceable["fees"]["effective-feerate"])
         assert_equal(testres_replaceable["fees"]["effective-includes"], [replaceable_tx["wtxid"]])
 
-        # Replacement transaction is identical except has double the fee
+        # The second transaction is identical except has double the fee
         replacement_tx = self.wallet.create_self_transfer(utxo_to_spend=coin, sequence=MAX_BIP125_RBF_SEQUENCE, fee = 2 * fee)
         testres_rbf_conflicting = node.testmempoolaccept([replaceable_tx["hex"], replacement_tx["hex"]])
         assert_equal(testres_rbf_conflicting, [
@@ -297,16 +297,14 @@ class RPCPackagesTest(BitcoinTestFramework):
             {"txid": replacement_tx["txid"], "wtxid": replacement_tx["wtxid"], "package-error": "conflict-in-package"}
         ])
 
-        self.log.info("Test that packages cannot conflict with mempool transactions, even if a valid BIP125 RBF")
-        # This transaction is a valid BIP125 replace-by-fee
+        self.log.info("Test that a transaction in the mempool can not be replaced, not even with a higher fee")
         self.wallet.sendrawtransaction(from_node=node, tx_hex=replaceable_tx["hex"])
-        testres_rbf_single = node.testmempoolaccept([replacement_tx["hex"]])
-        assert testres_rbf_single[0]["allowed"]
-        testres_rbf_package = self.independent_txns_testres_blank + [{
+        conflict = {
             "txid": replacement_tx["txid"], "wtxid": replacement_tx["wtxid"], "allowed": False,
-            "reject-reason": "bip125-replacement-disallowed"
-        }]
-        self.assert_testres_equal(self.independent_txns_hex + [replacement_tx["hex"]], testres_rbf_package)
+            "reject-reason": "txn-mempool-conflict"
+        }
+        assert_equal(node.testmempoolaccept([replacement_tx["hex"]]), [conflict])
+        self.assert_testres_equal(self.independent_txns_hex + [replacement_tx["hex"]], self.independent_txns_testres_blank + [conflict])
 
     def assert_equal_package_results(self, node, testmempoolaccept_result, submitpackage_result):
         """Assert that a successful submitpackage result is consistent with testmempoolaccept
@@ -338,7 +336,7 @@ class RPCPackagesTest(BitcoinTestFramework):
             if partial_submit and random.choice([True, False]):
                 node.sendrawtransaction(parent_tx["hex"])
                 presubmitted_wtxids.add(parent_tx["wtxid"])
-        child_tx = self.wallet.create_self_transfer_multi(utxos_to_spend=[tx["new_utxo"] for tx in package_txns], fee_per_output=10000) #DEFAULT_FEE
+        child_tx = self.wallet.create_self_transfer_multi(utxos_to_spend=[tx["new_utxo"] for tx in package_txns], fee_per_output=int(DEFAULT_FEE * COIN))
         package_txns.append(child_tx)
 
         testmempoolaccept_result = node.testmempoolaccept(rawtxs=[tx["hex"] for tx in package_txns])

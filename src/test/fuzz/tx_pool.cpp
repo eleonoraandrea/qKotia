@@ -202,7 +202,10 @@ FUZZ_TARGET(tx_pool_standard, .init = initialize_tx_pool)
     outpoints_rbf = outpoints_supply;
 
     // The sum of the values of all spendable outpoints
-    const CAmount SUPPLY_TOTAL{Params().GetConsensus().nCoinbaseMaturity * 50 * COIN};
+    CAmount supply_total{0};
+    for (int height = 1; height <= Params().GetConsensus().nCoinbaseMaturity; ++height) {
+        supply_total += GetBlockSubsidy(height, Params().GetConsensus());
+    }
 
     SetMempoolConstraints(*node.args, fuzzed_data_provider);
     auto tx_pool_{MakeMempool(fuzzed_data_provider, node)};
@@ -226,7 +229,7 @@ FUZZ_TARGET(tx_pool_standard, .init = initialize_tx_pool)
             for (const auto& op : outpoints_supply) {
                 supply_now += GetAmount(op);
             }
-            Assert(supply_now == SUPPLY_TOTAL);
+            Assert(supply_now == supply_total);
         }
         Assert(!outpoints_supply.empty());
 
@@ -234,6 +237,7 @@ FUZZ_TARGET(tx_pool_standard, .init = initialize_tx_pool)
         const CTransactionRef tx = [&] {
             CMutableTransaction tx_mut;
             tx_mut.version = fuzzed_data_provider.ConsumeBool() ? TRUC_VERSION : CTransaction::CURRENT_VERSION;
+            tx_mut.nTime = fuzzed_data_provider.ConsumeBool() ? GetTime() : fuzzed_data_provider.ConsumeIntegral<uint32_t>();
             tx_mut.nLockTime = fuzzed_data_provider.ConsumeBool() ? 0 : fuzzed_data_provider.ConsumeIntegral<uint32_t>();
             const auto num_in = fuzzed_data_provider.ConsumeIntegralInRange<int>(1, outpoints_rbf.size());
             const auto num_out = fuzzed_data_provider.ConsumeIntegralInRange<int>(1, outpoints_rbf.size() * 2);

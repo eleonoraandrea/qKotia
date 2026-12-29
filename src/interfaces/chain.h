@@ -288,6 +288,9 @@ public:
     //! Check if transaction will pass the mempool's chain limits.
     virtual util::Result<void> checkChainLimits(const CTransactionRef& tx) = 0;
 
+    //! Mempool minimum fee.
+    virtual CFeeRate mempoolMinFee() = 0;
+
     //! Relay current minimum fee (from -minrelaytxfee settings).
     virtual CFeeRate relayMinFee() = 0;
 

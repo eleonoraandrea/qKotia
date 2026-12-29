@@ -8,7 +8,6 @@
 #include <core_io.h>
 #include <hash.h>
 #include <net.h>
-#include <signet.h>
 #include <uint256.h>
 #include <util/chaintype.h>
 #include <validation.h>
@@ -21,136 +20,14 @@
 
 BOOST_FIXTURE_TEST_SUITE(validation_tests, TestingSetup)
 
-// Blackcoin
-/*
-static void TestBlockSubsidyHalvings(const Consensus::Params& consensusParams)
+BOOST_AUTO_TEST_CASE(block_subsidy)
 {
-    int maxHalvings = 64;
-    CAmount nInitialSubsidy = 50 * COIN;
-
-    CAmount nPreviousSubsidy = nInitialSubsidy * 2; // for height == 0
-    BOOST_CHECK_EQUAL(nPreviousSubsidy, nInitialSubsidy * 2);
-    for (int nHalvings = 0; nHalvings < maxHalvings; nHalvings++) {
-        int nHeight = nHalvings * consensusParams.nSubsidyHalvingInterval;
-        CAmount nSubsidy = GetBlockSubsidy(nHeight, consensusParams);
-        BOOST_CHECK(nSubsidy <= nInitialSubsidy);
-        BOOST_CHECK_EQUAL(nSubsidy, nPreviousSubsidy / 2);
-        nPreviousSubsidy = nSubsidy;
+    const Consensus::Params& consensus{Params().GetConsensus()};
+    BOOST_CHECK_EQUAL(GetBlockSubsidy(1, consensus, /*fProofOfStake=*/false), 100000 * COIN);
+    for (const int height : {2, 3, 999999, 1000000, 1700000, 2000000000}) {
+        BOOST_CHECK_EQUAL(GetBlockSubsidy(height, consensus, /*fProofOfStake=*/false), 100 * COIN);
+        BOOST_CHECK_EQUAL(GetBlockSubsidy(height, consensus, /*fProofOfStake=*/true), 20 * COIN);
     }
-    BOOST_CHECK_EQUAL(GetBlockSubsidy(maxHalvings * consensusParams.nSubsidyHalvingInterval, consensusParams), 0);
-}
-
-static void TestBlockSubsidyHalvings(int nSubsidyHalvingInterval)
-{
-    Consensus::Params consensusParams;
-    consensusParams.nSubsidyHalvingInterval = nSubsidyHalvingInterval;
-    TestBlockSubsidyHalvings(consensusParams);
-}
-
-BOOST_AUTO_TEST_CASE(block_subsidy_test)
-{
-    const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    TestBlockSubsidyHalvings(chainParams->GetConsensus()); // As in main
-    TestBlockSubsidyHalvings(150); // As in regtest
-    TestBlockSubsidyHalvings(1000); // Just another interval
-}
-
-BOOST_AUTO_TEST_CASE(subsidy_limit_test)
-{
-    const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    CAmount nSum = 0;
-    for (int nHeight = 0; nHeight < 14000000; nHeight += 1000) {
-        CAmount nSubsidy = GetBlockSubsidy(nHeight, chainParams->GetConsensus());
-        BOOST_CHECK(nSubsidy <= 50 * COIN);
-        nSum += nSubsidy * 1000;
-        BOOST_CHECK(MoneyRange(nSum));
-    }
-    BOOST_CHECK_EQUAL(nSum, CAmount{2099999997690000});
-}
-*/
-
-BOOST_AUTO_TEST_CASE(signet_parse_tests)
-{
-    ArgsManager signet_argsman;
-    signet_argsman.ForceSetArg("-signetchallenge", "51"); // set challenge to OP_TRUE
-    const auto signet_params = CreateChainParams(signet_argsman, ChainType::SIGNET);
-    CBlock block;
-    BOOST_CHECK(signet_params->GetConsensus().signet_challenge == std::vector<uint8_t>{OP_TRUE});
-    CScript challenge{OP_TRUE};
-
-    // empty block is invalid
-    BOOST_CHECK(!SignetTxs::Create(block, challenge));
-    BOOST_CHECK(!CheckSignetBlockSolution(block, signet_params->GetConsensus()));
-
-    // no witness commitment
-    CMutableTransaction cb;
-    cb.vout.emplace_back(0, CScript{});
-    block.vtx.push_back(MakeTransactionRef(cb));
-    block.vtx.push_back(MakeTransactionRef(cb)); // Add dummy tx to exercise merkle root code
-    BOOST_CHECK(!SignetTxs::Create(block, challenge));
-    BOOST_CHECK(!CheckSignetBlockSolution(block, signet_params->GetConsensus()));
-
-    // no header is treated valid
-    std::vector<uint8_t> witness_commitment_section_141{0xaa, 0x21, 0xa9, 0xed};
-    for (int i = 0; i < 32; ++i) {
-        witness_commitment_section_141.push_back(0xff);
-    }
-    cb.vout.at(0).scriptPubKey = CScript{} << OP_RETURN << witness_commitment_section_141;
-    block.vtx.at(0) = MakeTransactionRef(cb);
-    BOOST_CHECK(SignetTxs::Create(block, challenge));
-    BOOST_CHECK(CheckSignetBlockSolution(block, signet_params->GetConsensus()));
-
-    // no data after header, valid
-    std::vector<uint8_t> witness_commitment_section_325{0xec, 0xc7, 0xda, 0xa2};
-    cb.vout.at(0).scriptPubKey = CScript{} << OP_RETURN << witness_commitment_section_141 << witness_commitment_section_325;
-    block.vtx.at(0) = MakeTransactionRef(cb);
-    BOOST_CHECK(SignetTxs::Create(block, challenge));
-    BOOST_CHECK(CheckSignetBlockSolution(block, signet_params->GetConsensus()));
-
-    // Premature end of data, invalid
-    witness_commitment_section_325.push_back(0x01);
-    witness_commitment_section_325.push_back(0x51);
-    cb.vout.at(0).scriptPubKey = CScript{} << OP_RETURN << witness_commitment_section_141 << witness_commitment_section_325;
-    block.vtx.at(0) = MakeTransactionRef(cb);
-    BOOST_CHECK(!SignetTxs::Create(block, challenge));
-    BOOST_CHECK(!CheckSignetBlockSolution(block, signet_params->GetConsensus()));
-
-    // has data, valid
-    witness_commitment_section_325.push_back(0x00);
-    cb.vout.at(0).scriptPubKey = CScript{} << OP_RETURN << witness_commitment_section_141 << witness_commitment_section_325;
-    block.vtx.at(0) = MakeTransactionRef(cb);
-    BOOST_CHECK(SignetTxs::Create(block, challenge));
-    BOOST_CHECK(CheckSignetBlockSolution(block, signet_params->GetConsensus()));
-
-    // Extraneous data, invalid
-    witness_commitment_section_325.push_back(0x00);
-    cb.vout.at(0).scriptPubKey = CScript{} << OP_RETURN << witness_commitment_section_141 << witness_commitment_section_325;
-    block.vtx.at(0) = MakeTransactionRef(cb);
-    BOOST_CHECK(!SignetTxs::Create(block, challenge));
-    BOOST_CHECK(!CheckSignetBlockSolution(block, signet_params->GetConsensus()));
-}
-
-//! Test retrieval of valid assumeutxo values.
-BOOST_AUTO_TEST_CASE(test_assumeutxo)
-{
-    const auto params = CreateChainParams(*m_node.args, ChainType::REGTEST);
-
-    // These heights don't have assumeutxo configurations associated, per the contents
-    // of kernel/chainparams.cpp.
-    std::vector<int> bad_heights{0, 100, 111, 115, 209, 211};
-
-    for (auto empty : bad_heights) {
-        const auto out = params->AssumeutxoForHeight(empty);
-        BOOST_CHECK(!out);
-    }
-
-    const auto out110 = *params->AssumeutxoForHeight(110);
-    BOOST_CHECK_EQUAL(out110.hash_serialized.ToString(), "6657b736d4fe4db0cbc796789e812d5dba7f5c143764b1b6905612f1830609d1");
-    BOOST_CHECK_EQUAL(out110.m_chain_tx_count, 111U);
-
-    const auto out110_2 = *params->AssumeutxoForBlockhash(uint256{"696e92821f65549c7ee134edceeeeaaa4105647a3c4fd9f298c0aec0ab50425c"});
-    BOOST_CHECK_EQUAL(out110_2.hash_serialized.ToString(), "6657b736d4fe4db0cbc796789e812d5dba7f5c143764b1b6905612f1830609d1");
-    BOOST_CHECK_EQUAL(out110_2.m_chain_tx_count, 111U);
 }
 
 BOOST_AUTO_TEST_CASE(block_malleation)
@@ -249,7 +126,6 @@ BOOST_AUTO_TEST_CASE(block_malleation)
             CMutableTransaction mtx;
             mtx.vin.resize(1);
             mtx.vout.resize(1);
-            mtx.vout[0].scriptPubKey.resize(4);
             block.vtx.push_back(MakeTransactionRef(mtx));
             block.hashMerkleRoot = block.vtx.back()->GetHash();
             assert(block.vtx.back()->IsCoinBase());
@@ -278,11 +154,11 @@ BOOST_AUTO_TEST_CASE(block_malleation)
         // The `random_tx` function used to mine the txs below simply created
         // empty transactions with a random version field.
         CMutableTransaction tx1;
-        BOOST_CHECK(DecodeHexTx(tx1, "ff204bd0000000000000", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK(DecodeHexTx(tx1, "8d00000000f15365000000000000", /*try_no_witness=*/true, /*try_witness=*/false));
         CMutableTransaction tx2;
-        BOOST_CHECK(DecodeHexTx(tx2, "8ae53c92000000000000", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK(DecodeHexTx(tx2, "e0706c0100f15365000000000000", /*try_no_witness=*/true, /*try_witness=*/false));
         CMutableTransaction tx3;
-        BOOST_CHECK(DecodeHexTx(tx3, "cdaf22d00002c6a7f848f8ae4d30054e61dcf3303d6fe01d282163341f06feecc10032b3160fcab87bdfe3ecfb769206ef2d991b92f8a268e423a6ef4d485f06", /*try_no_witness=*/true, /*try_witness=*/false));
+        BOOST_CHECK(DecodeHexTx(tx3, "c6d4b9fdd2253ca801f14686e9437200e87ffb1d68d42557cbb7495053b3343870813b1a8ac852abf6ab6c7980007393a72b01e755c2375ae3e0a3004f7fbfd1", /*try_no_witness=*/true, /*try_witness=*/false));
         {
             // Verify that double_sha256(txid1||txid2) == txid3
             HashWriter hasher;

@@ -7,7 +7,7 @@
 #include <qt/bitcoinunits.h>
 #include <qt/guiconstants.h>
 #include <qt/guiutil.h>
-// #include <qt/qvaluecombobox.h> // blackcoin: single-unit BLK, use label instead
+// #include <qt/qvaluecombobox.h> // blackcoin: single-unit KOT, use label instead
 
 #include <QApplication>
 #include <QAbstractSpinBox>
@@ -228,10 +228,10 @@ BitcoinAmountField::BitcoinAmountField(QWidget* parent)
 
     QHBoxLayout *layout = new QHBoxLayout(this);
     layout->addWidget(amount);
-    // unit = new QValueComboBox(this); // blackcoin: single-unit BLK, use label instead
+    // unit = new QValueComboBox(this); // blackcoin: single-unit KOT, use label instead
     // unit->setModel(new BitcoinUnits(this));
     // layout->addWidget(unit);
-    unit = new QLabel(QString("BLK"), this);
+    unit = new QLabel(QString("KOT"), this);
     layout->addWidget(unit);
     layout->addStretch(1);
     layout->setContentsMargins(0,0,0,0);
@@ -243,23 +243,23 @@ BitcoinAmountField::BitcoinAmountField(QWidget* parent)
 
     // If one if the widgets changes, the combined content changes as well
     connect(amount, &AmountSpinBox::valueChanged, this, &BitcoinAmountField::valueChanged);
-    // connect(unit, qOverload<int>(&QComboBox::currentIndexChanged), this, &BitcoinAmountField::unitChanged); // blackcoin: single-unit BLK
+    // connect(unit, qOverload<int>(&QComboBox::currentIndexChanged), this, &BitcoinAmountField::unitChanged); // blackcoin: single-unit KOT
 
     // Set default based on configuration
-    // unitChanged(unit->currentIndex()); // blackcoin: single-unit BLK, set unit directly
+    // unitChanged(unit->currentIndex()); // blackcoin: single-unit KOT, set unit directly
     amount->setDisplayUnit(BitcoinUnit::BTC);
 }
 
 void BitcoinAmountField::clear()
 {
     amount->clear();
-    // unit->setCurrentIndex(0); // blackcoin: single-unit BLK, no-op
+    // unit->setCurrentIndex(0); // blackcoin: single-unit KOT, no-op
 }
 
 void BitcoinAmountField::setEnabled(bool fEnabled)
 {
     amount->setEnabled(fEnabled);
-    // unit->setEnabled(fEnabled); // blackcoin: single-unit BLK, label always enabled
+    // unit->setEnabled(fEnabled); // blackcoin: single-unit KOT, label always enabled
 }
 
 bool BitcoinAmountField::validate()
@@ -291,7 +291,7 @@ bool BitcoinAmountField::eventFilter(QObject *object, QEvent *event)
 QWidget *BitcoinAmountField::setupTabChain(QWidget *prev)
 {
     QWidget::setTabOrder(prev, amount);
-    // QWidget::setTabOrder(amount, unit); // blackcoin: single-unit BLK, label not in tab chain
+    // QWidget::setTabOrder(amount, unit); // blackcoin: single-unit KOT, label not in tab chain
     // return unit;
     return amount;
 }
@@ -328,7 +328,7 @@ void BitcoinAmountField::setReadOnly(bool fReadOnly)
 
 void BitcoinAmountField::unitChanged(int idx)
 {
-    // blackcoin: single-unit BLK, dropdown removed. Logic kept for reference.
+    // blackcoin: single-unit KOT, dropdown removed. Logic kept for reference.
     // Use description tooltip for current unit for the combobox
     // unit->setToolTip(unit->itemData(idx, Qt::ToolTipRole).toString());
 
@@ -340,7 +340,7 @@ void BitcoinAmountField::unitChanged(int idx)
 
 void BitcoinAmountField::setDisplayUnit(BitcoinUnit new_unit)
 {
-    // unit->setValue(QVariant::fromValue(new_unit)); // blackcoin: single-unit BLK
+    // unit->setValue(QVariant::fromValue(new_unit)); // blackcoin: single-unit KOT
     amount->setDisplayUnit(BitcoinUnit::BTC);
 }
 

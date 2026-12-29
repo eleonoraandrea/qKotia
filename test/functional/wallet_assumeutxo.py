@@ -11,6 +11,7 @@ See feature_assumeutxo.py for background.
 - TODO: test loading a wallet (backup) on a pruned node
 
 """
+from test_framework.messages import set_tx_time
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -61,6 +62,7 @@ class AssumeutxoTest(BitcoinTestFramework):
         # Mock time for a deterministic chain
         for n in self.nodes:
             n.setmocktime(n.getblockheader(n.getbestblockhash())['time'])
+        set_tx_time(n0.getblockheader(n0.getbestblockhash())['time'])
 
         n0.createwallet('w')
         w = n0.get_wallet_rpc("w")
@@ -97,7 +99,7 @@ class AssumeutxoTest(BitcoinTestFramework):
 
         assert_equal(
             dump_output['txoutset_hash'],
-            "a4bf3407ccb2cc0145c49ebba8fa91199f8a3903daf0883875941497d2493c27")
+            "f7ec3d93c29d175901d378f70df86b21352f9d6a4f53ef28a0d6001779fe73bd")
         assert_equal(dump_output["nchaintx"], 334)
         assert_equal(n0.getblockchaininfo()["blocks"], SNAPSHOT_BASE_HEIGHT)
 

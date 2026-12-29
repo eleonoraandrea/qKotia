@@ -6,6 +6,7 @@
 #define BITCOIN_ADDRESSTYPE_H
 
 #include <attributes.h>
+#include <pqkey.h>
 #include <pubkey.h>
 #include <script/script.h>
 #include <uint256.h>
@@ -69,6 +70,15 @@ struct ScriptHash : public BaseHash<uint160>
 };
 CScriptID ToScriptID(const ScriptHash& script_hash);
 
+/** The hash of an ML-DSA-44 public key */
+struct PQKeyHash : public BaseHash<uint160>
+{
+    PQKeyHash() : BaseHash() {}
+    explicit PQKeyHash(const uint160& hash) : BaseHash(hash) {}
+    explicit PQKeyHash(const CPQKeyID& key_id);
+};
+CPQKeyID ToPQKeyID(const PQKeyHash& key_hash);
+
 struct WitnessV0ScriptHash : public BaseHash<uint256>
 {
     WitnessV0ScriptHash() : BaseHash() {}
@@ -130,6 +140,7 @@ struct PayToAnchor : public WitnessUnknown
  *  * PubKeyDestination: TxoutType::PUBKEY (P2PK), no corresponding address
  *  * PKHash: TxoutType::PUBKEYHASH destination (P2PKH address)
  *  * ScriptHash: TxoutType::SCRIPTHASH destination (P2SH address)
+ *  * PQKeyHash: TxoutType::PQKEYHASH destination (Q address)
  *  * WitnessV0ScriptHash: TxoutType::WITNESS_V0_SCRIPTHASH destination (P2WSH address)
  *  * WitnessV0KeyHash: TxoutType::WITNESS_V0_KEYHASH destination (P2WPKH address)
  *  * WitnessV1Taproot: TxoutType::WITNESS_V1_TAPROOT destination (P2TR address)
@@ -137,7 +148,7 @@ struct PayToAnchor : public WitnessUnknown
  *  * WitnessUnknown: TxoutType::WITNESS_UNKNOWN destination (P2W??? address)
  *  A CTxDestination is the internal data type encoded in a bitcoin address
  */
-using CTxDestination = std::variant<CNoDestination, PubKeyDestination, PKHash, ScriptHash, WitnessV0ScriptHash, WitnessV0KeyHash, WitnessV1Taproot, PayToAnchor, WitnessUnknown>;
+using CTxDestination = std::variant<CNoDestination, PubKeyDestination, PKHash, ScriptHash, PQKeyHash, WitnessV0ScriptHash, WitnessV0KeyHash, WitnessV1Taproot, PayToAnchor, WitnessUnknown>;
 
 /** Check whether a CTxDestination corresponds to one with an address. */
 bool IsValidDestination(const CTxDestination& dest);

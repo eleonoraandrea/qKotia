@@ -28,8 +28,8 @@ class WalletGroupTest(BitcoinTestFramework):
             [],
             [],
             ["-avoidpartialspends"],
-            ["-maxapsfee=0.00002719"],
-            ["-maxapsfee=0.00002720"],
+            ["-maxapsfee=0.00005879"],
+            ["-maxapsfee=0.00005880"],
         ]
 
         for args in self.extra_args:
@@ -117,10 +117,14 @@ class WalletGroupTest(BitcoinTestFramework):
         assert_equal(input_addrs[0], input_addrs[1])
         # Node 2 enforces avoidpartialspends so needs no checking here
 
-        tx4_ungrouped_fee = 2820
-        tx4_grouped_fee = 4160
-        tx5_6_ungrouped_fee = 5520
-        tx5_6_grouped_fee = 8240
+        # 14 bytes for the transaction, 147 for an input, 34 for an output; 20 satoshi per byte
+        def fee(inputs, outputs=2):
+            return 20 * (14 + 147 * inputs + 34 * outputs)
+
+        tx4_ungrouped_fee = fee(1)
+        tx4_grouped_fee = fee(2)
+        tx5_6_ungrouped_fee = fee(3)
+        tx5_6_grouped_fee = fee(5)
 
         self.log.info("Test wallet option maxapsfee")
         addr_aps = self.nodes[3].getnewaddress()

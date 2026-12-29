@@ -196,6 +196,9 @@ struct DatabaseOptions {
     std::optional<DatabaseFormat> require_format;
     uint64_t create_flags = 0;
     SecureString create_passphrase;
+    //! Entropy of the words all keys of the new wallet come from (see wallet/mnemonic.h), if it is to have words
+    std::vector<unsigned char, secure_allocator<unsigned char>> create_mnemonic;
+    bool restore_mnemonic = false;  //!< The words were used before: look for their coins in the block chain.
 
     // Specialized options. Not every option is supported by every backend.
     bool verify = true;             //!< Check data integrity on load.

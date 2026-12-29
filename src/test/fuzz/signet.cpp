@@ -19,7 +19,8 @@
 
 void initialize_signet()
 {
-    static const auto testing_setup = MakeNoLogFileContext<>(ChainType::SIGNET);
+    // Kotia has no signet
+    static const auto testing_setup = MakeNoLogFileContext<>(ChainType::REGTEST);
 }
 
 FUZZ_TARGET(signet, .init = initialize_signet)

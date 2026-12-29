@@ -278,8 +278,8 @@ class WalletTaprootTest(BitcoinTestFramework):
         wallet_uuid = uuid.uuid4().hex
         self.nodes[0].createwallet(wallet_name=f"rpc_online_{wallet_uuid}", descriptors=True, blank=True)
         rpc_online = self.nodes[0].get_wallet_rpc(f"rpc_online_{wallet_uuid}")
-        # blackcoin: sendtoaddress has no fee_rate param; configure 0.2 BLK/kvB (200x min relay fee,
-        # matching upstream's 200x script-path compensation) so multi-input 999-key multi_a sendall()
+        # blackcoin: sendtoaddress has no fee_rate param; configure 0.2 KOT/kvB (far more than the min relay fee,
+        # to compensate for script paths like upstream) so multi-input 999-key multi_a sendall()
         # always meets GetMinFee().
         rpc_online.settxfee(Decimal("0.2"))
 
@@ -359,7 +359,7 @@ class WalletTaprootTest(BitcoinTestFramework):
             test_balance = int(psbt_online.getbalance() * 100000000)
             ret_amnt = random.randrange(20000000, test_balance)
             # Increase fee_rate to compensate for the wallet's inability to estimate fees for script path spends.
-            # blackcoin: walletcreatefundedpsbt takes feeRate in BLK/kvB (0.2 BLK/kvB = 200x min relay fee)
+            # blackcoin: walletcreatefundedpsbt takes feeRate in KOT/kvB
             psbt = psbt_online.walletcreatefundedpsbt([], [{self.boring.getnewaddress(): Decimal(ret_amnt) / 100000000}], None, {"subtractFeeFromOutputs":[0], "feeRate": Decimal("0.2"), "change_type": address_type})['psbt']
             res = psbt_offline.walletprocesspsbt(psbt=psbt, finalize=False)
             for wallet in [psbt_offline, key_only_wallet]:

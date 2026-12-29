@@ -23,14 +23,17 @@ from test_framework.util import assert_equal
 
 # 2 hashes required per regtest block (with no difficulty adjustment)
 REGTEST_WORK_PER_BLOCK = 2
+# The genesis block has a higher difficulty (nBits 0x1f00ffff)
+REGTEST_GENESIS_WORK = 0x10001
+MIN_WORK = REGTEST_GENESIS_WORK + 99
 
 class MinimumChainWorkTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 3
 
-        self.extra_args = [[], ["-minimumchainwork=0x65"], ["-minimumchainwork=0x65"]]
-        self.node_min_work = [0, 101, 101]
+        self.extra_args = [[], [f"-minimumchainwork={MIN_WORK:#x}"], [f"-minimumchainwork={MIN_WORK:#x}"]]
+        self.node_min_work = [0, MIN_WORK, MIN_WORK]
 
     def setup_network(self):
         # This test relies on the chain setup being:
@@ -48,7 +51,7 @@ class MinimumChainWorkTest(BitcoinTestFramework):
     def run_test(self):
         # Start building a chain on node0.  node2 shouldn't be able to sync until node1's
         # minchainwork is exceeded
-        starting_chain_work = REGTEST_WORK_PER_BLOCK # Genesis block's work
+        starting_chain_work = REGTEST_GENESIS_WORK
         self.log.info(f"Testing relay across node 1 (minChainWork = {self.node_min_work[1]})")
 
         starting_blockcount = self.nodes[2].getblockcount()

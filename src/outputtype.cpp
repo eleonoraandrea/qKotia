@@ -5,6 +5,7 @@
 
 #include <outputtype.h>
 
+#include <chainparams.h>
 #include <pubkey.h>
 #include <script/script.h>
 #include <script/sign.h>
@@ -33,6 +34,18 @@ std::optional<OutputType> ParseOutputType(const std::string& type)
         return OutputType::BECH32M;
     }
     return std::nullopt;
+}
+
+bool IsOutputTypeAvailable(OutputType type)
+{
+    switch (type) {
+    case OutputType::LEGACY: return true;
+    case OutputType::P2SH_SEGWIT:
+    case OutputType::BECH32: return Params().GetConsensus().HasSegwit();
+    case OutputType::BECH32M: return Params().GetConsensus().HasTaproot();
+    case OutputType::UNKNOWN: return false;
+    } // no default case, so the compiler can warn about missing cases
+    assert(false);
 }
 
 const std::string& FormatOutputType(OutputType type)
@@ -72,7 +85,8 @@ std::vector<CTxDestination> GetAllDestinationsForKey(const CPubKey& key)
 {
     PKHash keyid(key);
     CTxDestination p2pkh{keyid};
-    if (key.IsCompressed()) {
+    // Without SegWit nobody must get to see the other addresses: anyone could spend the coins sent to them
+    if (key.IsCompressed() && IsOutputTypeAvailable(OutputType::BECH32)) {
         CTxDestination segwit = WitnessV0KeyHash(keyid);
         CTxDestination p2sh = ScriptHash(GetScriptForDestination(segwit));
         return Vector(std::move(p2pkh), std::move(p2sh), std::move(segwit));

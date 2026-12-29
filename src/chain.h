@@ -229,8 +229,7 @@ public:
           hashMerkleRoot{block.hashMerkleRoot},
           nTime{block.nTime},
           nBits{block.nBits},
-          nNonce{block.nNonce},
-          nFlags{block.nFlags}
+          nNonce{block.nNonce}
     {
     }
 
@@ -266,7 +265,6 @@ public:
         block.nTime = nTime;
         block.nBits = nBits;
         block.nNonce = nNonce;
-        block.nFlags = nFlags;
         return block;
     }
 
@@ -309,23 +307,28 @@ public:
 
     static constexpr int nMedianTimeSpan = 11;
 
+    /** The median time of this block and the ten before it. The rule that brings
+     * mining back uses it, everything else uses GetMedianTimePast(). */
+    int64_t GetMedianTimeOfLastBlocks() const
+    {
+        int64_t pmedian[nMedianTimeSpan];
+        int64_t* pbegin = &pmedian[nMedianTimeSpan];
+        int64_t* pend = &pmedian[nMedianTimeSpan];
+
+        const CBlockIndex* pindex = this;
+        for (int i = 0; i < nMedianTimeSpan && pindex; i++, pindex = pindex->pprev)
+            *(--pbegin) = pindex->GetBlockTime();
+
+        std::sort(pbegin, pend);
+        return pbegin[(pend - pbegin) / 2];
+    }
+
     int64_t GetMedianTimePast() const
     {
         // Blackcoin: use GetBlockTime() since ProtocolV2
         if (Params().GetConsensus().IsProtocolV2(GetBlockTime()))
             return GetBlockTime();
-        else {
-            int64_t pmedian[nMedianTimeSpan];
-            int64_t* pbegin = &pmedian[nMedianTimeSpan];
-            int64_t* pend = &pmedian[nMedianTimeSpan];
-
-            const CBlockIndex* pindex = this;
-            for (int i = 0; i < nMedianTimeSpan && pindex; i++, pindex = pindex->pprev)
-                *(--pbegin) = pindex->GetBlockTime();
-
-            std::sort(pbegin, pend);
-            return pbegin[(pend - pbegin) / 2];
-        }
+        return GetMedianTimeOfLastBlocks();
     }
 
     std::string ToString() const;

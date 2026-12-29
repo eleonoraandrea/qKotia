@@ -3,15 +3,22 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <chain.h>
+#include <chainparams.h>
 #include <test/fuzz/FuzzedDataProvider.h>
 #include <test/fuzz/fuzz.h>
 #include <test/fuzz/util.h>
+#include <util/chaintype.h>
 
 #include <cstdint>
 #include <optional>
 #include <vector>
 
-FUZZ_TARGET(chain)
+void initialize_chain_params()
+{
+    SelectParams(ChainType::REGTEST);
+}
+
+FUZZ_TARGET(chain, .init = initialize_chain_params)
 {
     FuzzedDataProvider fuzzed_data_provider(buffer.data(), buffer.size());
     std::optional<CDiskBlockIndex> disk_block_index = ConsumeDeserializable<CDiskBlockIndex>(fuzzed_data_provider);

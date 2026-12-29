@@ -107,6 +107,7 @@ void initialize()
     // this is actually comparatively slow, so only do it once
     g_params = CreateChainParams(ArgsManager{}, ChainType::MAIN);
     assert(g_params != nullptr);
+    SelectParams(ChainType::MAIN);
 }
 
 constexpr uint32_t MAX_START_TIME = 4102444800; // 2100-01-01

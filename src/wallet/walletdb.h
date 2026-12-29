@@ -8,8 +8,10 @@
 
 #include <script/sign.h>
 #include <wallet/db.h>
+#include <wallet/mnemonic.h>
 #include <wallet/walletutil.h>
 #include <key.h>
+#include <pqkey.h>
 
 #include <stdint.h>
 #include <string>
@@ -79,6 +81,12 @@ extern const std::string NAME;
 extern const std::string OLD_KEY;
 extern const std::string ORDERPOSNEXT;
 extern const std::string POOL;
+extern const std::string MNEMONIC;
+extern const std::string MNEMONIC_CHAIN;
+extern const std::string MNEMONIC_CRYPTED;
+extern const std::string MNEMONIC_PQ;
+extern const std::string PQ_CRYPTED_KEY;
+extern const std::string PQ_KEY;
 extern const std::string PURPOSE;
 extern const std::string SETTINGS;
 extern const std::string TX;
@@ -130,6 +138,30 @@ public:
     {
         return seed_id == chain.seed_id;
     }
+};
+
+/** State of a wallet whose keys are derived from words (see wallet/mnemonic.h) */
+class CMnemonicChain
+{
+public:
+    static constexpr int CURRENT_VERSION{1};
+    //! Creation time of a restored wallet: the whole block chain has to be scanned
+    static constexpr int64_t TIME_RESTORED{1};
+
+    int nVersion{CURRENT_VERSION};
+    CKeyID masterKeyID;           //!< hash160 of the root public key
+    int64_t nCreateTime{0};
+    uint32_t nExternalCounter{0}; //!< next key of the receiving chain to derive
+    uint32_t nInternalCounter{0}; //!< next key of the change chain to derive
+    uint32_t nPQNext{0};          //!< first Q key that has not been handed out
+    bool fRescan{false};          //!< a scan is still to be done, or missed keys because the wallet was locked
+
+    SERIALIZE_METHODS(CMnemonicChain, obj)
+    {
+        READWRITE(obj.nVersion, obj.masterKeyID, obj.nCreateTime, obj.nExternalCounter, obj.nInternalCounter, obj.nPQNext, obj.fRescan);
+    }
+
+    bool IsRestored() const { return nCreateTime == TIME_RESTORED; }
 };
 
 class CKeyMetadata
@@ -237,6 +269,8 @@ public:
     bool WriteKeyMetadata(const CKeyMetadata& meta, const CPubKey& pubkey, const bool overwrite);
     bool WriteKey(const CPubKey& vchPubKey, const CPrivKey& vchPrivKey, const CKeyMetadata &keyMeta);
     bool WriteCryptedKey(const CPubKey& vchPubKey, const std::vector<unsigned char>& vchCryptedSecret, const CKeyMetadata &keyMeta);
+    bool WritePQKey(const std::vector<unsigned char>& pubkey, const CPQSeed& seed);
+    bool WriteCryptedPQKey(const std::vector<unsigned char>& pubkey, const std::vector<unsigned char>& crypted_seed);
     bool WriteMasterKey(unsigned int nID, const CMasterKey& kMasterKey);
 
     bool WriteCScript(const uint160& hash, const CScript& redeemScript);
@@ -282,6 +316,11 @@ public:
     //! write the hdchain model (external chain child index counter)
     bool WriteHDChain(const CHDChain& chain);
 
+    bool WriteMnemonic(const CKeyID& id, const mnemonic::SecureBytes& entropy);
+    bool WriteCryptedMnemonic(const CKeyID& id, const std::vector<unsigned char>& crypted_entropy);
+    bool WriteMnemonicChain(const CMnemonicChain& chain);
+    bool WriteMnemonicPQKey(uint32_t index, const CPQKeyID& id);
+
     //! Delete records of the given types
     bool EraseRecords(const std::unordered_set<std::string>& types);
 
@@ -316,8 +355,12 @@ void MaybeCompactWalletDB(WalletContext& context);
 
 bool LoadKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
 bool LoadCryptedKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
+bool LoadPQKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
+bool LoadCryptedPQKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
 bool LoadEncryptionKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
 bool LoadHDChain(CWallet* pwallet, DataStream& ssValue, std::string& strErr);
+//! Loads one of the records of a wallet with words, type is one of DBKeys::MNEMONIC*
+bool LoadMnemonicRecord(CWallet* pwallet, const std::string& type, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
 } // namespace wallet
 
 #endif // BITCOIN_WALLET_WALLETDB_H

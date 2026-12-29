@@ -36,6 +36,8 @@ public:
     void accept() override;
 
     void setModel(WalletModel *model);
+    //! Whether words can restore the wallet that gets the passphrase (known from the model, if there is one)
+    void setHasMnemonic(bool has_mnemonic) { m_has_mnemonic = has_mnemonic; }
 
 private:
     Ui::AskPassphraseDialog *ui;
@@ -43,6 +45,7 @@ private:
     WalletModel* model{nullptr};
     bool fCapsLock{false};
     SecureString* m_passphrase_out;
+    bool m_has_mnemonic{false};
 
 private Q_SLOTS:
     void textChanged();

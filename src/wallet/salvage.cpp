@@ -187,13 +187,19 @@ bool RecoverDatabaseFile(const ArgsManager& args, const fs::path& file_path, bil
         DataStream ssValue(row.second);
         std::string strType, strErr;
 
-        // We only care about KEY, MASTER_KEY, CRYPTED_KEY, and HDCHAIN types
+        // We only care about the types that hold keys and what belongs to them
         ssKey >> strType;
         bool fReadOK = false;
         if (strType == DBKeys::KEY) {
             fReadOK = LoadKey(&dummyWallet, ssKey, ssValue, strErr);
         } else if (strType == DBKeys::CRYPTED_KEY) {
             fReadOK = LoadCryptedKey(&dummyWallet, ssKey, ssValue, strErr);
+        } else if (strType == DBKeys::PQ_KEY) {
+            fReadOK = LoadPQKey(&dummyWallet, ssKey, ssValue, strErr);
+        } else if (strType == DBKeys::PQ_CRYPTED_KEY) {
+            fReadOK = LoadCryptedPQKey(&dummyWallet, ssKey, ssValue, strErr);
+        } else if (strType == DBKeys::MNEMONIC || strType == DBKeys::MNEMONIC_CRYPTED || strType == DBKeys::MNEMONIC_CHAIN || strType == DBKeys::MNEMONIC_PQ) {
+            fReadOK = LoadMnemonicRecord(&dummyWallet, strType, ssKey, ssValue, strErr);
         } else if (strType == DBKeys::MASTER_KEY) {
             fReadOK = LoadEncryptionKey(&dummyWallet, ssKey, ssValue, strErr);
         } else if (strType == DBKeys::HDCHAIN) {

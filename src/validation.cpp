@@ -720,6 +720,11 @@ private:
             return state.Invalid(TxValidationResult::TX_RECONSIDERABLE, "min fee not met", strprintf("%d < %d", package_fee, minFee));
         }
 
+        CAmount mempoolRejectFee = m_pool.GetMinFee().GetFee(package_size);
+        if (mempoolRejectFee > 0 && package_fee < mempoolRejectFee) {
+            return state.Invalid(TxValidationResult::TX_RECONSIDERABLE, "mempool min fee not met", strprintf("%d < %d", package_fee, mempoolRejectFee));
+        }
+
         if (package_fee < m_pool.m_opts.min_relay_feerate.GetFee(package_size)) {
             return state.Invalid(TxValidationResult::TX_RECONSIDERABLE, "min relay fee not met",
                                  strprintf("%d < %d", package_fee, m_pool.m_opts.min_relay_feerate.GetFee(package_size)));
@@ -792,10 +797,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     TxValidationState& state = ws.m_state;
     std::unique_ptr<CTxMemPoolEntry>& entry = ws.m_entry;
 
-    // Blackcoin: in v2 transactions use GetAdjustedTimeSeconds() as nTimeTx (signed check for 26.2 compatibility)
-    int64_t nTimeTx = (int64_t)tx.nTime;
-    if (!nTimeTx && static_cast<int32_t>(tx.version) >= 2)
-        nTimeTx = GetAdjustedTimeSeconds();
+    const int64_t nTimeTx = tx.nTime;
 
     if (!CheckTransaction(tx, state)) {
         return false; // state filled in by CheckTransaction
@@ -1696,18 +1698,18 @@ CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams, b
     if (fProofOfStake)
         return GetProofOfStakeSubsidy();
 
-    return GetProofOfWorkSubsidy();
+    return GetProofOfWorkSubsidy(nHeight);
 }
 
-// Blackcoin
-CAmount GetProofOfWorkSubsidy()
+// Kotia: 100,000 KOT for the first block, 100 KOT for every other mined block
+CAmount GetProofOfWorkSubsidy(int nHeight)
 {
-    return 10000 * COIN;
+    return nHeight == 1 ? 100000 * COIN : 100 * COIN;
 }
 
 CAmount GetProofOfStakeSubsidy()
 {
-    return COIN * 3 / 2;
+    return 20 * COIN;
 }
 
 CoinsViews::CoinsViews(DBParams db_params, CoinsViewOptions options)
@@ -1796,6 +1798,16 @@ bool ChainstateManager::IsInitialBlockDownload() const
     LogPrintf("Leaving InitialBlockDownload (latching to false)\n");
     m_cached_finished_ibd.store(true, std::memory_order_relaxed);
     return false;
+}
+
+bool ChainstateManager::IsCatchingUp() const
+{
+    LOCK(cs_main);
+    if (m_blockman.LoadingBlocks()) return true;
+    const CBlockIndex* tip{ActiveTip()};
+    if (!tip || tip->nChainWork < MinimumChainWork()) return true;
+    if (tip->Time() >= Now<NodeSeconds>() - m_options.max_tip_age) return false;
+    return NodeClock::now() - m_last_tip_change.load() < 10min;
 }
 
 void Chainstate::CheckForkWarningConditions()
@@ -2075,7 +2087,7 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
         // Check that all outputs are available and match the outputs in the block itself
         // exactly.
         for (size_t o = 0; o < tx.vout.size(); o++) {
-            if (!tx.vout[o].scriptPubKey.IsUnspendable()) {
+            if (!tx.vout[o].IsUnspendable()) {
                 COutPoint out(hash, o);
                 Coin coin;
                 bool is_spent = view.SpendCoin(out, &coin);
@@ -2128,6 +2140,9 @@ public:
 
     bool Condition(const CBlockIndex* pindex, const Consensus::Params& params) const override
     {
+        // Kotia: since proof of work is allowed again, this bit marks the mined blocks
+        if (((SCRYPT_POW_VERSION_BIT >> m_bit) & 1) != 0 && IsScryptReactivationEnabled(pindex->pprev, params)) return false;
+
         return pindex->nHeight >= params.MinBIP9WarningHeight &&
                ((pindex->nVersion & VERSIONBITS_TOP_MASK) == VERSIONBITS_TOP_BITS) &&
                ((pindex->nVersion >> m_bit) & 1) != 0 &&
@@ -2151,10 +2166,12 @@ static unsigned int GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     uint32_t flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT};
 
     */
-    // Blackcoin: needed for sigs
-    // BIP16 and DERSIG (BIP66) is always active
-    // Blackcoin also requires low S in sigs
-    uint32_t flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_LOW_S};
+    // Kotia: P2SH (BIP16), strict DER signatures (BIP66), low S and well-formed public
+    // keys are required since block 1. So is CHECKSEQUENCEVERIFY (BIP112), but without
+    // the sequence locks of BIP68: in older versions it shared a flag with the public
+    // key rule. The rule of the Q addresses has no start date either, no older block breaks it.
+    uint32_t flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_LOW_S |
+                   SCRIPT_VERIFY_DERKEY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_CHECKPQ};
 
     const auto it{consensusparams.script_flag_exceptions.find(*Assert(block_index.phashBlock))};
     if (it != consensusparams.script_flag_exceptions.end()) {
@@ -2171,11 +2188,6 @@ static unsigned int GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     if (consensusparams.IsProtocolV3(block_index.GetBlockTime())) {
         flags |= SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY;
         flags |= SCRIPT_VERIFY_NULLDUMMY;
-    }
-
-    // Enforce CHECKSEQUENCEVERIFY (BIP112)
-    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_CSV)) {
-        flags |= SCRIPT_VERIFY_CHECKSEQUENCEVERIFY;
     }
 
     // Enforce Taproot (BIP340-BIP342)
@@ -2249,13 +2261,20 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     assert(hashPrevBlock == view.GetBestBlock());
 
     // Defense-in-depth (including -reindex-chainstate): enforce PoW cutoff and header/body PoS parity
-    if (pindex->nHeight > params.GetConsensus().nLastPOWBlock && block.IsProofOfWork()) {
-        return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "reject-pow",
+    if (pindex->pprev && block.IsProofOfWork() && !IsProofOfWorkAllowed(pindex->pprev, params.GetConsensus())) {
+        return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-pow-height",
                              strprintf("%s: reject proof-of-work at height %d", __func__, pindex->nHeight));
     }
     if (!fJustCheck && pindex->IsProofOfStake() != block.IsProofOfStake()) {
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-block-type-mismatch",
                              "block PoS/PoW type does not match block index header flags");
+    }
+
+    // Check the difficulty. Up to nLastPOWBlock a header does not say whether its block is
+    // mined or staked, so this is the first place where the answer is known for certain.
+    if (pindex->pprev && block.nBits != GetNextTargetRequired(pindex->pprev, params.GetConsensus(), block.IsProofOfStake())) {
+        return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-diffbits",
+                             strprintf("%s: incorrect difficulty at height %d", __func__, pindex->nHeight));
     }
 
     // blackcoin: Check proof-of-stake
@@ -2264,7 +2283,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             block.vtx[1]->vin[0].prevout.hash.ToString(), block.vtx[1]->vin[0].prevout.n,
             block.vtx[1]->GetHash().ToString());
     }
-    if (block.IsProofOfStake() && params.GetConsensus().IsProtocolV3(block.GetBlockTime()) && !CheckProofOfStake(pindex->pprev, *block.vtx[1], block.nBits, state, view, block.vtx[1]->nTime ? block.vtx[1]->nTime : block.nTime, m_chainman)) {
+    if (block.IsProofOfStake() && params.GetConsensus().IsProtocolV3(block.GetBlockTime()) && !CheckProofOfStake(pindex->pprev, *block.vtx[1], block.nBits, state, view, block.vtx[1]->nTime, m_chainman)) {
         LogPrintf("WARNING: %s: check proof-of-stake failed for block %s\n", __func__, block.GetHash().ToString());
         return false; // do not error here as we expect this during initial block download
     }
@@ -2415,13 +2434,6 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         {
             if (tx.IsCoinStake()) {
                 nActualStakeReward = tx.GetValueOut()-view.GetValueIn(tx);
-            } else if (!params.GetConsensus().IsProtocolV3_2(block.GetBlockTime())) {
-                const CAmount extra_fee = view.GetValueIn(tx) - tx.GetValueOut();
-                if (!MoneyRange(extra_fee) || extra_fee > MAX_MONEY - nFees) {
-                    LogPrintf("ERROR: %s: accumulated fee in the block out of range.\n", __func__);
-                    return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-txns-accumulated-fee-outofrange");
-                }
-                nFees += extra_fee;
             }
 
             std::vector<CScriptCheck> vChecks;
@@ -2438,7 +2450,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             control.Add(std::move(vChecks));
         }
 
-        // Track block-wide inputs and outputs before UpdateCoins spends inputs (used for V3.2 inflation invariant)
+        // Track block-wide inputs and outputs before UpdateCoins spends inputs (for the check of the whole block below)
         total_block_out += arith_uint256(static_cast<uint64_t>(tx.GetValueOut()));
         if (!tx.IsCoinBase()) {
             total_block_in += arith_uint256(static_cast<uint64_t>(view.GetValueIn(tx)));
@@ -2484,9 +2496,9 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         }
     }
 
-    // Protocol V3.2: block-level conservation-of-money invariant (independent of nFees / IsCoinStake).
+    // Block-level conservation-of-money invariant (independent of nFees / IsCoinStake).
     // Net new coins created across the entire block can never exceed the block subsidy.
-    if (params.GetConsensus().IsProtocolV3_2(block.GetBlockTime())) {
+    {
         const CAmount subsidy = GetBlockSubsidy(pindex->nHeight, params.GetConsensus(), block.IsProofOfStake());
         if (total_block_out > total_block_in + arith_uint256(static_cast<uint64_t>(subsidy))) {
             LogPrintf("ERROR: ConnectBlock(): block net emission exceeds subsidy\n");
@@ -2735,6 +2747,7 @@ void Chainstate::UpdateTip(const CBlockIndex* pindexNew)
     }
 
     // New best block
+    m_chainman.m_last_tip_change = NodeClock::now();
     if (m_mempool) {
         m_mempool->AddTransactionsUpdated(1);
     }
@@ -3665,6 +3678,30 @@ void ChainstateManager::ReceivedBlockTransactions(const CBlock& block, CBlockInd
     }
 }
 
+/**
+ * Get the public key that signs a staked block. The second output of the coinstake either pays
+ * to it (<key> OP_CHECKSIG) or only names it (OP_RETURN <key>).
+ *
+ * Kotia: this does not use Solver(), because older versions accept every way to push the key and
+ * Solver() only one. Behind OP_RETURN they accept nothing but pushes. Nodes that differ in this
+ * would not agree on a chain.
+ */
+static CPubKey GetBlockKey(const CScript& script)
+{
+    CScript::const_iterator pc = script.begin();
+    opcodetype opcode;
+    valtype key;
+
+    if (!script.GetOp(pc, opcode, key)) return CPubKey{};
+    if (opcode == OP_RETURN) {
+        if (!script.IsPushOnly(pc) || !script.GetOp(pc, opcode, key)) return CPubKey{};
+        if (!IsCompressedOrUncompressedPubKey(key)) return CPubKey{};
+    } else {
+        if (!script.GetOp(pc, opcode) || opcode != OP_CHECKSIG || pc != script.end()) return CPubKey{};
+    }
+    return CPubKey(key);
+}
+
 static bool CheckBlockSignature(const CBlock& block)
 {
     if (block.IsProofOfWork())
@@ -3673,36 +3710,7 @@ static bool CheckBlockSignature(const CBlock& block)
     if (block.vchBlockSig.empty())
         return false;
 
-    std::vector<valtype> vSolutions;
-    const CTxOut& txout = block.vtx[1]->vout[1];
-    TxoutType whichType = Solver(txout.scriptPubKey, vSolutions);
-
-    if (whichType == TxoutType::PUBKEY) {
-        std::vector<unsigned char>& vchPubKey = vSolutions[0];
-        return CPubKey(vchPubKey).Verify(block.GetHash(), block.vchBlockSig);
-    }
-    else {
-        // OP_RETURN carrier: extract pubkey from first push after OP_RETURN
-        // (kept as `else` rather than `NULL_DATA` to match 26.2 consensus exactly)
-        const CScript& script = txout.scriptPubKey;
-        CScript::const_iterator pc = script.begin();
-        opcodetype opcode;
-        std::vector<unsigned char> vchPushValue;
-
-        uint256 hash = block.GetHash();
-
-        if (!script.GetOp(pc, opcode, vchPushValue))
-            return false;
-        if (opcode != OP_RETURN)
-            return false;
-        if (!script.GetOp(pc, opcode, vchPushValue))
-            return false;
-        if (!IsCompressedOrUncompressedPubKey(vchPushValue))
-            return false;
-        return CPubKey(vchPushValue).Verify(hash, block.vchBlockSig);
-    }
-
-    return false;
+    return GetBlockKey(block.vtx[1]->vout[1].scriptPubKey).Verify(block.GetHash(), block.vchBlockSig);
 }
 
 static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& state, const Consensus::Params& consensusParams, bool fCheckPOW = true)
@@ -3840,15 +3848,12 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
         if (block.vtx[i]->IsCoinBase())
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-multiple", "more than one coinbase");
 
-    // Check coinbase timestamp (v1 coinbase only; v2+ txs have no serialized nTime)
-    const int64_t nCoinbaseTime = (static_cast<int32_t>(block.vtx[0]->version) < 2 && block.vtx[0]->nTime)
-        ? (int64_t)block.vtx[0]->nTime
-        : block.GetBlockTime();
-    if (block.GetBlockTime() > FutureDrift(chainstate, nCoinbaseTime))
+    // Check coinbase timestamp
+    if (block.GetBlockTime() > FutureDrift(chainstate, (int64_t)block.vtx[0]->nTime))
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-time", "coinbase timestamp is too early");
 
     // Check coinstake timestamp
-    if (block.IsProofOfStake() && !CheckCoinStakeTimestamp(block.GetBlockTime(), block.vtx[1]->nTime ? (int64_t)block.vtx[1]->nTime : block.GetBlockTime()))
+    if (block.IsProofOfStake() && !CheckCoinStakeTimestamp(block.GetBlockTime(), (int64_t)block.vtx[1]->nTime))
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cs-time", "coinstake timestamp violation");
 
     if (block.IsProofOfStake()) {
@@ -3888,8 +3893,8 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
                                  strprintf("Transaction check failed (tx hash %s) %s", tx->GetHash().ToString(), tx_state.GetDebugMessage()));
         }
 
-        // Check transaction timestamp for v1 txs (v2+ txs have no serialized nTime; gated on Protocol V3.2 so 26.2 and 28.4 stay aligned before activation)
-        if (consensusParams.IsProtocolV3_2(block.GetBlockTime()) && static_cast<int32_t>(tx->version) < 2 && tx->nTime && block.GetBlockTime() < (int64_t)tx->nTime)
+        // Check transaction timestamp
+        if (block.GetBlockTime() < (int64_t)tx->nTime)
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-tx-time", strprintf("%s : block timestamp earlier than transaction timestamp", __func__));
     }
     unsigned int nSigOps = 0;
@@ -3924,7 +3929,8 @@ std::vector<unsigned char> ChainstateManager::GenerateCoinbaseCommitment(CBlock&
     std::vector<unsigned char> commitment;
     int commitpos = GetWitnessCommitmentIndex(block);
     std::vector<unsigned char> ret(32, 0x00);
-    if (commitpos == NO_WITNESS_COMMITMENT) {
+    // Kotia: before SegWit the coinbase of a staked block has exactly one, empty output
+    if (commitpos == NO_WITNESS_COMMITMENT && DeploymentActiveAfter(pindexPrev, *this, Consensus::DEPLOYMENT_SEGWIT)) {
         uint256 witnessroot = BlockWitnessMerkleRoot(block, nullptr);
         CHash256().Write(witnessroot).Write(ret).Finalize(witnessroot);
         CTxOut out;
@@ -3948,20 +3954,11 @@ std::vector<unsigned char> ChainstateManager::GenerateCoinbaseCommitment(CBlock&
 
 bool HasValidProofOfWork(const std::vector<CBlockHeader>& headers, const Consensus::Params& consensusParams)
 {
-    const arith_uint256 bnMaxPosTarget = std::max(UintToArith256(consensusParams.posLimit), UintToArith256(consensusParams.powLimit));
+    // Kotia: a header alone does not say whether its block is mined or staked, that takes
+    // its place in the chain. AcceptBlockHeader() checks the work where the header claims
+    // it, CheckBlock() does it for all mined blocks.
     return std::all_of(headers.cbegin(), headers.cend(), [&](const auto& header) {
-        if (header.nFlags & CBlockIndex::BLOCK_PROOF_OF_STAKE) {
-            if (consensusParams.IsProtocolV2(header.GetBlockTime()) &&
-                (header.GetBlockTime() & consensusParams.nStakeTimestampMask) != 0) {
-                return false;
-            }
-            bool fNegative{false};
-            bool fOverflow{false};
-            arith_uint256 bnTarget;
-            bnTarget.SetCompact(header.nBits, &fNegative, &fOverflow);
-            return !fNegative && !fOverflow && bnTarget != 0 && bnTarget <= bnMaxPosTarget;
-        }
-        return CheckProofOfWork(header.GetPoWHash(), header.nBits, consensusParams);
+        return IsPossibleTarget(header.nBits, consensusParams);
     });
 }
 
@@ -4015,17 +4012,20 @@ arith_uint256 CalculateClaimedHeadersWork(const std::vector<CBlockHeader>& heade
  *  in ConnectBlock().
  *  Note that -reindex-chainstate skips the validation that happens here!
  */
-static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidationState& state, BlockManager& blockman, const ChainstateManager& chainman, const CBlockIndex* pindexPrev, CChain& chain, bool fProofOfStake) EXCLUSIVE_LOCKS_REQUIRED(::cs_main)
+static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidationState& state, BlockManager& blockman, const ChainstateManager& chainman, const CBlockIndex* pindexPrev, CChain& chain) EXCLUSIVE_LOCKS_REQUIRED(::cs_main)
 {
     AssertLockHeld(::cs_main);
     assert(pindexPrev != nullptr);
     const int nHeight = pindexPrev->nHeight + 1;
 
     const Consensus::Params& consensusParams = chainman.GetConsensus();
-    
-    // Check difficulty 
-    if (block.nBits != GetNextTargetRequired(pindexPrev, consensusParams, fProofOfStake))
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", strprintf("%s: incorrect %s", __func__, !fProofOfStake ? "proof-of-work" : "proof-of-stake"));
+    const HeaderProof proof{GetHeaderProof(block, pindexPrev, consensusParams)};
+
+    // Check the difficulty, but only if it is known for this header and for all before it
+    // whether they are mined or staked. ConnectBlock() checks it in any case.
+    if (proof != HeaderProof::UNKNOWN && (chain.Height() > consensusParams.nLastPOWBlock || pindexPrev->HaveNumChainTxs()) &&
+        block.nBits != GetNextTargetRequired(pindexPrev, consensusParams, proof == HeaderProof::STAKE))
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", strprintf("%s: incorrect %s", __func__, proof == HeaderProof::WORK ? "proof-of-work" : "proof-of-stake"));
 
     // Check maximum reorg depth
     if (chain.Height() - nHeight >= consensusParams.nMaxReorganizationDepth) {
@@ -4033,12 +4033,8 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "older-than-maxreorg-depth");
     }
 
-    // Check for the last proof of work block
-    if (nHeight > consensusParams.nLastPOWBlock && !fProofOfStake)
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "reject-pow", strprintf("%s: reject proof-of-work at height %d", __func__, nHeight));
-
     // Preliminary check of pos timestamp
-    if (nHeight > consensusParams.nLastPOWBlock && !CheckStakeBlockTimestamp(block.GetBlockTime()))
+    if (proof == HeaderProof::STAKE && !CheckStakeBlockTimestamp(block.GetBlockTime()))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-pos-time", "incorrect pos block timestamp");
 
     // Check against checkpoints
@@ -4055,11 +4051,6 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
             return state.Invalid(BlockValidationResult::BLOCK_CHECKPOINT, "bad-fork-hardened-checkpoint", strprintf("%s: expected hardened checkpoint at height %d", __func__, nHeight));
         }
     }
-
-    // Qtum: rolling checkpoinsts
-    // Check that the block satisfies synchronized checkpoint
-    if (!blockman.CheckSyncCheckpoint(nHeight, chain.Tip()))
-        return state.Invalid(BlockValidationResult::BLOCK_CHECKPOINT, "bad-fork-prior-to-synch-checkpoint", strprintf("%s: forked chain older than synchronized checkpoint (height %d)", __func__, nHeight));
 
     // Check timestamp against prev
     if (block.GetBlockTime() <= pindexPrev->GetMedianTimePast())
@@ -4097,22 +4088,28 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
 {
     const int nHeight = pindexPrev == nullptr ? 0 : pindexPrev->nHeight + 1;
 
-    // Re-validate PoS/PoW-dependent header rules against the actual block body
-    // (header.nFlags is not covered by the block hash).
+    // Now that the transactions are there it is certain whether the block is mined or staked.
     if (pindexPrev != nullptr) {
         const Consensus::Params& consensusParams = chainman.GetConsensus();
         const bool fProofOfStake = block.IsProofOfStake();
-        if (block.nBits != GetNextTargetRequired(pindexPrev, consensusParams, fProofOfStake)) {
-            return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits",
-                                 strprintf("%s: incorrect %s", __func__, !fProofOfStake ? "proof-of-work" : "proof-of-stake"));
-        }
-        if (nHeight > consensusParams.nLastPOWBlock && !fProofOfStake) {
-            return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "reject-pow",
+        if (!fProofOfStake && !IsProofOfWorkAllowed(pindexPrev, consensusParams)) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-pow-height",
                                  strprintf("%s: reject proof-of-work at height %d", __func__, nHeight));
         }
-        if (nHeight > consensusParams.nLastPOWBlock && !CheckStakeBlockTimestamp(block.GetBlockTime())) {
-            return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-pos-time",
-                                 "incorrect pos block timestamp");
+        const HeaderProof proof{GetHeaderProof(block, pindexPrev, consensusParams)};
+        if (proof != HeaderProof::UNKNOWN && fProofOfStake != (proof == HeaderProof::STAKE)) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-proof-type",
+                                 "the header names another kind of proof than the block has");
+        }
+        // CheckBlock() lets a staked block commit to its witnesses, but not before SegWit
+        if (fProofOfStake && block.vtx[0]->vout.size() != 1 && !DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-not-empty", "coinbase output not empty for proof-of-stake block");
+        }
+        // Blocks arrive in any order. While one before this is missing, the difficulty has
+        // to wait for ConnectBlock(): a guess would mark a good block as invalid for good.
+        if (pindexPrev->HaveNumChainTxs() && block.nBits != GetNextTargetRequired(pindexPrev, consensusParams, fProofOfStake)) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-diffbits",
+                                 strprintf("%s: incorrect %s", __func__, !fProofOfStake ? "proof-of-work" : "proof-of-stake"));
         }
     }
 
@@ -4187,7 +4184,7 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     return true;
 }
 
-bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValidationState& state, CBlockIndex** ppindex, bool min_pow_checked)
+bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValidationState& state, CBlockIndex** ppindex, bool min_pow_checked, std::optional<bool> body_is_stake)
 {
     AssertLockHeld(cs_main);
 
@@ -4195,8 +4192,7 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
     Chainstate& chainstate = ActiveChainstate();
     uint256 hash = block.GetHash();
     BlockMap::iterator miSelf{m_blockman.m_block_index.find(hash)};
-    bool fProofOfStake = block.nFlags & CBlockIndex::BLOCK_PROOF_OF_STAKE;
-    bool fSetAsProofOfStake = fProofOfStake;
+    bool fSetAsProofOfStake = false;
     if (hash != GetConsensus().hashGenesisBlock) {
         if (miSelf != m_blockman.m_block_index.end()) {
             // Block header is already known.
@@ -4231,23 +4227,6 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
             }
         }
 
-        // Qtum: rolling checkpoints
-        // Check for the checkpoint
-        if (chainstate.m_chain.Tip() && block.hashPrevBlock != chainstate.m_chain.Tip()->GetBlockHash())
-        {
-            // Extra checks to prevent "fill up memory by spamming with bogus blocks"
-            const CBlockIndex* pcheckpoint = m_blockman.AutoSelectSyncCheckpoint(chainstate.m_chain.Tip());
-            int64_t deltaTime = block.GetBlockTime() - pcheckpoint->nTime;
-            if (deltaTime < 0)
-                return state.Invalid(BlockValidationResult::BLOCK_HEADER_SYNC, "older-than-checkpoint");
-        }
-
-        if (!CheckBlockHeader(block, state, GetConsensus(), !fProofOfStake))
-        {
-            LogPrint(BCLog::VALIDATION, "%s: Consensus::CheckBlockHeader: %s, %s\n", __func__, hash.ToString(), state.ToString());
-            return false;
-        }
-
         // Get prev block index
         CBlockIndex* pindexPrev = nullptr;
         BlockMap::iterator mi{m_blockman.m_block_index.find(block.hashPrevBlock)};
@@ -4260,10 +4239,19 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
             LogPrint(BCLog::VALIDATION, "header %s has prev block invalid: %s\n", hash.ToString(), block.hashPrevBlock.ToString());
             return state.Invalid(BlockValidationResult::BLOCK_INVALID_PREV, "bad-prevblk");
         }
-        if (!ContextualCheckBlockHeader(block, state, m_blockman, *this, pindexPrev, chainstate.m_chain, fSetAsProofOfStake)) {
+        if (!ContextualCheckBlockHeader(block, state, m_blockman, *this, pindexPrev, chainstate.m_chain)) {
             LogPrint(BCLog::VALIDATION, "%s: Consensus::ContextualCheckBlockHeader: %s, %s\n", __func__, hash.ToString(), state.ToString());
             return false;
         }
+
+        // The work is checked if the header says that the block is mined, or if its
+        // transactions are known and say so.
+        const HeaderProof proof{GetHeaderProof(block, pindexPrev, GetConsensus())};
+        if (!CheckBlockHeader(block, state, GetConsensus(), proof == HeaderProof::WORK || !body_is_stake.value_or(true))) {
+            LogPrint(BCLog::VALIDATION, "%s: Consensus::CheckBlockHeader: %s, %s\n", __func__, hash.ToString(), state.ToString());
+            return false;
+        }
+        fSetAsProofOfStake = proof == HeaderProof::STAKE || (proof == HeaderProof::UNKNOWN && body_is_stake.value_or(false));
 
         /* Determine if this block descends from any block which has been found
          * invalid (m_failed_blocks), then mark pindexPrev and any blocks between
@@ -4408,7 +4396,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     CBlockIndex *pindexDummy = nullptr;
     CBlockIndex *&pindex = ppindex ? *ppindex : pindexDummy;
 
-    bool accepted_header{AcceptBlockHeader(block, state, &pindex, min_pow_checked)};
+    bool accepted_header{AcceptBlockHeader(block, state, &pindex, min_pow_checked, block.IsProofOfStake())};
     CheckBlockIndex();
 
     if (!accepted_header)
@@ -4460,7 +4448,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         return false;
     }
 
-    // Reconcile cached header nFlags with the validated block body
+    // Up to nLastPOWBlock this is where the index learns whether the block is staked
     if (pindex->IsProofOfStake() != block.IsProofOfStake()) {
         if (block.IsProofOfStake()) {
             pindex->nFlags |= CBlockIndex::BLOCK_PROOF_OF_STAKE;
@@ -4603,7 +4591,7 @@ bool TestBlockValidity(BlockValidationState& state,
     indexDummy.phashBlock = &block_hash;
 
     // NOTE: CheckBlockHeader is called by CheckBlock
-    if (!ContextualCheckBlockHeader(block, state, chainstate.m_blockman, chainstate.m_chainman, pindexPrev, chainstate.m_chain, block.IsProofOfStake())) {
+    if (!ContextualCheckBlockHeader(block, state, chainstate.m_blockman, chainstate.m_chainman, pindexPrev, chainstate.m_chain)) {
         LogError("%s: Consensus::ContextualCheckBlockHeader: %s\n", __func__, state.ToString());
         return false;
     }
@@ -5128,9 +5116,6 @@ void ChainstateManager::LoadExternalBlockFile(
                         blkdat >> TX_WITH_WITNESS(*pblock);
                         nRewind = blkdat.GetPos();
 
-                        // blackcoin: Set nFlags in case of proof of stake block
-                        if (pblock->IsProofOfStake())
-                            pblock->nFlags |= CBlockIndex::BLOCK_PROOF_OF_STAKE;
 
                         BlockValidationState state;
                         if (AcceptBlock(pblock, state, nullptr, true, dbp, nullptr, true)) {

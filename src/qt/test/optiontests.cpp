@@ -151,7 +151,7 @@ void OptionTests::extractFilter()
 void OptionTests::reserveBalance()
 {
 #ifdef ENABLE_WALLET
-    // 1. Legacy QSettings (satoshis) migration -> BLK decimal string in settings.json, no restart prompt after Init
+    // 1. Legacy QSettings (satoshis) migration -> KOT decimal string in settings.json, no restart prompt after Init
     QSettings settings;
     settings.setValue("nReserveBalance", qlonglong(10 * COIN));
     settings.sync();
@@ -161,7 +161,7 @@ void OptionTests::reserveBalance()
     QVERIFY(options.Init(error));
     QVERIFY(!settings.contains("nReserveBalance"));
     QVERIFY(!options.isRestartRequired());
-    QCOMPARE(m_node.getPersistentSetting("reservebalance").get_str(), std::string("10.00000000"));
+    QCOMPARE(m_node.getPersistentSetting("reservebalance").get_str(), std::string("10.00"));
 
     // 2. getOption must return satoshis as LongLong (matching BitcoinAmountField::value)
     const QVariant loaded = options.getOption(OptionsModel::ReserveBalance);
@@ -172,10 +172,10 @@ void OptionTests::reserveBalance()
     QVERIFY(options.setOption(OptionsModel::ReserveBalance, loaded));
     QVERIFY(!options.isRestartRequired());
 
-    // 4. setOption must convert satoshis -> BLK string and set restart required
+    // 4. setOption must convert satoshis -> KOT string and set restart required
     QVERIFY(options.setOption(OptionsModel::ReserveBalance, qlonglong(COIN)));
     QVERIFY(options.isRestartRequired());
-    QCOMPARE(m_node.getPersistentSetting("reservebalance").get_str(), std::string("1.00000000"));
+    QCOMPARE(m_node.getPersistentSetting("reservebalance").get_str(), std::string("1.00"));
     QCOMPARE(options.getOption(OptionsModel::ReserveBalance), QVariant(qlonglong(COIN)));
 
     // Cleanup

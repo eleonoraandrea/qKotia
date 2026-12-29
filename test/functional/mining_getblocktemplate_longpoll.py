@@ -68,6 +68,7 @@ class GetBlockTemplateLPTest(BitcoinTestFramework):
             thr.start()
         # generate a transaction and submit it
         self.miniwallet.send_self_transfer(from_node=random.choice(self.nodes))
+        self.sync_mempools()
         # after one minute, every 10 seconds the mempool is probed, so in 80 seconds it should have returned
         thr.join(60 + 20)
         assert not thr.is_alive()

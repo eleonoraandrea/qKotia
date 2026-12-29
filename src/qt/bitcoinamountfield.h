@@ -76,7 +76,7 @@ protected:
 
 private:
     AmountSpinBox* amount{nullptr};
-    // QValueComboBox *unit; // blackcoin: single-unit BLK, use label instead
+    // QValueComboBox *unit; // blackcoin: single-unit KOT, use label instead
     QLabel *unit{nullptr};
 
 private Q_SLOTS:

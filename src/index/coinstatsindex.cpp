@@ -167,7 +167,7 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
                 COutPoint outpoint{tx->GetHash(), j};
 
                 // Skip unspendable coins
-                if (coin.out.scriptPubKey.IsUnspendable()) {
+                if (coin.out.IsUnspendable()) {
                     m_total_unspendable_amount += coin.out.nValue;
                     m_total_unspendables_scripts += coin.out.nValue;
                     continue;
@@ -244,14 +244,14 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
     } else {
         // genesis block (height == 0)
         // Blackcoin: Do NOT add GetBlockSubsidy() to m_total_subsidy here.
-        // It returns 10,000 BLK, but Blackcoin's actual genesis reward is 0 BLK.
+        // It returns the reward of a mined block, but the genesis block of Kotia has none.
         // Adding it would corrupt the conservation equation for the entire chain.
         // Instead, we walk the actual outputs (which sum to 0) and track
         // unspendables directly.
         assert(block.data);
         for (const auto& tx : block.data->vtx) {
             for (const auto& out : tx->vout) {
-                if (out.scriptPubKey.IsUnspendable()) {
+                if (out.IsUnspendable()) {
                     m_total_unspendable_amount += out.nValue;
                     m_total_unspendables_genesis_block += out.nValue;
                 }
@@ -497,7 +497,7 @@ bool CoinStatsIndex::ReverseBlock(const CBlock& block, const CBlockIndex* pindex
             Coin coin{out, pindex->nHeight, tx->IsCoinBase(), tx->IsCoinStake(), (int)tx->nTime};
 
             // Skip unspendable coins
-            if (coin.out.scriptPubKey.IsUnspendable()) {
+            if (coin.out.IsUnspendable()) {
                 m_total_unspendable_amount -= coin.out.nValue;
                 m_total_unspendables_scripts -= coin.out.nValue;
                 continue;

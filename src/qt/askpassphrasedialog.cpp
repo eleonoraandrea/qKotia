@@ -84,6 +84,7 @@ void AskPassphraseDialog::setModel(WalletModel *_model)
 {
     this->model = _model;
     if(model) ui->stakingCheckBox->setChecked(model->getWalletUnlockStakingOnly() || mode == UnlockStaking);
+    if (model) m_has_mnemonic = model->wallet().hasMnemonic();
 }
 
 void AskPassphraseDialog::accept()
@@ -111,7 +112,8 @@ void AskPassphraseDialog::accept()
         }
         QMessageBox msgBoxConfirm(QMessageBox::Question,
                                   tr("Confirm wallet encryption"),
-                                  tr("Warning: If you encrypt your wallet and lose your passphrase, you will <b>LOSE ALL OF YOUR BLACKCOINS</b>!") + "<br><br>" + tr("Are you sure you wish to encrypt your wallet?"),
+                                  (m_has_mnemonic ? tr("If you lose your passphrase, only your words can restore this wallet.") :
+                                                    tr("Warning: If you encrypt your wallet and lose your passphrase, you will <b>LOSE ALL OF YOUR COINS</b>!")) + "<br><br>" + tr("Are you sure you wish to encrypt your wallet?"),
                                   QMessageBox::Cancel | QMessageBox::Yes, this);
         msgBoxConfirm.button(QMessageBox::Yes)->setText(tr("Continue"));
         msgBoxConfirm.button(QMessageBox::Cancel)->setText(tr("Back"));
@@ -122,7 +124,7 @@ void AskPassphraseDialog::accept()
             if(newpass1 == newpass2)
             {
                 QString encryption_reminder = tr("Remember that encrypting your wallet cannot fully protect "
-                "your blackcoins from being stolen by malware infecting your computer.");
+                "your coins from being stolen by malware infecting your computer.");
                 if (m_passphrase_out) {
                     m_passphrase_out->assign(newpass1);
                     QMessageBox msgBoxWarning(QMessageBox::Warning,
@@ -145,10 +147,12 @@ void AskPassphraseDialog::accept()
                                              "<qt>" +
                                              tr("Your wallet is now encrypted. ") + encryption_reminder +
                                              "<br><br><b>" +
+                                             (m_has_mnemonic ?
+                                             tr("Your words stay valid. Whoever has them does not need the passphrase.") :
                                              tr("IMPORTANT: Any previous backups you have made of your wallet file "
                                              "should be replaced with the newly generated, encrypted wallet file. "
                                              "For security reasons, previous backups of the unencrypted wallet file "
-                                             "will become useless as soon as you start using the new, encrypted wallet.") +
+                                             "will become useless as soon as you start using the new, encrypted wallet.")) +
                                              "</b></qt>");
                     } else {
                         QMessageBox::critical(this, tr("Wallet encryption failed"),

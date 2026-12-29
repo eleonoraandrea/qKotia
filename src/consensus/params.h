@@ -85,13 +85,11 @@ struct Params {
      * Note that segwit v0 script rules are enforced on all blocks except the
      * BIP 16 exception blocks. */
     int SegwitHeight;
-    /** Don't warn about unknown BIP 9 activations below this height.
-     * This prevents us from warning about the CSV and segwit activations. */
+    /** Don't warn about unknown BIP 9 activations below this height. */
     int MinBIP9WarningHeight;
     /**
-     * Minimum blocks including miner confirmation of the total of 2016 blocks in a retargeting period,
-     * (nTargetTimespan / nTargetSpacing) which is also used for BIP9 deployments.
-     * Examples: 1916 for 95%, 1512 for testchains.
+     * Minimum blocks that signal readiness in a period of nMinerConfirmationWindow blocks for BIP9 deployments.
+     * Examples: 4788 of 5040 for 95%, 108 of 144 on the test chains.
      */
     uint32_t nRuleChangeActivationThreshold;
     uint32_t nMinerConfirmationWindow;
@@ -119,14 +117,19 @@ struct Params {
     int64_t nProtocolV1RetargetingFixedTime;
     int64_t nProtocolV2Time;
     int64_t nProtocolV3Time;
-    int64_t nProtocolV3_1Time;
-    int64_t nProtocolV3_2Time{0};
-    bool IsProtocolV1RetargetingFixed(int64_t nTime) const { return nTime > nProtocolV1RetargetingFixedTime && nTime != 1395631999; }
-    bool IsProtocolV2(int64_t nTime) const { return nTime > nProtocolV2Time && nTime != 1407053678; }
-    bool IsProtocolV3(int64_t nTime) const { return nTime > nProtocolV3Time && nTime != 1444028400; }
-    bool IsProtocolV3_1(int64_t nTime) const { return nTime > nProtocolV3_1Time && nTime != 1713938400; }
+    // Blackcoin upgrades that Kotia does not have
+    int64_t nProtocolV3_1Time{std::numeric_limits<int64_t>::max()};
+    int64_t nProtocolV3_2Time{std::numeric_limits<int64_t>::max()};
+    bool IsProtocolV1RetargetingFixed(int64_t nTime) const { return nTime > nProtocolV1RetargetingFixedTime; }
+    bool IsProtocolV2(int64_t nTime) const { return nTime > nProtocolV2Time; }
+    bool IsProtocolV3(int64_t nTime) const { return nTime > nProtocolV3Time; }
+    bool IsProtocolV3_1(int64_t nTime) const { return nTime > nProtocolV3_1Time; }
     bool IsProtocolV3_2(int64_t nTime) const { return nTime > nProtocolV3_2Time; }
+    /** Kotia: last block of the first proof-of-work phase. */
     int nLastPOWBlock;
+    /** Kotia: median time of the parent block from which proof-of-work blocks are
+     * allowed again above nLastPOWBlock; 0 disables it. */
+    int64_t nScryptReactivationTime{0};
     int nStakeTimestampMask;
     int nCoinbaseMaturity;
     /** The best chain should have at least this much work */
@@ -140,6 +143,11 @@ struct Params {
      */
     bool signet_blocks{false};
     std::vector<uint8_t> signet_challenge;
+
+    /** Whether SegWit is in force on this chain, now or from a known height on. If it is not, anyone can spend the coins of a SegWit address. */
+    bool HasSegwit() const { return SegwitHeight != std::numeric_limits<int>::max(); }
+    /** The same for Taproot */
+    bool HasTaproot() const { return HasSegwit() && vDeployments[DEPLOYMENT_TAPROOT].nStartTime != BIP9Deployment::NEVER_ACTIVE; }
 
     int DeploymentHeight(BuriedDeployment dep) const
     {

@@ -1,11 +1,11 @@
 Sample configuration files for:
 ```
-systemd: blackmored.service
-Upstart: blackmored.conf
-OpenRC:  blackmored.openrc
-         blackmored.openrcconf
-CentOS:  blackmored.init
-macOS:   org.blackcoin.blackmored.plist
+systemd: kotiad.service
+Upstart: kotiad.conf
+OpenRC:  kotiad.openrc
+         kotiad.openrcconf
+CentOS:  kotiad.init
+macOS:   cash.kotia.kotiad.plist
 ```
 have been made available to assist packagers in creating node packages here.
 

@@ -224,7 +224,7 @@ BOOST_FIXTURE_TEST_CASE(wallet_load_ignores_unsupported_witness_address_book, Te
     BOOST_REQUIRE(!unsupported_v14.empty());
     BOOST_REQUIRE(!IsValidDestination(DecodeDestination(unsupported_v14)));
 
-    const CTxDestination valid_dest{WitnessV0KeyHash{uint160{std::vector<unsigned char>(20, 0x11)}}};
+    const CTxDestination valid_dest{PKHash{uint160{std::vector<unsigned char>(20, 0x11)}}};
     const std::string valid_addr = EncodeDestination(valid_dest);
     BOOST_REQUIRE(IsValidDestination(DecodeDestination(valid_addr)));
 

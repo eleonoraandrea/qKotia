@@ -47,10 +47,10 @@ class TxnMallTest(BitcoinTestFramework):
         else:
             output_type = "legacy"
 
-        # All nodes should start with 1,250 BTC:
-        starting_balance = 1250
+        # Node 0 starts with the reward of the first block (100,000 KOT) and of 49 more, the others with 50 blocks each:
+        starting_balance = 104900
         for i in range(3):
-            assert_equal(self.nodes[i].getbalance(), starting_balance)
+            assert_equal(self.nodes[i].getbalance(), 5000 if i else starting_balance)
 
         self.nodes[0].settxfee(.001)
 
@@ -98,11 +98,9 @@ class TxnMallTest(BitcoinTestFramework):
         tx1 = self.nodes[0].gettransaction(txid1)
         tx2 = self.nodes[0].gettransaction(txid2)
 
-        # Node0's balance should be starting balance, plus 50BTC for another
-        # matured block, minus tx1 and tx2 amounts, and minus transaction fees:
+        # Node0's balance should be starting balance, minus tx1 and tx2 amounts, and minus
+        # transaction fees (the blocks that mature in this test belong to node 3):
         expected = starting_balance + node0_tx1["fee"] + node0_tx2["fee"]
-        if self.options.mine_block:
-            expected += 50
         expected += tx1["amount"] + tx1["fee"]
         expected += tx2["amount"] + tx2["fee"]
         assert_equal(self.nodes[0].getbalance(), expected)
@@ -140,11 +138,7 @@ class TxnMallTest(BitcoinTestFramework):
         assert_equal(tx1_clone["confirmations"], 2)
         assert_equal(tx2["confirmations"], 1)
 
-        # Check node0's total balance; should be same as before the clone, + 100 BTC for 2 matured,
-        # less possible orphaned matured subsidy
-        expected += 100
-        if (self.options.mine_block):
-            expected -= 50
+        # Check node0's total balance; should be same as before the clone
         assert_equal(self.nodes[0].getbalance(), expected)
 
 

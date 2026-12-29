@@ -53,8 +53,7 @@ static void TxOutSer(T& ss, const COutPoint& outpoint, const Coin& coin)
     ss << outpoint;
     // Blackcoin: encode coinbase in bit 0 and coinstake in bit 1, with height
     // in the upper bits (matching Qtum; upstream Bitcoin Core shifts by 1 bit
-    // with only fCoinBase). nTime is intentionally excluded to keep the hash
-    // deterministic across v1/v2 transactions and undo data.
+    // with only fCoinBase). nTime is not part of the hash.
     ss << static_cast<uint32_t>((coin.nHeight << 2) | (coin.fCoinBase ? 1u : 0u) | (coin.fCoinStake ? 2u : 0u));
     ss << coin.out;
 }

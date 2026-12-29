@@ -24,6 +24,13 @@
 
 using namespace std;
 
+/** The wallet puts at most this many coins into one coinstake. */
+static constexpr unsigned int MAX_COINSTAKE_INPUTS{10};
+/** Room that a block needs for a coinstake of that many Q coins (about 3800 bytes and
+ * PQ_SIGOP_COST signature checks each) and for its outputs. */
+static constexpr unsigned int COINSTAKE_RESERVED_WEIGHT{WITNESS_SCALE_FACTOR * 4000 * MAX_COINSTAKE_INPUTS};
+static constexpr int64_t COINSTAKE_RESERVED_SIGOPS_COST{WITNESS_SCALE_FACTOR * (PQ_SIGOP_COST + 1) * MAX_COINSTAKE_INPUTS};
+
 /** Compute the hash modifier for proof-of-stake */
 uint256 ComputeStakeModifier(const CBlockIndex* pindexPrev, const uint256& kernel);
 

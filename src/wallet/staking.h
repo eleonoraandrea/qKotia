@@ -23,15 +23,15 @@ uint64_t GetStakeWeight(const CWallet& wallet);
 // blackcoin: returns true if whichType / scriptPubKey is a kernel script type supported by CreateCoinStake()
 bool IsStakingSupportedKernelType(TxoutType whichType);
 bool IsStakingSupportedScript(const CScript& scriptPubKey);
-// blackcoin: look up or create the wallet's persistent legacy PKHash SignKey
-// (untagging any stale non-PKHash SIGNKEY address-book entries back to RECEIVE)
+// The wallet's persistent legacy PKHash SignKey for users of the block template of checkkernel
 util::Result<CTxDestination> GetOrCreateSignKey(CWallet& wallet) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
 void AvailableCoinsForStaking(const CWallet& wallet,
                            std::vector<std::pair<const CWalletTx*, unsigned int> >& vCoins,
                            const CCoinControl* coinControl = nullptr,
                            const CoinFilterParams& params = {}) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
 bool SelectCoinsForStaking(const CWallet& wallet, CAmount& nTargetValue, std::set<std::pair<const CWalletTx *, unsigned int> > &setCoinsRet, CAmount& nValueRet) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
-bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterval, CMutableTransaction& tx, CAmount& nFees, CTxDestination destination); 
+//! Makes a coinstake if a coin of the wallet is a kernel at the time of tx, and says which key has to sign the block.
+bool CreateCoinStake(CWallet& wallet, unsigned int nBits, int64_t nSearchInterval, CMutableTransaction& tx, CAmount& nFees, CKey& block_key);
 
 } // namespace wallet
 

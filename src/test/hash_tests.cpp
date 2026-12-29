@@ -126,10 +126,10 @@ BOOST_AUTO_TEST_CASE(siphash)
     CMutableTransaction tx;
     // Note these tests were originally written with tx.version=1
     // and the test would be affected by default tx version bumps if not fixed.
-    // Blackcoin: use tx.version=2 to avoid mutating tx.nTime
-    tx.version = 2;
+    tx.version = 1;
+    tx.nTime = 0; // part of every transaction of Kotia
     ss << TX_WITH_WITNESS(tx);
-    BOOST_CHECK_EQUAL(SipHashUint256(1, 2, ss.GetHash()), 0x79751e980c2a0a35ULL);
+    BOOST_CHECK_EQUAL(SipHashUint256(1, 2, ss.GetHash()), 0x01708baa2a6b3c73ULL);
 
     // Check consistency between CSipHasher and SipHashUint256[Extra].
     FastRandomContext ctx;

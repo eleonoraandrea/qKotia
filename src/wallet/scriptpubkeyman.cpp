@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <chainparams.h>
 #include <hash.h>
 #include <key_io.h>
 #include <logging.h>
@@ -47,6 +48,36 @@ util::Result<CTxDestination> LegacyScriptPubKeyMan::GetNewDestination(const Outp
     }
     LearnRelatedScripts(new_key, type);
     return GetDestinationForKey(new_key, type);
+}
+
+util::Result<CTxDestination> LegacyScriptPubKeyMan::GetNewPQDestination()
+{
+    LOCK(cs_KeyStore);
+    if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+        return util::Error{_("Error: Private keys are disabled for this wallet")};
+    }
+    if (m_storage.IsLocked()) {
+        return util::Error{_("Error: Unlock the wallet to create a Q address")};
+    }
+    if (HaveMnemonic()) {
+        TopUp();
+        CMnemonicChain chain{m_mnemonic_chain};
+        const uint32_t index{chain.nPQNext++};
+        if (index >= m_mnemonic_pq_keys.size() || !HavePQKey(m_mnemonic_pq_keys[index]) || !WalletBatch(m_storage.GetDatabase()).WriteMnemonicChain(chain)) {
+            return util::Error{_("Error: Unable to create a Q address")};
+        }
+        m_mnemonic_chain = chain;
+        return CTxDestination{PQKeyHash(m_mnemonic_pq_keys[index])};
+    }
+    CPQKey key;
+    std::vector<unsigned char> pubkey;
+    WalletBatch batch(m_storage.GetDatabase());
+    if (!key.MakeNewKey() || !key.GetPubKey(pubkey) || !AddPQKeyWithDB(batch, key, pubkey)) {
+        return util::Error{_("Error: Unable to create a Q address")};
+    }
+    // Nothing in the wallet says how old such a key is
+    UpdateTimeFirstKey(1);
+    return CTxDestination{PQKeyHash(GetPQKeyID(pubkey))};
 }
 
 typedef std::vector<unsigned char> valtype;
@@ -128,6 +159,7 @@ IsMineResult IsMineInner(const LegacyDataSPKM& keystore, const CScript& scriptPu
         break;
     case TxoutType::WITNESS_V0_KEYHASH:
     {
+        if (!Params().GetConsensus().HasSegwit()) break; // anyone can spend it, and the wallet could not
         if (sigversion == IsMineSigVersion::WITNESS_V0) {
             // P2WPKH inside P2WSH is invalid.
             return IsMineResult::INVALID;
@@ -153,6 +185,11 @@ IsMineResult IsMineInner(const LegacyDataSPKM& keystore, const CScript& scriptPu
             ret = std::max(ret, IsMineResult::SPENDABLE);
         }
         break;
+    case TxoutType::PQKEYHASH:
+        if (sigversion == IsMineSigVersion::TOP && keystore.HavePQKey(CPQKeyID(uint160(vSolutions[0])))) {
+            ret = std::max(ret, IsMineResult::SPENDABLE);
+        }
+        break;
     case TxoutType::SCRIPTHASH:
     {
         if (sigversion != IsMineSigVersion::TOP) {
@@ -168,6 +205,7 @@ IsMineResult IsMineInner(const LegacyDataSPKM& keystore, const CScript& scriptPu
     }
     case TxoutType::WITNESS_V0_SCRIPTHASH:
     {
+        if (!Params().GetConsensus().HasSegwit()) break;
         if (sigversion == IsMineSigVersion::WITNESS_V0) {
             // P2WSH inside P2WSH is invalid.
             return IsMineResult::INVALID;
@@ -232,13 +270,46 @@ isminetype LegacyDataSPKM::IsMine(const CScript& script) const
     assert(false);
 }
 
+static bool EncryptPQKey(const CKeyingMaterial& master_key, const CPQKey& key, const std::vector<unsigned char>& pubkey, std::vector<unsigned char>& crypted_seed)
+{
+    const CKeyingMaterial seed(key.GetSeed().begin(), key.GetSeed().end());
+    return EncryptSecret(master_key, seed, Hash(pubkey), crypted_seed);
+}
+
+static bool DecryptPQKey(const CKeyingMaterial& master_key, const std::vector<unsigned char>& crypted_seed, const std::vector<unsigned char>& pubkey, CPQKey& key)
+{
+    CKeyingMaterial seed;
+    std::vector<unsigned char> derived;
+    return DecryptSecret(master_key, crypted_seed, Hash(pubkey), seed) &&
+           key.SetSeed(seed.data(), seed.size()) &&
+           key.GetPubKey(derived) && derived == pubkey;
+}
+
+//! Try to derive an extended key, throw if it fails.
+static void DeriveExtKey(CExtKey& key_in, unsigned int index, CExtKey& key_out) {
+    if (!key_in.Derive(key_out, index)) {
+        throw std::runtime_error("Could not derive extended key");
+    }
+}
+
+static uint256 MnemonicIV(const CKeyID& id)
+{
+    return Hash(id);
+}
+
+static bool CheckMnemonic(const CKeyID& id, const mnemonic::SecureBytes& entropy)
+{
+    CExtKey master_key;
+    return mnemonic::GetMasterKey(entropy, master_key) && master_key.key.GetPubKey().GetID() == id;
+}
+
 bool LegacyDataSPKM::CheckDecryptionKey(const CKeyingMaterial& master_key)
 {
     {
         LOCK(cs_KeyStore);
-        assert(mapKeys.empty());
+        assert(mapKeys.empty() && m_pq_keys.empty() && m_mnemonic.empty());
 
-        bool keyPass = mapCryptedKeys.empty(); // Always pass when there are no encrypted keys
+        bool keyPass = mapCryptedKeys.empty() && m_crypted_pq_keys.empty() && m_crypted_mnemonic.empty(); // Always pass when there are no encrypted keys
         bool keyFail = false;
         CryptedKeyMap::const_iterator mi = mapCryptedKeys.begin();
         WalletBatch batch(m_storage.GetDatabase());
@@ -260,6 +331,23 @@ bool LegacyDataSPKM::CheckDecryptionKey(const CKeyingMaterial& master_key)
                 batch.WriteCryptedKey(vchPubKey, vchCryptedSecret, mapKeyMetadata[vchPubKey.GetID()]);
             }
         }
+        for (auto it = m_crypted_pq_keys.begin(); !keyFail && it != m_crypted_pq_keys.end(); ++it) {
+            CPQKey key;
+            if (DecryptPQKey(master_key, it->second.second, it->second.first, key)) {
+                keyPass = true;
+            } else {
+                keyFail = true;
+            }
+            if (fDecryptionThoroughlyChecked) break;
+        }
+        if (!keyFail && !m_crypted_mnemonic.empty() && !(keyPass && fDecryptionThoroughlyChecked)) {
+            mnemonic::SecureBytes entropy;
+            if (DecryptSecret(master_key, m_crypted_mnemonic, MnemonicIV(m_mnemonic_id), entropy) && CheckMnemonic(m_mnemonic_id, entropy)) {
+                keyPass = true;
+            } else {
+                keyFail = true;
+            }
+        }
         if (keyPass && keyFail)
         {
             LogPrintf("The wallet is probably corrupted: Some keys decrypt but not all.\n");
@@ -276,7 +364,7 @@ bool LegacyScriptPubKeyMan::Encrypt(const CKeyingMaterial& master_key, WalletBat
 {
     LOCK(cs_KeyStore);
     encrypted_batch = batch;
-    if (!mapCryptedKeys.empty()) {
+    if (!mapCryptedKeys.empty() || !m_crypted_pq_keys.empty() || !m_crypted_mnemonic.empty()) {
         encrypted_batch = nullptr;
         return false;
     }
@@ -297,6 +385,28 @@ bool LegacyScriptPubKeyMan::Encrypt(const CKeyingMaterial& master_key, WalletBat
             encrypted_batch = nullptr;
             return false;
         }
+    }
+    PQKeyMap pq_keys_to_encrypt;
+    pq_keys_to_encrypt.swap(m_pq_keys);
+    for (const auto& [keyid, entry] : pq_keys_to_encrypt) {
+        const auto& [pubkey, key] = entry;
+        std::vector<unsigned char> crypted_seed;
+        if (!EncryptPQKey(master_key, key, pubkey, crypted_seed) ||
+            !LoadCryptedPQKey(pubkey, crypted_seed) ||
+            !encrypted_batch->WriteCryptedPQKey(pubkey, crypted_seed)) {
+            encrypted_batch = nullptr;
+            return false;
+        }
+    }
+    if (!m_mnemonic.empty()) {
+        std::vector<unsigned char> crypted_entropy;
+        if (!EncryptSecret(master_key, m_mnemonic, MnemonicIV(m_mnemonic_id), crypted_entropy) ||
+            !encrypted_batch->WriteCryptedMnemonic(m_mnemonic_id, crypted_entropy)) {
+            encrypted_batch = nullptr;
+            return false;
+        }
+        mnemonic::SecureBytes{}.swap(m_mnemonic);
+        m_crypted_mnemonic = crypted_entropy;
     }
     encrypted_batch = nullptr;
     return true;
@@ -358,6 +468,7 @@ std::vector<WalletDestination> LegacyScriptPubKeyMan::MarkUnusedAddresses(const 
             for (const auto& keypool : MarkReserveKeysAsUsed(mi->second)) {
                 // derive all possible destinations as any of them could have been used
                 for (const auto& type : LEGACY_OUTPUT_TYPES) {
+                    if (!IsOutputTypeAvailable(type)) continue;
                     const auto& dest = GetDestinationForKey(keypool.vchPubKey, type);
                     result.push_back({dest, keypool.fInternal});
                 }
@@ -382,7 +493,9 @@ std::vector<WalletDestination> LegacyScriptPubKeyMan::MarkUnusedAddresses(const 
                                     __func__,
                                     meta.hdKeypath);
                 }
-                if (path.size() != 3) {
+                if (HaveMnemonic() && meta.hd_seed_id == m_mnemonic_id) {
+                    // This key comes from the words, TopUp() has done what is needed
+                } else if (path.size() != 3) {
                     WalletLogPrintf("%s: Adding inactive seed keys failed, invalid path size: %d, has_key_origin: %s\n",
                                     __func__,
                                     path.size(),
@@ -396,6 +509,29 @@ std::vector<WalletDestination> LegacyScriptPubKeyMan::MarkUnusedAddresses(const 
                     }
                 }
             }
+        }
+    }
+
+    if (HaveMnemonic()) {
+        // Q addresses from the words that this wallet file did not hand out itself
+        CTxDestination dest;
+        if (ExtractDestination(script, dest) && std::holds_alternative<PQKeyHash>(dest)) {
+            const auto unused{m_mnemonic_pq_keys.begin() + std::min<size_t>(m_mnemonic_chain.nPQNext, m_mnemonic_pq_keys.size())};
+            const auto it{std::find(unused, m_mnemonic_pq_keys.end(), ToPQKeyID(std::get<PQKeyHash>(dest)))};
+            if (it != m_mnemonic_pq_keys.end()) {
+                // Like above: all addresses up to this one, as any of them could have been used
+                for (auto key{unused}; key <= it; ++key) {
+                    result.push_back({PQKeyHash(*key), /*internal=*/false});
+                }
+                m_mnemonic_chain.nPQNext = it - m_mnemonic_pq_keys.begin() + 1;
+                WalletBatch(m_storage.GetDatabase()).WriteMnemonicChain(m_mnemonic_chain);
+                TopUp();
+            }
+        }
+        if (!result.empty() && !m_mnemonic_chain.fRescan && MnemonicKeysLow()) {
+            m_mnemonic_chain.fRescan = true;
+            WalletBatch(m_storage.GetDatabase()).WriteMnemonicChain(m_mnemonic_chain);
+            WalletLogPrintf("Almost all prepared addresses of this wallet are used. Unlock the wallet once and then load it again, so that no payment is missed.\n");
         }
     }
 
@@ -413,12 +549,15 @@ void LegacyScriptPubKeyMan::UpgradeKeyMetadata()
     for (auto& meta_pair : mapKeyMetadata) {
         CKeyMetadata& meta = meta_pair.second;
         if (!meta.hd_seed_id.IsNull() && !meta.has_key_origin && meta.hdKeypath != "s") { // If the hdKeypath is "s", that's the seed and it doesn't have a key origin
-            CKey key;
-            GetKey(meta.hd_seed_id, key);
-            CExtKey masterKey;
-            masterKey.SetSeed(key);
+            CKeyID master_id{m_mnemonic_id};
+            if (!HaveMnemonic() || meta.hd_seed_id != m_mnemonic_id) {
+                CKey key;
+                GetKey(meta.hd_seed_id, key);
+                CExtKey masterKey;
+                masterKey.SetSeed(key);
+                master_id = masterKey.key.GetPubKey().GetID();
+            }
             // Add to map
-            CKeyID master_id = masterKey.key.GetPubKey().GetID();
             std::copy(master_id.begin(), master_id.begin() + 4, meta.key_origin.fingerprint);
             if (!ParseHDKeypath(meta.hdKeypath, meta.key_origin.path)) {
                 throw std::runtime_error("Invalid stored hdKeypath");
@@ -443,6 +582,9 @@ bool LegacyScriptPubKeyMan::SetupGeneration(bool force)
         return false;
     }
 
+    // The words stay valid, and with them all keys
+    if (HaveMnemonic()) return TopUp();
+
     SetHDSeed(GenerateNewSeed());
     if (!NewKeyPool()) {
         return false;
@@ -452,7 +594,7 @@ bool LegacyScriptPubKeyMan::SetupGeneration(bool force)
 
 bool LegacyScriptPubKeyMan::IsHDEnabled() const
 {
-    return !m_hd_chain.seed_id.IsNull();
+    return !m_hd_chain.seed_id.IsNull() || HaveMnemonic();
 }
 
 bool LegacyScriptPubKeyMan::CanGetAddresses(bool internal) const
@@ -522,7 +664,7 @@ bool LegacyScriptPubKeyMan::Upgrade(int prev_version, int new_version, bilingual
 bool LegacyScriptPubKeyMan::HavePrivateKeys() const
 {
     LOCK(cs_KeyStore);
-    return !mapKeys.empty() || !mapCryptedKeys.empty();
+    return !mapKeys.empty() || !mapCryptedKeys.empty() || !m_pq_keys.empty() || !m_crypted_pq_keys.empty() || HaveMnemonic();
 }
 
 void LegacyScriptPubKeyMan::RewriteDB()
@@ -630,24 +772,6 @@ SigningResult LegacyScriptPubKeyMan::SignMessage(const std::string& message, con
         return SigningResult::OK;
     }
     return SigningResult::SIGNING_FAILED;
-}
-
-SigningResult DescriptorScriptPubKeyMan::SignBlockHash(const uint256 &hash, const PKHash& pkhash, std::vector<unsigned char>& vchSig) const
-{
-    std::unique_ptr<FlatSigningProvider> keys = GetSigningProvider(GetScriptForDestination(pkhash), true);
-    if (!keys) {
-        return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
-    }
-
-    CKey key;
-    if (!keys->GetKey(ToKeyID(pkhash), key)) {
-        return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
-    }
-
-    if (!key.Sign(hash, vchSig)) {
-        return SigningResult::SIGNING_FAILED;
-    }
-    return SigningResult::OK;
 }
 
 std::optional<PSBTError> LegacyScriptPubKeyMan::FillPSBT(PartiallySignedTransaction& psbtx, const PrecomputedTransactionData& txdata, int sighash_type, bool sign, bool bip32derivs, int* n_signed, bool finalize) const
@@ -789,6 +913,303 @@ bool LegacyScriptPubKeyMan::AddKeyPubKeyWithDB(WalletBatch& batch, const CKey& s
                                                  secret.GetPrivKey(),
                                                  mapKeyMetadata[pubkey.GetID()]);
     }
+    return true;
+}
+
+bool LegacyDataSPKM::LoadPQKey(const CPQKey& key, const std::vector<unsigned char>& pubkey)
+{
+    std::vector<unsigned char> derived;
+    if (!key.GetPubKey(derived) || derived != pubkey) return false;
+    LOCK(cs_KeyStore);
+    m_pq_keys[GetPQKeyID(pubkey)] = {pubkey, key};
+    return true;
+}
+
+bool LegacyDataSPKM::LoadCryptedPQKey(const std::vector<unsigned char>& pubkey, const std::vector<unsigned char>& crypted_seed)
+{
+    LOCK(cs_KeyStore);
+    if (pubkey.size() != MLDSA44_PUBLIC_KEY_SIZE || !m_pq_keys.empty()) return false;
+    m_crypted_pq_keys[GetPQKeyID(pubkey)] = {pubkey, crypted_seed};
+    return true;
+}
+
+bool LegacyDataSPKM::HavePQKey(const CPQKeyID& keyid) const
+{
+    LOCK(cs_KeyStore);
+    return m_pq_keys.contains(keyid) || m_crypted_pq_keys.contains(keyid);
+}
+
+std::set<CPQKeyID> LegacyDataSPKM::GetPQKeys() const
+{
+    LOCK(cs_KeyStore);
+    std::set<CPQKeyID> keyids;
+    for (const auto& [keyid, _] : m_pq_keys) keyids.insert(keyid);
+    for (const auto& [keyid, _] : m_crypted_pq_keys) keyids.insert(keyid);
+    return keyids;
+}
+
+bool LegacyDataSPKM::GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const
+{
+    LOCK(cs_KeyStore);
+    if (const auto it = m_pq_keys.find(keyid); it != m_pq_keys.end()) {
+        pubkey = it->second.first;
+        return true;
+    }
+    if (const auto it = m_crypted_pq_keys.find(keyid); it != m_crypted_pq_keys.end()) {
+        pubkey = it->second.first;
+        return true;
+    }
+    return false;
+}
+
+bool LegacyDataSPKM::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const
+{
+    LOCK(cs_KeyStore);
+    if (const auto it = m_pq_keys.find(keyid); it != m_pq_keys.end()) {
+        key = it->second.second;
+        return true;
+    }
+    const auto it = m_crypted_pq_keys.find(keyid);
+    if (it == m_crypted_pq_keys.end()) return false;
+    return m_storage.WithEncryptionKey([&](const CKeyingMaterial& encryption_key) {
+        return DecryptPQKey(encryption_key, it->second.second, it->second.first, key);
+    });
+}
+
+bool LegacyScriptPubKeyMan::AddPQKeyWithDB(WalletBatch& batch, const CPQKey& key, const std::vector<unsigned char>& pubkey)
+{
+    AssertLockHeld(cs_KeyStore);
+    assert(!m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS));
+
+    if (!m_storage.HasEncryptionKeys()) {
+        if (!LoadPQKey(key, pubkey) || !batch.WritePQKey(pubkey, key.GetSeed())) return false;
+    } else {
+        std::vector<unsigned char> crypted_seed;
+        if (m_storage.IsLocked() ||
+            !m_storage.WithEncryptionKey([&](const CKeyingMaterial& encryption_key) {
+                return EncryptPQKey(encryption_key, key, pubkey, crypted_seed);
+            }) ||
+            !LoadCryptedPQKey(pubkey, crypted_seed) || !batch.WriteCryptedPQKey(pubkey, crypted_seed)) return false;
+    }
+    m_storage.UnsetBlankWalletFlag(batch);
+    return true;
+}
+
+bool LegacyDataSPKM::LoadMnemonic(const CKeyID& id, const mnemonic::SecureBytes& entropy)
+{
+    if (!CheckMnemonic(id, entropy)) return false;
+    LOCK(cs_KeyStore);
+    m_mnemonic_id = id;
+    m_mnemonic = entropy;
+    return true;
+}
+
+bool LegacyDataSPKM::LoadCryptedMnemonic(const CKeyID& id, const std::vector<unsigned char>& crypted_entropy)
+{
+    LOCK(cs_KeyStore);
+    if (!m_mnemonic.empty() || crypted_entropy.empty()) return false;
+    m_mnemonic_id = id;
+    m_crypted_mnemonic = crypted_entropy;
+    return true;
+}
+
+void LegacyDataSPKM::LoadMnemonicChain(const CMnemonicChain& chain)
+{
+    LOCK(cs_KeyStore);
+    m_mnemonic_chain = chain;
+}
+
+void LegacyDataSPKM::LoadMnemonicPQKey(uint32_t index, const CPQKeyID& id)
+{
+    LOCK(cs_KeyStore);
+    if (index >= m_mnemonic_pq_keys.size()) m_mnemonic_pq_keys.resize(index + 1);
+    m_mnemonic_pq_keys[index] = id;
+}
+
+bool LegacyDataSPKM::HaveMnemonic() const
+{
+    LOCK(cs_KeyStore);
+    return !m_mnemonic.empty() || !m_crypted_mnemonic.empty();
+}
+
+bool LegacyDataSPKM::GetMnemonic(mnemonic::SecureBytes& entropy) const
+{
+    LOCK(cs_KeyStore);
+    if (!m_mnemonic.empty()) {
+        entropy = m_mnemonic;
+        return true;
+    }
+    return !m_crypted_mnemonic.empty() && m_storage.WithEncryptionKey([&](const CKeyingMaterial& encryption_key) {
+        return DecryptSecret(encryption_key, m_crypted_mnemonic, MnemonicIV(m_mnemonic_id), entropy);
+    });
+}
+
+CMnemonicChain LegacyDataSPKM::GetMnemonicChain() const
+{
+    LOCK(cs_KeyStore);
+    return m_mnemonic_chain;
+}
+
+size_t LegacyDataSPKM::GetMnemonicPQKeyCount() const
+{
+    LOCK(cs_KeyStore);
+    return m_mnemonic_pq_keys.size();
+}
+
+bool LegacyDataSPKM::IsMnemonicConsistent() const
+{
+    LOCK(cs_KeyStore);
+    if (!HaveMnemonic()) return m_mnemonic_chain.masterKeyID.IsNull() && m_mnemonic_pq_keys.empty();
+    return m_mnemonic_chain.masterKeyID == m_mnemonic_id && m_mnemonic_chain.nPQNext <= m_mnemonic_pq_keys.size() &&
+           std::all_of(m_mnemonic_pq_keys.begin(), m_mnemonic_pq_keys.end(), [&](const CPQKeyID& id) { return HavePQKey(id); });
+}
+
+bool LegacyScriptPubKeyMan::SetMnemonic(const mnemonic::SecureBytes& entropy, bool restored)
+{
+    LOCK(cs_KeyStore);
+    CExtKey master_key;
+    if (HaveMnemonic() || IsHDEnabled() || HavePrivateKeys() || m_storage.IsLocked() ||
+        m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) || !mnemonic::GetMasterKey(entropy, master_key)) {
+        return false;
+    }
+
+    CMnemonicChain chain;
+    chain.masterKeyID = master_key.key.GetPubKey().GetID();
+    chain.nCreateTime = restored ? CMnemonicChain::TIME_RESTORED : GetTime();
+    chain.fRescan = restored;
+
+    std::vector<unsigned char> crypted_entropy;
+    if (m_storage.HasEncryptionKeys() && !m_storage.WithEncryptionKey([&](const CKeyingMaterial& encryption_key) {
+            return EncryptSecret(encryption_key, entropy, MnemonicIV(chain.masterKeyID), crypted_entropy);
+        })) {
+        return false;
+    }
+
+    WalletBatch batch(m_storage.GetDatabase());
+    if (!batch.TxnBegin()) return false;
+    const bool written{(crypted_entropy.empty() ? batch.WriteMnemonic(chain.masterKeyID, entropy) : batch.WriteCryptedMnemonic(chain.masterKeyID, crypted_entropy)) &&
+                       batch.WriteMnemonicChain(chain)};
+    if (!written || !batch.TxnCommit()) {
+        batch.TxnAbort();
+        return false;
+    }
+
+    m_mnemonic_id = chain.masterKeyID;
+    m_mnemonic_chain = chain;
+    if (crypted_entropy.empty()) {
+        m_mnemonic = entropy;
+    } else {
+        m_crypted_mnemonic = crypted_entropy;
+    }
+    m_storage.UnsetBlankWalletFlag(batch);
+    return TopUp();
+}
+
+bool LegacyScriptPubKeyMan::HavePQAddress() const
+{
+    LOCK(cs_KeyStore);
+    return m_mnemonic_chain.nPQNext > 0 || GetPQKeys().size() > m_mnemonic_pq_keys.size();
+}
+
+bool LegacyScriptPubKeyMan::MnemonicKeysLow() const
+{
+    AssertLockHeld(cs_KeyStore);
+    return setExternalKeyPool.size() < MNEMONIC_GAP_LIMIT || setInternalKeyPool.size() < MNEMONIC_GAP_LIMIT ||
+           m_mnemonic_pq_keys.size() < m_mnemonic_chain.nPQNext + MNEMONIC_GAP_LIMIT;
+}
+
+bool LegacyScriptPubKeyMan::MnemonicScanNeeded() const
+{
+    LOCK(cs_KeyStore);
+    return m_mnemonic_chain.fRescan;
+}
+
+bool LegacyScriptPubKeyMan::MnemonicScanPossible() const
+{
+    LOCK(cs_KeyStore);
+    return !MnemonicKeysLow();
+}
+
+void LegacyScriptPubKeyMan::MnemonicScanDone()
+{
+    LOCK(cs_KeyStore);
+    // If the keys ran out again, payments may be missing again
+    if (MnemonicKeysLow()) return;
+    m_mnemonic_chain.fRescan = false;
+    WalletBatch(m_storage.GetDatabase()).WriteMnemonicChain(m_mnemonic_chain);
+}
+
+bool LegacyScriptPubKeyMan::TopUpMnemonic(unsigned int size)
+{
+    LOCK(cs_KeyStore);
+    if (m_storage.IsLocked()) return false;
+
+    const bool restored{m_mnemonic_chain.IsRestored()};
+    const size_t target{std::max<size_t>(size > 0 ? size : static_cast<size_t>(m_keypool_size), restored ? MNEMONIC_RESTORE_LOOKAHEAD : MNEMONIC_MIN_LOOKAHEAD)};
+    const size_t pq_target{m_mnemonic_chain.nPQNext + (restored ? MNEMONIC_PQ_RESTORE_LOOKAHEAD : MNEMONIC_MIN_LOOKAHEAD)};
+    if (setExternalKeyPool.size() >= target && setInternalKeyPool.size() >= target && m_mnemonic_pq_keys.size() >= pq_target) {
+        return true;
+    }
+
+    mnemonic::SecureBytes entropy;
+    CExtKey master_key, account_key;
+    const unsigned int coin_type{Params().BIP44CoinType()};
+    if (!GetMnemonic(entropy) || !mnemonic::GetMasterKey(entropy, master_key) || !mnemonic::DeriveAccountKey(master_key, coin_type, account_key)) {
+        throw std::runtime_error(std::string(__func__) + ": deriving the account key failed");
+    }
+    const int64_t creation_time{restored ? CMnemonicChain::TIME_RESTORED : GetTime()};
+
+    // One transaction for all keys: a restored wallet starts with more than 2000 of them.
+    WalletBatch batch(m_storage.GetDatabase());
+    if (!batch.TxnBegin()) throw std::runtime_error(std::string(__func__) + ": starting the database transaction failed");
+    bool written{true};
+
+    for (const bool internal : {false, true}) {
+        const std::set<int64_t>& pool{internal ? setInternalKeyPool : setExternalKeyPool};
+        uint32_t& counter{internal ? m_mnemonic_chain.nInternalCounter : m_mnemonic_chain.nExternalCounter};
+        CExtKey chain_key;
+        DeriveExtKey(account_key, internal, chain_key);
+        while (pool.size() < target) {
+            if (counter >= BIP32_HARDENED_KEY_LIMIT) throw std::runtime_error(std::string(__func__) + ": no keys left");
+            CExtKey child_key;
+            DeriveExtKey(chain_key, counter, child_key);
+
+            CKeyMetadata metadata(creation_time);
+            metadata.hd_seed_id = m_mnemonic_id;
+            metadata.key_origin.path = {44 | BIP32_HARDENED_KEY_LIMIT, coin_type | BIP32_HARDENED_KEY_LIMIT, 0 | BIP32_HARDENED_KEY_LIMIT, internal, counter};
+            std::copy(m_mnemonic_id.begin(), m_mnemonic_id.begin() + 4, metadata.key_origin.fingerprint);
+            metadata.has_key_origin = true;
+            metadata.hdKeypath = WriteHDKeypath(metadata.key_origin.path, /*apostrophe=*/true);
+            counter++;
+
+            const CPubKey pubkey{child_key.key.GetPubKey()};
+            if (HaveKey(pubkey.GetID())) continue; // was imported
+            mapKeyMetadata[pubkey.GetID()] = metadata;
+            UpdateTimeFirstKey(creation_time);
+            written &= AddKeyPubKeyWithDB(batch, child_key.key, pubkey);
+            AddKeypoolPubkeyWithDB(pubkey, internal, batch);
+        }
+    }
+
+    while (m_mnemonic_pq_keys.size() < pq_target) {
+        const uint32_t index{static_cast<uint32_t>(m_mnemonic_pq_keys.size())};
+        mnemonic::SecureBytes seed;
+        CPQKey key;
+        std::vector<unsigned char> pubkey;
+        if (!mnemonic::DeriveBIP85Hex(master_key, MLDSA44_SEED_SIZE, index, seed) || !key.SetSeed(seed.data(), seed.size()) || !key.GetPubKey(pubkey)) {
+            throw std::runtime_error(std::string(__func__) + ": deriving a Q key failed");
+        }
+        const CPQKeyID id{GetPQKeyID(pubkey)};
+        if (!HavePQKey(id)) written &= AddPQKeyWithDB(batch, key, pubkey);
+        written &= batch.WriteMnemonicPQKey(index, id);
+        m_mnemonic_pq_keys.push_back(id);
+    }
+
+    written &= batch.WriteMnemonicChain(m_mnemonic_chain);
+    if (!written || !batch.TxnCommit()) throw std::runtime_error(std::string(__func__) + ": writing the keys failed");
+    WalletLogPrintf("Keys prepared from the words: %u for receiving, %u for change, %u Q keys\n",
+                    setExternalKeyPool.size(), setInternalKeyPool.size(), m_mnemonic_pq_keys.size() - m_mnemonic_chain.nPQNext);
+    NotifyCanGetAddressesChanged();
     return true;
 }
 
@@ -1102,6 +1523,7 @@ CPubKey LegacyScriptPubKeyMan::GenerateNewKey(WalletBatch &batch, CHDChain& hd_c
 {
     assert(!m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS));
     assert(!m_storage.IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET));
+    assert(!HaveMnemonic());
     AssertLockHeld(cs_KeyStore);
     bool fCompressed = m_storage.CanSupportFeature(FEATURE_COMPRPUBKEY); // default to compressed public keys if we want 0.6.0 wallets
 
@@ -1133,13 +1555,6 @@ CPubKey LegacyScriptPubKeyMan::GenerateNewKey(WalletBatch &batch, CHDChain& hd_c
         throw std::runtime_error(std::string(__func__) + ": AddKey failed");
     }
     return pubkey;
-}
-
-//! Try to derive an extended key, throw if it fails.
-static void DeriveExtKey(CExtKey& key_in, unsigned int index, CExtKey& key_out) {
-    if (!key_in.Derive(key_out, index)) {
-        throw std::runtime_error("Could not derive extended key");
-    }
 }
 
 void LegacyScriptPubKeyMan::DeriveNewChildKey(WalletBatch &batch, CKeyMetadata& metadata, CKey& secret, CHDChain& hd_chain, bool internal)
@@ -1284,6 +1699,8 @@ bool LegacyScriptPubKeyMan::NewKeyPool()
     if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
         return false;
     }
+    // Skipping a thousand keys would make the words useless in other wallets
+    if (HaveMnemonic()) return TopUp();
     {
         LOCK(cs_KeyStore);
         WalletBatch batch(m_storage.GetDatabase());
@@ -1318,6 +1735,7 @@ bool LegacyScriptPubKeyMan::TopUp(unsigned int kpSize)
     if (!CanGenerateKeys()) {
         return false;
     }
+    if (HaveMnemonic()) return TopUpMnemonic(kpSize);
 
     WalletBatch batch(m_storage.GetDatabase());
     if (!batch.TxnBegin()) return false;
@@ -1451,7 +1869,7 @@ bool LegacyScriptPubKeyMan::GetKeyFromPool(CPubKey& result, const OutputType typ
         LOCK(cs_KeyStore);
         int64_t nIndex;
         if (!ReserveKeyFromKeyPool(nIndex, keypool, /*fRequestedInternal=*/ false) && !m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
-            if (m_storage.IsLocked()) return false;
+            if (m_storage.IsLocked() || HaveMnemonic()) return false;
             WalletBatch batch(m_storage.GetDatabase());
             result = GenerateNewKey(batch, m_hd_chain, /*internal=*/ false);
             return true;
@@ -1733,6 +2151,10 @@ std::unordered_set<CScript, SaltedSipHasher> LegacyDataSPKM::GetScriptPubKeys() 
         const CPubKey& pub = key_pair.second.first;
         spks.insert(GetScriptForRawPubKey(pub));
         spks.insert(GetScriptForDestination(PKHash(pub)));
+    }
+
+    for (const CPQKeyID& keyid : GetPQKeys()) {
+        spks.insert(GetScriptForDestination(PQKeyHash(keyid)));
     }
 
     // For every script in mapScript, only the ISMINE_SPENDABLE ones are being tracked.
@@ -2024,7 +2446,7 @@ std::optional<MigrationData> LegacyDataSPKM::MigrateToDescriptor()
             out.solvable_descs.emplace_back(sh_desc->ToString(), creation_time);
 
             const auto desc = InferDescriptor(witprog, *this);
-            if (desc->IsSolvable()) {
+            if (IsOutputTypeAvailable(OutputType::BECH32) && desc->IsSolvable()) {
                 std::unique_ptr<Descriptor> wsh_desc = InferDescriptor(witprog, *GetSolvingProvider(witprog));
                 out.solvable_descs.emplace_back(wsh_desc->ToString(), creation_time);
                 std::unique_ptr<Descriptor> sh_wsh_desc = InferDescriptor(sh_wsh_spk, *GetSolvingProvider(sh_wsh_spk));

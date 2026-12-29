@@ -35,6 +35,13 @@ BOOST_FIXTURE_TEST_CASE(txindex_initial_sync, TestChain100Setup)
     // Allow tx index to catch up with the block index.
     IndexWaitSynced(txindex, *Assert(m_node.shutdown));
 
+    // The notifications about the blocks of the initial sync can come late, also the one about the genesis block.
+    const CBlockIndex* genesis{WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Genesis())};
+    m_node.validation_signals->BlockConnected(ChainstateRole::NORMAL, std::make_shared<const CBlock>(Params().GenesisBlock()), genesis);
+    m_node.validation_signals->SyncWithValidationInterfaceQueue();
+    BOOST_CHECK(txindex.GetSummary().synced);
+    BOOST_CHECK_EQUAL(txindex.GetSummary().best_block_height, WITH_LOCK(::cs_main, return m_node.chainman->ActiveChain().Height()));
+
     // Check that txindex excludes genesis block transactions.
     const CBlock& genesis_block = Params().GenesisBlock();
     for (const auto& txn : genesis_block.vtx) {

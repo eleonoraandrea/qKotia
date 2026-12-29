@@ -2,7 +2,7 @@
 
 **Updated for MacOS [11.2](https://www.apple.com/macos/big-sur/)**
 
-This guide describes how to build blackmored, command-line utilities, and GUI on macOS
+This guide describes how to build kotiad, command-line utilities, and GUI on macOS
 
 ## Preparation
 
@@ -16,7 +16,7 @@ macOS comes with a built-in Terminal located in:
 ### 1. Xcode Command Line Tools
 
 The Xcode Command Line Tools are a collection of build tools for macOS.
-These tools must be installed in order to build Blackcoin More from source.
+These tools must be installed in order to build kotia from source.
 
 To install, run the following command from your terminal:
 
@@ -65,21 +65,21 @@ CC=$(brew --prefix llvm)/bin/clang CXX=$(brew --prefix llvm)/bin/clang++
 
 Try `llvm@17` if compilation fails with the default version of llvm.
 
-### 4. Clone Blackcoin repository
+### 4. Clone Kotia repository
 
 `git` should already be installed by default on your system.
-Now that all the required dependencies are installed, let's clone the Blackcoin More repository to a directory.
+Now that all the required dependencies are installed, let's clone the kotia repository to a directory.
 All build scripts and commands will run from this directory.
 
 ``` bash
-git clone https://github.com/CoinBlack/blackcoin-more.git
+git clone https://github.com/eleonoraandrea/qKotia.git
 ```
 
 ### 5. Install Optional Dependencies
 
 #### Wallet Dependencies
 
-It is not necessary to build wallet functionality to run `blackmored` or  `blackmore-qt`.
+It is not necessary to build wallet functionality to run `kotiad` or  `kotia-qt`.
 
 ###### Descriptor Wallet Support
 
@@ -90,11 +90,11 @@ install anything.
 
 ###### Legacy Wallet Support
 
-`berkeley-db@4` is only required to support for legacy wallets.
+`berkeley-db@5` is only required to support for legacy wallets.
 Skip if you don't intend to use legacy wallets.
 
 ``` bash
-brew install berkeley-db@4
+brew install berkeley-db@5
 ```
 ---
 
@@ -102,7 +102,7 @@ brew install berkeley-db@4
 
 ###### Qt
 
-Blackcoin More includes a GUI built with the cross-platform Qt Framework.
+kotia includes a GUI built with the cross-platform Qt Framework.
 To compile the GUI, we need to install `qt@5`.
 Skip if you don't intend to use the GUI.
 
@@ -177,18 +177,18 @@ brew install python
 
 #### Deploy Dependencies
 
-You can deploy a `.zip` containing the Blackcoin More application using `make deploy`.
+You can deploy a `.zip` containing the kotia application using `make deploy`.
 It is required that you have `python` installed.
 
-## Building Blackcoin More
+## Building kotia
 
 ### 1. Configuration
 
-There are many ways to configure Blackcoin More, here are a few common examples:
+There are many ways to configure kotia, here are a few common examples:
 
 ##### Wallet (BDB + SQlite) Support, No GUI:
 
-If `berkeley-db@62` is installed, then legacy wallet support will be built.
+If `berkeley-db@5` is installed, then legacy wallet support will be built.
 If `sqlite` is installed, then descriptor wallet support will also be built.
 Additionally, this explicitly disables the GUI.
 
@@ -228,7 +228,7 @@ Examine the output of the following command for a full list of configuration opt
 ### 2. Compile
 
 After configuration, you are ready to compile.
-Run the following in your terminal to compile Blackcoin More:
+Run the following in your terminal to compile kotia:
 
 ``` bash
 make        # use "-j N" here for N parallel jobs
@@ -243,41 +243,41 @@ You can also create a  `.zip` containing the `.app` bundle by running the follow
 make deploy
 ```
 
-## Running Blackcoin More
+## Running kotia
 
-Blackcoin More should now be available at `./src/blackmored`.
-If you compiled support for the GUI, it should be available at `./src/qt/blackmore-qt`.
+kotia should now be available at `./src/kotiad`.
+If you compiled support for the GUI, it should be available at `./src/qt/kotia-qt`.
 
-The first time you run `blackmored` or `blackmore-qt`, it will start downloading the blockchain.
+The first time you run `kotiad` or `kotia-qt`, it will start downloading the blockchain.
 This process could take many hours, or even days on slower than average systems.
 
 By default, blockchain and wallet data files will be stored in:
 
 ``` bash
-/Users/${USER}/Library/Application Support/Blackmore/
+/Users/${USER}/Library/Application Support/kotia/
 ```
 
 Before running, you may create an empty configuration file:
 
 ```shell
-mkdir -p "/Users/${USER}/Library/Application Support/Blackmore"
+mkdir -p "/Users/${USER}/Library/Application Support/kotia"
 
-touch "/Users/${USER}/Library/Application Support/Blackmore/blackmore.conf"
+touch "/Users/${USER}/Library/Application Support/kotia/kotia.conf"
 
-chmod 600 "/Users/${USER}/Library/Application Support/Blackmore/blackmore.conf"
+chmod 600 "/Users/${USER}/Library/Application Support/kotia/kotia.conf"
 ```
 
 You can monitor the download process by looking at the debug.log file:
 
 ```shell
-tail -f $HOME/Library/Application\ Support/Blackmore/debug.log
+tail -f $HOME/Library/Application\ Support/kotia/debug.log
 ```
 
 ## Other commands:
 
 ```shell
-./src/blackmored -daemon      # Starts the blackmore daemon.
-./src/blackmore-cli --help    # Outputs a list of command-line options.
-./src/blackmore-cli help      # Outputs a list of RPC commands when the daemon is running.
-./src/qt/blackmore-qt -server # Starts the blackmore-qt server mode, allows blackmore-cli control
+./src/kotiad -daemon      # Starts the kotia daemon.
+./src/kotia-cli --help    # Outputs a list of command-line options.
+./src/kotia-cli help      # Outputs a list of RPC commands when the daemon is running.
+./src/qt/kotia-qt -server # Starts the kotia-qt server mode, allows kotia-cli control
 ```

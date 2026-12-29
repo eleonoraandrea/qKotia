@@ -135,8 +135,9 @@ class P2PLeakTest(BitcoinTestFramework):
         # Mine a block and make sure that it's not sent to the connected peers
         self.generate(self.nodes[0], nblocks=1)
 
-        # Give the node enough time to possibly leak out a message
-        time.sleep(PEER_TIMEOUT + 2)
+        # Give the node enough time to possibly leak out a message. Unlike a sleep, this wait keeps its clock running.
+        end = time.time() + PEER_TIMEOUT + 2
+        self.wait_until(lambda: time.time() > end)
 
         self.log.info("Connect peer to ensure the net thread runs the disconnect logic at least once")
         self.nodes[0].add_p2p_connection(P2PInterface())

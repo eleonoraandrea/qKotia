@@ -100,45 +100,25 @@ class BIP65Test(BitcoinTestFramework):
         peer = self.nodes[0].add_p2p_connection(P2PInterface())
         wallet = MiniWallet(self.nodes[0], mode=MiniWalletMode.RAW_OP_TRUE)
 
-        self.test_cltv_info(is_active=False)
-
-        self.log.info("Mining %d blocks", CLTV_HEIGHT - 2)
+        # Kotia: CHECKLOCKTIMEVERIFY is enforced since the first block
+        self.log.info("Mining %d blocks", CLTV_HEIGHT - 1)
         self.generate(wallet, 10)
-        self.generate(self.nodes[0], CLTV_HEIGHT - 2 - 10)
-        assert_equal(self.nodes[0].getblockcount(), CLTV_HEIGHT - 2)
+        self.generate(self.nodes[0], CLTV_HEIGHT - 1 - 10)
+        assert_equal(self.nodes[0].getblockcount(), CLTV_HEIGHT - 1)
 
-        self.log.info("Test that invalid-according-to-CLTV transactions can still appear in a block")
-
-        # create one invalid tx per CLTV failure reason (5 in total) and collect them
-        invalid_cltv_txs = []
-        for i in range(5):
-            spendtx = wallet.create_self_transfer()['tx']
-            cltv_invalidate(spendtx, i)
-            invalid_cltv_txs.append(spendtx)
-
-        tip = self.nodes[0].getbestblockhash()
-        block_time = self.nodes[0].getblockheader(tip)['mediantime'] + 1
-        block = create_block(int(tip, 16), create_coinbase(CLTV_HEIGHT - 1), block_time, version=3, txlist=invalid_cltv_txs)
-        block.solve()
-
-        self.test_cltv_info(is_active=False)  # Not active as of current tip and next block does not need to obey rules
-        peer.send_and_ping(msg_block(block))
-        self.test_cltv_info(is_active=True)  # Not active as of current tip, but next block must obey rules
-        assert_equal(self.nodes[0].getbestblockhash(), block.hash)
-
-        self.log.info("Test that blocks must now be at least version 4")
-        tip = block.sha256
-        block_time += 1
+        self.log.info("Test that blocks must be at least version 7")
+        tip = int(self.nodes[0].getbestblockhash(), 16)
+        block_time = self.nodes[0].getblockheader(self.nodes[0].getbestblockhash())['time'] + 1
         block = create_block(tip, create_coinbase(CLTV_HEIGHT), block_time, version=3)
         block.solve()
 
-        with self.nodes[0].assert_debug_log(expected_msgs=[f'{block.hash}, bad-version(0x00000003)']):
+        with self.nodes[0].assert_debug_log(expected_msgs=[f'{block.hash}, bad-version']):
             peer.send_and_ping(msg_block(block))
             assert_equal(int(self.nodes[0].getbestblockhash(), 16), tip)
             peer.sync_with_ping()
 
         self.log.info("Test that invalid-according-to-CLTV transactions cannot appear in a block")
-        block.nVersion = 4
+        block.nVersion = 0x20000000
         block.vtx.append(CTransaction()) # dummy tx after coinbase that will be replaced later
 
         # create and test one invalid tx per CLTV failure reason (5 in total)
@@ -175,7 +155,7 @@ class BIP65Test(BitcoinTestFramework):
                 assert_equal(int(self.nodes[0].getbestblockhash(), 16), tip)
                 peer.sync_with_ping()
 
-        self.log.info("Test that a version 4 block with a valid-according-to-CLTV transaction is accepted")
+        self.log.info("Test that a block with a valid-according-to-CLTV transaction is accepted")
         cltv_validate(spendtx, CLTV_HEIGHT - 1)
 
         block.vtx.pop(1)

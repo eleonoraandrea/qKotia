@@ -11,15 +11,14 @@ import math
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.mempool_util import (
     DEFAULT_MIN_RELAY_TX_FEE,
-    DEFAULT_INCREMENTAL_RELAY_FEE,
 )
+from test_framework.blocktools import SUBSIDY
 from test_framework.messages import (
     MAX_BIP125_RBF_SEQUENCE,
     COIN,
     COutPoint,
     CTransaction,
     CTxIn,
-    CTxInWitness,
     CTxOut,
     MAX_BLOCK_WEIGHT,
     WITNESS_SCALE_FACTOR,
@@ -37,17 +36,12 @@ from test_framework.script import (
     sign_input_legacy,
 )
 from test_framework.script_util import (
-    DUMMY_MIN_OP_RETURN_SCRIPT,
     keys_to_multisig_script,
-    MIN_PADDING,
-    MIN_STANDARD_TX_NONWITNESS_SIZE,
     PAY_TO_ANCHOR,
     script_to_p2sh_script,
-    script_to_p2wsh_script,
 )
 from test_framework.util import (
     assert_equal,
-    assert_greater_than,
     assert_raises_rpc_error,
 )
 from test_framework.wallet import MiniWallet
@@ -59,7 +53,6 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         self.num_nodes = 1
         self.extra_args = [[
             '-txindex','-permitbaremultisig=0',
-            '-mempoolfullrbf=0',
         ]] * self.num_nodes
         self.supports_cli = False
 
@@ -87,7 +80,6 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         self.log.info("Check default settings")
         # Settings are listed in BTC/kvB
         assert_equal(node.getmempoolinfo()['minrelaytxfee'], Decimal(DEFAULT_MIN_RELAY_TX_FEE) / COIN)
-        assert_equal(node.getmempoolinfo()['incrementalrelayfee'], Decimal(DEFAULT_INCREMENTAL_RELAY_FEE) / COIN)
 
         self.log.info('Should not accept garbage to testmempoolaccept')
         assert_raises_rpc_error(-3, 'JSON value of type string is not of expected type array', lambda: node.testmempoolaccept(rawtxs='ff00baar'))
@@ -104,8 +96,8 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         txid_in_block = self.wallet.sendrawtransaction(from_node=node, tx_hex=raw_tx_in_block)
         self.generate(node, 1)
         self.mempool_size = 0
-        # Also check feerate. 1BTC/kvB fails
-        assert_raises_rpc_error(-8, "Fee rates larger than or equal to 1BTC/kvB are not accepted", lambda: self.check_mempool_result(
+        # Also check feerate. 1KOT/kvB fails
+        assert_raises_rpc_error(-8, "Fee rates larger than or equal to 1KOT/kvB are not accepted", lambda: self.check_mempool_result(
             result_expected=None,
             rawtxs=[raw_tx_in_block],
             maxfeerate=1,
@@ -124,8 +116,8 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         )
 
         self.log.info('A transaction not in the mempool')
-        fee = Decimal('0.000007')
-        utxo_to_spend = self.wallet.get_utxo(txid=txid_in_block)  # use 0.3 BTC UTXO
+        fee = Decimal('0.00001')
+        utxo_to_spend = self.wallet.get_utxo(txid=txid_in_block)  # use 0.3 KOT UTXO
         tx = self.wallet.create_self_transfer(utxo_to_spend=utxo_to_spend, sequence=MAX_BIP125_RBF_SEQUENCE)['tx']
         tx.vout[0].nValue = int((Decimal('0.3') - fee) * COIN)
         raw_tx_0 = tx.serialize().hex()
@@ -144,7 +136,7 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         tx.vout[0].nValue = int(output_amount * COIN)
         raw_tx_final = tx.serialize().hex()
         tx = tx_from_hex(raw_tx_final)
-        fee_expected = Decimal('50.0') - output_amount
+        fee_expected = SUBSIDY - output_amount
         self.check_mempool_result(
             result_expected=[{'txid': tx.rehash(), 'allowed': True, 'vsize': tx.get_vsize(), 'fees': {'base': fee_expected}}],
             rawtxs=[tx.serialize().hex()],
@@ -161,21 +153,7 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
             rawtxs=[raw_tx_0],
         )
 
-        self.log.info('A transaction that replaces a mempool transaction')
-        tx = tx_from_hex(raw_tx_0)
-        tx.vout[0].nValue -= int(fee * COIN)  # Double the fee
-        tx.vin[0].nSequence = MAX_BIP125_RBF_SEQUENCE + 1  # Now, opt out of RBF
-        raw_tx_0 = tx.serialize().hex()
-        txid_0 = tx.rehash()
-        self.check_mempool_result(
-            result_expected=[{'txid': txid_0, 'allowed': True, 'vsize': tx.get_vsize(), 'fees': {'base': (2 * fee)}}],
-            rawtxs=[raw_tx_0],
-        )
-
-        self.log.info('A transaction that conflicts with an unconfirmed tx')
-        # Send the transaction that replaces the mempool transaction and opts out of replaceability
-        node.sendrawtransaction(hexstring=tx.serialize().hex(), maxfeerate=0)
-        # take original raw_tx_0
+        self.log.info('A transaction that conflicts with an unconfirmed tx. There is no fee replacement')
         tx = tx_from_hex(raw_tx_0)
         tx.vout[0].nValue -= int(4 * fee * COIN)  # Set more fee
         self.check_mempool_result(
@@ -200,7 +178,6 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         # Now spend both to "clearly hide" the outputs, ie. remove the coins from the utxo set by spending them
         tx = self.wallet.create_self_transfer()['tx']
         tx.vin.append(deepcopy(tx.vin[0]))
-        tx.wit.vtxinwit.append(deepcopy(tx.wit.vtxinwit[0]))
         tx.vin[0].prevout = COutPoint(hash=int(txid_0, 16), n=0)
         tx.vin[1].prevout = COutPoint(hash=int(txid_1, 16), n=0)
         tx.vout[0].nValue = int(0.1 * COIN)
@@ -254,15 +231,8 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
             rawtxs=[tx.serialize().hex()],
         )
 
-        # The following two validations prevent overflow of the output amounts (see CVE-2010-5139).
-        self.log.info('A transaction with too large output value')
-        tx = tx_from_hex(raw_tx_reference)
-        tx.vout[0].nValue = MAX_MONEY + 1
-        self.check_mempool_result(
-            result_expected=[{'txid': tx.rehash(), 'allowed': False, 'reject-reason': 'bad-txns-vout-toolarge'}],
-            rawtxs=[tx.serialize().hex()],
-        )
-
+        # This validation prevents an overflow of the output amounts (see CVE-2010-5139).
+        # A single amount can not be too large, MAX_MONEY is the largest number possible.
         self.log.info('A transaction with too large sum of output values')
         tx = tx_from_hex(raw_tx_reference)
         tx.vout = [tx.vout[0]] * 2
@@ -324,13 +294,13 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
             rawtxs=[tx.serialize().hex()],
         )
         tx = tx_from_hex(raw_tx_reference)
-        tx.vin[0].scriptSig = CScript([b'a' * 1648]) # Some too large scriptSig (>1650 bytes)
+        tx.vin[0].scriptSig = CScript([b'a' * 3998]) # Some too large scriptSig (>4000 bytes)
         self.check_mempool_result(
             result_expected=[{'txid': tx.rehash(), 'allowed': False, 'reject-reason': 'scriptsig-size'}],
             rawtxs=[tx.serialize().hex()],
         )
         tx = tx_from_hex(raw_tx_reference)
-        output_p2sh_burn = CTxOut(nValue=540, scriptPubKey=script_to_p2sh_script(b'burn'))
+        output_p2sh_burn = CTxOut(nValue=5400, scriptPubKey=script_to_p2sh_script(b'burn'))
         num_scripts = 100000 // len(output_p2sh_burn.serialize())  # Use enough outputs to make the tx too large for our policy
         tx.vout = [output_p2sh_burn] * num_scripts
         self.check_mempool_result(
@@ -370,37 +340,7 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
             maxfeerate=0,
         )
 
-        # Prep for tiny-tx tests with wsh(OP_TRUE) output
-        seed_tx = self.wallet.send_to(from_node=node, scriptPubKey=script_to_p2wsh_script(CScript([OP_TRUE])), amount=COIN)
-        self.generate(node, 1)
-
-        self.log.info('A tiny transaction(in non-witness bytes) that is disallowed')
-        tx = CTransaction()
-        tx.vin.append(CTxIn(COutPoint(int(seed_tx["txid"], 16), seed_tx["sent_vout"]), b"", SEQUENCE_FINAL))
-        tx.wit.vtxinwit = [CTxInWitness()]
-        tx.wit.vtxinwit[0].scriptWitness.stack = [CScript([OP_TRUE])]
-        tx.vout.append(CTxOut(0, CScript([OP_RETURN] + ([OP_0] * (MIN_PADDING - 2)))))
-        # Note it's only non-witness size that matters!
-        assert_equal(len(tx.serialize_without_witness()), 64)
-        assert_equal(MIN_STANDARD_TX_NONWITNESS_SIZE - 1, 64)
-        assert_greater_than(len(tx.serialize()), 64)
-
-        self.check_mempool_result(
-            result_expected=[{'txid': tx.rehash(), 'allowed': False, 'reject-reason': 'tx-size-small'}],
-            rawtxs=[tx.serialize().hex()],
-            maxfeerate=0,
-        )
-
-        self.log.info('Minimally-small transaction(in non-witness bytes) that is allowed')
-        tx.vout[0] = CTxOut(COIN - 1000, DUMMY_MIN_OP_RETURN_SCRIPT)
-        assert_equal(len(tx.serialize_without_witness()), MIN_STANDARD_TX_NONWITNESS_SIZE)
-        self.check_mempool_result(
-            result_expected=[{'txid': tx.rehash(), 'allowed': True, 'vsize': tx.get_vsize(), 'fees': { 'base': Decimal('0.00001000')}}],
-            rawtxs=[tx.serialize().hex()],
-            maxfeerate=0,
-        )
-
-        self.log.info('OP_1 <0x4e73> (P2A) is disabled in Blackcoin and rejected as nonstandard')
+        self.log.info('OP_1 <0x4e73> (P2A) is not available and rejected as nonstandard')
         tx = tx_from_hex(raw_tx_reference)
         tx.vout[0].scriptPubKey = PAY_TO_ANCHOR
         self.check_mempool_result(
@@ -410,6 +350,7 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         )
 
         self.log.info('Spending a confirmed bare multisig is okay')
+        fee = Decimal('0.0001')
         address = self.wallet.get_address()
         tx = tx_from_hex(raw_tx_reference)
         privkey, pubkey = generate_keypair()
@@ -418,12 +359,12 @@ class MempoolAcceptanceTest(BitcoinTestFramework):
         self.generateblock(node, address, [tx.serialize().hex()])
         tx_spend = CTransaction()
         tx_spend.vin.append(CTxIn(COutPoint(tx.sha256, 0), b""))
-        tx_spend.vout.append(CTxOut(tx.vout[0].nValue - int(fee*COIN), script_to_p2wsh_script(CScript([OP_TRUE]))))
+        tx_spend.vout.append(CTxOut(tx.vout[0].nValue - int(fee*COIN), script_to_p2sh_script(CScript([OP_TRUE]))))
         tx_spend.rehash()
         sign_input_legacy(tx_spend, 0, tx.vout[0].scriptPubKey, privkey, sighash_type=SIGHASH_ALL)
         tx_spend.vin[0].scriptSig = bytes(CScript([OP_0])) + tx_spend.vin[0].scriptSig
         self.check_mempool_result(
-            result_expected=[{'txid': tx_spend.rehash(), 'allowed': True, 'vsize': tx_spend.get_vsize(), 'fees': { 'base': Decimal('0.00000700')}}],
+            result_expected=[{'txid': tx_spend.rehash(), 'allowed': True, 'vsize': tx_spend.get_vsize(), 'fees': { 'base': fee}}],
             rawtxs=[tx_spend.serialize().hex()],
             maxfeerate=0,
         )

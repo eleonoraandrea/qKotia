@@ -5,6 +5,7 @@
 """Base class for RPC testing."""
 
 import configparser
+import http.client
 from enum import Enum
 import argparse
 import logging
@@ -19,11 +20,13 @@ import sys
 import tempfile
 import time
 
-from .address import create_deterministic_address_bcrt1_p2tr_op_true
+from .address import create_deterministic_address_p2sh_op_true
 from .authproxy import JSONRPCException
 from . import coverage
+from .messages import set_tx_time
 from .p2p import NetworkThread
 from .test_node import TestNode
+from . import util
 from .util import (
     MAX_NODES,
     PortSeed,
@@ -46,7 +49,7 @@ TEST_EXIT_PASSED = 0
 TEST_EXIT_FAILED = 1
 TEST_EXIT_SKIPPED = 77
 
-TMPDIR_PREFIX = "blackcoin_func_test_"
+TMPDIR_PREFIX = "kotia_func_test_"
 
 
 class SkipTest(Exception):
@@ -98,6 +101,9 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         self.setup_clean_chain: bool = False
         self.noban_tx_relay: bool = False
         self.nodes: list[TestNode] = []
+        self._clock_offset = 0
+        self._clock_last = 0
+        util.clock_hook = self._set_clocks
         self.extra_args = None
         self.network_thread = None
         self.rpc_timeout = 60  # Wait for up to 60 seconds for the RPC server to respond
@@ -147,9 +153,9 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         previous_releases_path = os.getenv("PREVIOUS_RELEASES_DIR") or os.getcwd() + "/releases"
         parser = argparse.ArgumentParser(usage="%(prog)s [options]")
         parser.add_argument("--nocleanup", dest="nocleanup", default=False, action="store_true",
-                            help="Leave blackmoreds and test.* datadir on exit or error")
+                            help="Leave kotiads and test.* datadir on exit or error")
         parser.add_argument("--noshutdown", dest="noshutdown", default=False, action="store_true",
-                            help="Don't stop blackmoreds after the test execution")
+                            help="Don't stop kotiads after the test execution")
         parser.add_argument("--cachedir", dest="cachedir", default=os.path.abspath(os.path.dirname(test_file) + "/../cache"),
                             help="Directory for caching pregenerated datadirs (default: %(default)s)")
         parser.add_argument("--tmpdir", dest="tmpdir", help="Root directory for datadirs (must not exist)")
@@ -224,10 +230,10 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         """Update self.options with the paths of all binaries from environment variables or their default values"""
 
         binaries = {
-            "blackmored": ("bitcoind", "BITCOIND"),
-            "blackmore-cli": ("bitcoincli", "BITCOINCLI"),
-            "blackmore-util": ("bitcoinutil", "BITCOINUTIL"),
-            "blackmore-wallet": ("bitcoinwallet", "BITCOINWALLET"),
+            "kotiad": ("bitcoind", "BITCOIND"),
+            "kotia-cli": ("bitcoincli", "BITCOINCLI"),
+            "kotia-util": ("bitcoinutil", "BITCOINUTIL"),
+            "kotia-wallet": ("bitcoinwallet", "BITCOINWALLET"),
         }
         for binary, [attribute_name, env_variable_name] in binaries.items():
             default_filename = os.path.join(
@@ -307,7 +313,7 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         else:
             for node in self.nodes:
                 node.cleanup_on_exit = False
-            self.log.info("Note: blackmoreds were not stopped and may still be running")
+            self.log.info("Note: kotiads were not stopped and may still be running")
 
         should_clean_up = (
             not self.options.nocleanup and
@@ -498,9 +504,9 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         if versions is None:
             versions = [None] * num_nodes
         if binary is None:
-            binary = [get_bin_from_version(v, 'blackmored', self.options.bitcoind) for v in versions]
+            binary = [get_bin_from_version(v, 'kotiad', self.options.bitcoind) for v in versions]
         if binary_cli is None:
-            binary_cli = [get_bin_from_version(v, 'blackmore-cli', self.options.bitcoincli) for v in versions]
+            binary_cli = [get_bin_from_version(v, 'kotia-cli', self.options.bitcoincli) for v in versions]
         assert_equal(len(extra_confs), num_nodes)
         assert_equal(len(extra_args), num_nodes)
         assert_equal(len(versions), num_nodes)
@@ -534,18 +540,19 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
                 test_node_i.replace_in_config([('[regtest]', '')])
 
     def start_node(self, i, *args, **kwargs):
-        """Start a blackmored"""
+        """Start a kotiad"""
 
         node = self.nodes[i]
 
         node.start(*args, **kwargs)
         node.wait_for_rpc_connection()
+        self._set_clocks(force=True)
 
         if self.options.coveragedir is not None:
             coverage.write_all_rpc_commands(self.options.coveragedir, node.rpc)
 
     def start_nodes(self, extra_args=None, *args, **kwargs):
-        """Start multiple blackmoreds"""
+        """Start multiple kotiads"""
 
         if extra_args is None:
             extra_args = [None] * self.num_nodes
@@ -555,6 +562,7 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
                 node.start(extra_args[i], *args, **kwargs)
             for node in self.nodes:
                 node.wait_for_rpc_connection()
+            self._set_clocks(force=True)
         except Exception:
             # If one node failed to start, stop the others
             self.stop_nodes()
@@ -565,11 +573,11 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
                 coverage.write_all_rpc_commands(self.options.coveragedir, node.rpc)
 
     def stop_node(self, i, expected_stderr='', wait=0):
-        """Stop a blackmored test node"""
+        """Stop a kotiad test node"""
         self.nodes[i].stop_node(expected_stderr, wait=wait)
 
     def stop_nodes(self, wait=0):
-        """Stop multiple blackmored test nodes"""
+        """Stop multiple kotiad test nodes"""
         for node in self.nodes:
             # Issue RPC to stop nodes
             node.stop_node(wait=wait, wait_until_stopped=False)
@@ -690,23 +698,85 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
     def no_op(self):
         pass
 
+    # Kotia: every block is at least one second younger than the one before,
+    # and no transaction may be older than the coins it spends. Tests make
+    # blocks faster than one per second, then a wallet could not spend the
+    # rewards because they come from the future. So the first blocks start in
+    # the past, and when the chain gets ahead of the real time, the clocks of
+    # the nodes follow it. They are set again and again while a test waits.
+    # Nodes whose test sets a time itself are left alone.
+    def _clock(self, node=None):
+        if node is not None and node.mocktime is not None:
+            return node.mocktime
+        return int(time.time()) + self._clock_offset
+
+    def _set_clocks(self, *, force=False):
+        if not self._clock_offset or (not force and self._clock_last == self._clock()):
+            return
+        self._clock_last = self._clock()
+        for node in self.nodes:
+            if node.running and node.clock_rpc is not None and node.mocktime is None:
+                try:
+                    node.set_framework_time(self._clock_last)
+                except Exception:  # the node is just stopping
+                    pass
+
+    def _generate(self, generator, method, *args, **kwargs):
+        node = generator if isinstance(generator, TestNode) else generator._test_node
+        self._set_clocks()
+        tip = node.getblockheader(node.getbestblockhash())["time"]
+        if node.mocktime is None and tip > self._clock():
+            # The test had its own time before and has given it up
+            self._clock_offset += tip - self._clock()
+            self._set_clocks(force=True)
+        nblocks = kwargs.get("nblocks", args[0] if args and isinstance(args[0], int) else 1)
+        # (not with transactions waiting: a block cannot have one that is younger)
+        shift = nblocks > 1 and not node.getrawmempool()
+        if shift and node.mocktime is None and tip + nblocks + 2 > self._clock():
+            # Not when the blocks are on their way: their download would seem to take that long
+            self._clock_offset += tip + nblocks + 2 - self._clock()
+            self._set_clocks(force=True)
+        start = self._clock(node) - nblocks - 1
+        shift = shift and tip < start
+        if shift:
+            node.set_framework_time(start)
+        try:
+            blocks = getattr(generator, method)(*args, invalid_call=False, **kwargs)
+        finally:
+            if shift:
+                node.set_framework_time(self._clock(node) if self._clock_offset or node.mocktime is not None else 0)
+        try:
+            tip = node.getblockheader(node.getbestblockhash())["time"]
+        except (OSError, http.client.HTTPException, JSONRPCException):  # the node is just stopping (-stopatheight)
+            return blocks
+        if node.mocktime is None and tip > self._clock():
+            self._clock_offset += tip - self._clock()
+            self._set_clocks(force=True)
+        set_tx_time(min(tip, self._clock(node)))
+        return blocks
+
     def generate(self, generator, *args, sync_fun=None, **kwargs):
-        blocks = generator.generate(*args, invalid_call=False, **kwargs)
+        blocks = self._generate(generator, "generate", *args, **kwargs)
         sync_fun() if sync_fun else self.sync_all()
         return blocks
 
     def generateblock(self, generator, *args, sync_fun=None, **kwargs):
-        blocks = generator.generateblock(*args, invalid_call=False, **kwargs)
+        blocks = self._generate(generator, "generateblock", *args, **kwargs)
         sync_fun() if sync_fun else self.sync_all()
         return blocks
 
     def generatetoaddress(self, generator, *args, sync_fun=None, **kwargs):
-        blocks = generator.generatetoaddress(*args, invalid_call=False, **kwargs)
+        blocks = self._generate(generator, "generatetoaddress", *args, **kwargs)
         sync_fun() if sync_fun else self.sync_all()
         return blocks
 
+    def mine_first_block(self, generator, **kwargs):
+        """The first block of a Kotia chain pays 100,000 KOT, every other block 100 KOT.
+        Tests that count coins mine the first block to an output of nobody."""
+        return self.generatetodescriptor(generator, 1, "raw(51)", **kwargs)[0]
+
     def generatetodescriptor(self, generator, *args, sync_fun=None, **kwargs):
-        blocks = generator.generatetodescriptor(*args, invalid_call=False, **kwargs)
+        blocks = self._generate(generator, "generatetodescriptor", *args, **kwargs)
         sync_fun() if sync_fun else self.sync_all()
         return blocks
 
@@ -737,6 +807,7 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         timeout = int(timeout * self.options.timeout_factor)
         stop_time = time.time() + timeout
         while time.time() <= stop_time:
+            self._set_clocks()
             best_hash = [x.getbestblockhash() for x in rpc_connections]
             if best_hash.count(best_hash[0]) == len(rpc_connections):
                 return
@@ -757,6 +828,7 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         timeout = int(timeout * self.options.timeout_factor)
         stop_time = time.time() + timeout
         while time.time() <= stop_time:
+            self._set_clocks()
             pool = [set(r.getrawmempool()) for r in rpc_connections]
             if pool.count(pool[0]) == len(rpc_connections):
                 if flush_scheduler:
@@ -792,7 +864,7 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         # User can provide log level as a number or string (eg DEBUG). loglevel was caught as a string, so try to convert it to an int
         ll = int(self.options.loglevel) if self.options.loglevel.isdigit() else self.options.loglevel.upper()
         ch.setLevel(ll)
-        # Format logs the same as blackmored's debug.log with microprecision (so log files can be concatenated and sorted)
+        # Format logs the same as kotiad's debug.log with microprecision (so log files can be concatenated and sorted)
         formatter = logging.Formatter(fmt='%(asctime)s.%(msecs)03d000Z %(name)s (%(levelname)s): %(message)s', datefmt='%Y-%m-%dT%H:%M:%S')
         formatter.converter = time.gmtime
         fh.setFormatter(formatter)
@@ -853,7 +925,7 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
             # block in the cache does not age too much (have an old tip age).
             # This is needed so that we are out of IBD when the test starts,
             # see the tip age check in IsInitialBlockDownload().
-            gen_addresses = [k.address for k in TestNode.PRIV_KEYS][:3] + [create_deterministic_address_bcrt1_p2tr_op_true()[0]]
+            gen_addresses = [k.address for k in TestNode.PRIV_KEYS][:3] + [create_deterministic_address_p2sh_op_true()[0]]
             assert_equal(len(gen_addresses), 4)
             for i in range(8):
                 self.generatetoaddress(
@@ -880,8 +952,8 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
             self.log.debug("Copy cache directory {} to node {}".format(cache_node_dir, i))
             to_dir = get_datadir_path(self.options.tmpdir, i)
             shutil.copytree(cache_node_dir, to_dir)
-            initialize_datadir(self.options.tmpdir, i, self.chain)  # Overwrite port/rpcport in blackmore.conf
-            initialize_datadir(self.options.tmpdir, i, self.chain, self.disable_autoconnect)  # Overwrite port/rpcport in blackmore.conf
+            initialize_datadir(self.options.tmpdir, i, self.chain)  # Overwrite port/rpcport in kotia.conf
+            initialize_datadir(self.options.tmpdir, i, self.chain, self.disable_autoconnect)  # Overwrite port/rpcport in kotia.conf
 
     def _initialize_chain_clean(self):
         """Initialize empty blockchain for use by the test.
@@ -913,9 +985,9 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
             raise SkipTest("bcc python module not available")
 
     def skip_if_no_bitcoind_tracepoints(self):
-        """Skip the running test if blackmored has not been compiled with USDT tracepoint support."""
+        """Skip the running test if kotiad has not been compiled with USDT tracepoint support."""
         if not self.is_usdt_compiled():
-            raise SkipTest("blackmored has not been built with USDT tracepoints enabled.")
+            raise SkipTest("kotiad has not been built with USDT tracepoints enabled.")
 
     def skip_if_no_bpf_permissions(self):
         """Skip the running test if we don't have permissions to do BPF syscalls and load BPF maps."""
@@ -934,9 +1006,9 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
             raise SkipTest("not on a POSIX system")
 
     def skip_if_no_bitcoind_zmq(self):
-        """Skip the running test if blackmored has not been compiled with zmq support."""
+        """Skip the running test if kotiad has not been compiled with zmq support."""
         if not self.is_zmq_compiled():
-            raise SkipTest("blackmored has not been built with zmq enabled.")
+            raise SkipTest("kotiad has not been built with zmq enabled.")
 
     def skip_if_no_wallet(self):
         """Skip the running test if wallet has not been compiled."""

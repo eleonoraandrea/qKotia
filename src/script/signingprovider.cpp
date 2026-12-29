@@ -53,6 +53,17 @@ bool HidingSigningProvider::GetTaprootBuilder(const XOnlyPubKey& output_key, Tap
     return m_provider->GetTaprootBuilder(output_key, builder);
 }
 
+bool HidingSigningProvider::GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const
+{
+    return m_provider->GetPQPubKey(keyid, pubkey);
+}
+
+bool HidingSigningProvider::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const
+{
+    if (m_hide_secret) return false;
+    return m_provider->GetPQKey(keyid, key);
+}
+
 bool FlatSigningProvider::GetCScript(const CScriptID& scriptid, CScript& script) const { return LookupHelper(scripts, scriptid, script); }
 bool FlatSigningProvider::GetPubKey(const CKeyID& keyid, CPubKey& pubkey) const { return LookupHelper(pubkeys, keyid, pubkey); }
 bool FlatSigningProvider::GetKeyOrigin(const CKeyID& keyid, KeyOriginInfo& info) const
@@ -76,6 +87,8 @@ bool FlatSigningProvider::GetTaprootBuilder(const XOnlyPubKey& output_key, Tapro
 {
     return LookupHelper(tr_trees, output_key, builder);
 }
+bool FlatSigningProvider::GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const { return LookupHelper(pq_pubkeys, keyid, pubkey); }
+bool FlatSigningProvider::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const { return LookupHelper(pq_keys, keyid, key); }
 
 FlatSigningProvider& FlatSigningProvider::Merge(FlatSigningProvider&& b)
 {
@@ -84,6 +97,8 @@ FlatSigningProvider& FlatSigningProvider::Merge(FlatSigningProvider&& b)
     keys.merge(b.keys);
     origins.merge(b.origins);
     tr_trees.merge(b.tr_trees);
+    pq_pubkeys.merge(b.pq_pubkeys);
+    pq_keys.merge(b.pq_keys);
     return *this;
 }
 
@@ -278,6 +293,22 @@ bool MultiSigningProvider::GetTaprootBuilder(const XOnlyPubKey& output_key, Tapr
 {
     for (const auto& provider: m_providers) {
         if (provider->GetTaprootBuilder(output_key, builder)) return true;
+    }
+    return false;
+}
+
+bool MultiSigningProvider::GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const
+{
+    for (const auto& provider: m_providers) {
+        if (provider->GetPQPubKey(keyid, pubkey)) return true;
+    }
+    return false;
+}
+
+bool MultiSigningProvider::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const
+{
+    for (const auto& provider: m_providers) {
+        if (provider->GetPQKey(keyid, key)) return true;
     }
     return false;
 }

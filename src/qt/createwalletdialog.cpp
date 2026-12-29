@@ -118,6 +118,12 @@ void CreateWalletDialog::setSigners(const std::vector<std::unique_ptr<interfaces
     }
 }
 
+void CreateWalletDialog::setWalletName(const QString& name)
+{
+    ui->wallet_name_line_edit->setText(name);
+    ui->buttonBox->button(QDialogButtonBox::Ok)->setEnabled(!name.isEmpty());
+}
+
 QString CreateWalletDialog::walletName() const
 {
     return ui->wallet_name_line_edit->text();

@@ -20,12 +20,7 @@
 FUZZ_TARGET(utxo_total_supply)
 {
     /** The testing setup that creates a chainman only (no chainstate) */
-    ChainTestingSetup test_setup{
-        ChainType::REGTEST,
-        {
-            .extra_args = {"-testactivationheight=bip34@2"},
-        },
-    };
+    ChainTestingSetup test_setup{ChainType::REGTEST};
     // Create chainstate
     test_setup.LoadVerifyActivateChainstate();
     auto& node{test_setup.m_node};
@@ -91,10 +86,9 @@ FUZZ_TARGET(utxo_total_supply)
     StoreLastTxo();
     UpdateUtxoStats();
     assert(ActiveHeight() == 0);
-    // Get at which height we duplicate the coinbase
-    // Assuming that the fuzzer will mine relatively short chains (less than 200 blocks), we want the duplicate coinbase to be not too high.
-    // Up to 300 seems reasonable.
-    int64_t duplicate_coinbase_height = fuzzed_data_provider.ConsumeIntegralInRange(0, 300);
+    // Kotia: every coinbase starts with the height of its block (BIP 34), from the first block on. So there is no height at
+    // which a coinbase could be there a second time.
+    const int64_t duplicate_coinbase_height{1};
     // Always pad with OP_0 at the end to avoid bad-cb-length error
     const CScript duplicate_coinbase_script = CScript() << duplicate_coinbase_height << OP_0;
     // Mine the first block with this duplicate
@@ -134,6 +128,7 @@ FUZZ_TARGET(utxo_total_supply)
             [&] {
                 // Append a tx to the list of txs in the current block
                 CMutableTransaction tx{};
+                tx.nTime = current_block->nTime;
                 AppendRandomTxo(tx);
                 current_block->vtx.push_back(MakeTransactionRef(tx));
                 StoreLastTxo();

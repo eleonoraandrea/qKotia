@@ -71,6 +71,7 @@ void ImportDescriptors(CWallet& wallet, const std::string& seed_insecure)
             auto parsed_desc = Parse(descriptor, keys, error, /*require_checksum=*/false);
             assert(parsed_desc);
             assert(error.empty());
+            if (!IsOutputTypeAvailable(*Assert(parsed_desc->GetOutputType()))) continue; // not in use on this chain
             assert(parsed_desc->IsRange());
             assert(parsed_desc->IsSingleType());
             assert(!keys.keys.empty());
@@ -82,6 +83,15 @@ void ImportDescriptors(CWallet& wallet, const std::string& seed_insecure)
             wallet.AddActiveScriptPubKeyMan(spk_manager->GetID(), *Assert(w_desc.descriptor->GetOutputType()), internal);
         }
     }
+}
+
+OutputType PickType(FuzzedDataProvider& fuzzed_data_provider)
+{
+    std::vector<OutputType> types;
+    for (const OutputType type : OUTPUT_TYPES) {
+        if (IsOutputTypeAvailable(type)) types.push_back(type);
+    }
+    return PickValue(fuzzed_data_provider, types);
 }
 
 /**
@@ -105,7 +115,7 @@ struct FuzzedWallet {
     }
     CTxDestination GetDestination(FuzzedDataProvider& fuzzed_data_provider)
     {
-        auto type{fuzzed_data_provider.PickValueInArray(OUTPUT_TYPES)};
+        const auto type{PickType(fuzzed_data_provider)};
         if (fuzzed_data_provider.ConsumeBool()) {
             return *Assert(wallet->GetNewDestination(type, ""));
         } else {
@@ -139,7 +149,7 @@ struct FuzzedWallet {
         coin_control.m_allow_other_inputs = fuzzed_data_provider.ConsumeBool();
         CallOneOf(
             fuzzed_data_provider, [&] { coin_control.destChange = GetDestination(fuzzed_data_provider); },
-            [&] { coin_control.m_change_type.emplace(fuzzed_data_provider.PickValueInArray(OUTPUT_TYPES)); },
+            [&] { coin_control.m_change_type.emplace(PickType(fuzzed_data_provider)); },
             [&] { /* no op (leave uninitialized) */ });
         coin_control.fAllowWatchOnly = fuzzed_data_provider.ConsumeBool();
         coin_control.m_include_unsafe_inputs = fuzzed_data_provider.ConsumeBool();
@@ -172,11 +182,11 @@ FUZZ_TARGET(wallet_notifications, .init = initialize_setup)
     const auto total_amount{ConsumeMoney(fuzzed_data_provider, /*max=*/MAX_MONEY / 100000)};
     FuzzedWallet a{
         "fuzzed_wallet_a",
-        "tprv8ZgxMBicQKsPd1QwsGgzfu2pcPYbBosZhJknqreRHgsWx32nNEhMjGQX2cgFL8n6wz9xdDYwLcs78N4nsCo32cxEX8RBtwGsEGgybLiQJfk",
+        "xprv9s21ZrQH143K2CBRChqVWFQqJG8NxHqZMkqfySDxoiP3ASHhNsMcDX357SWbKmPnaYdBd7wBBGHJfWX3jzT6DZgdzVCtEaYpKAwZ9bL4vMj",
     };
     FuzzedWallet b{
         "fuzzed_wallet_b",
-        "tprv8ZgxMBicQKsPfCunYTF18sEmEyjz8TfhGnZ3BoVAhkqLv7PLkQgmoG2Ecsp4JuqciWnkopuEwShit7st743fdmB9cMD4tznUkcs33vK51K9",
+        "xprv9s21ZrQH143K4PgFstPVyDcmvrKmtwdgwEdvKP4iDnLs8WeFm3M2HWenhheQJYTJM5FyojHUn67vRGL8yqhiphuZ5hzmEe4RqX7ccDK3tAR",
     };
 
     // Keep track of all coins in this test.

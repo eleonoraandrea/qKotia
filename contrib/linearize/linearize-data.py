@@ -20,19 +20,18 @@ from collections import namedtuple
 
 settings = {}
 
-# BCM: CBlockHeader is 84 bytes (80 bytes + 4 bytes nFlags for PoS marker).
-# The block hash is computed from only the first 80 bytes (nVersion..nNonce),
-# excluding nFlags. We read the full 84-byte header but hash only the first 80.
-BLOCK_HEADER_SIZE = 84
-BLOCK_HEADER_HASH_SIZE = 80
+BLOCK_HEADER_SIZE = 80
 
 def calc_hash_str(blk_hdr):
-    # Hash only the first 80 bytes (nVersion through nNonce), excluding nFlags
-    blk_hdr_hash = hashlib.sha256(hashlib.sha256(blk_hdr[:BLOCK_HEADER_HASH_SIZE]).digest()).digest()
+    # Kotia: the id is the scrypt hash up to version 6, the double SHA256 hash after that
+    if struct.unpack("<i", blk_hdr[:4])[0] > 6:
+        blk_hdr_hash = hashlib.sha256(hashlib.sha256(blk_hdr).digest()).digest()
+    else:
+        blk_hdr_hash = hashlib.scrypt(blk_hdr, salt=blk_hdr, n=1024, r=1, p=1, dklen=32)
     return blk_hdr_hash[::-1].hex()
 
 def get_blk_dt(blk_hdr):
-    # nTime is at offset 68 (bytes 68-71) in the 80-byte hashable header portion
+    # nTime is at offset 68 (bytes 68-71)
     members = struct.unpack("<I", blk_hdr[68:68+4])
     nTime = members[0]
     dt = datetime.datetime.fromtimestamp(nTime)
@@ -295,9 +294,9 @@ if __name__ == '__main__':
     settings['rev_hash_bytes'] = settings['rev_hash_bytes'].lower()
 
     if 'netmagic' not in settings:
-        settings['netmagic'] = '70352206'
+        settings['netmagic'] = '3db58000'
     if 'genesis' not in settings:
-        settings['genesis'] = '000001faef25dec4fbcf906e6242621df2c183bf232f263d0ba5b101911e4563'
+        settings['genesis'] = '000008e4586479cd9dc5832b262414a60f152381e371cf7940ffe9f5aa4b80a0'
     if 'input' not in settings:
         settings['input'] = 'input'
     if 'hashlist' not in settings:

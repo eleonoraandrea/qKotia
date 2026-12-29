@@ -183,6 +183,13 @@ public:
         return (nValue == 0 && scriptPubKey.empty());
     }
 
+    /** Kotia: such outputs never get into the coin set. That includes the empty
+     * outputs that mark a coinstake and the coinbase of a proof-of-stake block. */
+    bool IsUnspendable() const
+    {
+        return IsEmpty() || scriptPubKey.IsUnspendable();
+    }
+
     friend bool operator==(const CTxOut& a, const CTxOut& b)
     {
         return (a.nValue       == b.nValue &&
@@ -216,6 +223,7 @@ static constexpr TransactionSerParams TX_NO_WITNESS{.allow_witness = false};
  *
  * Extended transaction serialization format:
  * - uint32_t version
+ * - uint32_t nTime
  * - unsigned char dummy = 0x00
  * - unsigned char flags (!= 0)
  * - std::vector<CTxIn> vin
@@ -230,11 +238,7 @@ void UnserializeTransaction(TxType& tx, Stream& s, const TransactionSerParams& p
     const bool fAllowWitness = params.allow_witness;
 
     s >> tx.version;
-    // Use signed comparison to preserve legacy int32_t wire format for high-bit versions (26.2 compatibility)
-    if (static_cast<int32_t>(tx.version) < 2)
-        s >> tx.nTime;
-    else
-        tx.nTime = 0;
+    s >> tx.nTime; // Kotia: in every transaction version
     unsigned char flags = 0;
     tx.vin.clear();
     tx.vout.clear();
@@ -275,9 +279,7 @@ void SerializeTransaction(const TxType& tx, Stream& s, const TransactionSerParam
     const bool fAllowWitness = params.allow_witness;
 
     s << tx.version;
-    // Use signed comparison to preserve legacy int32_t wire format for high-bit versions (26.2 compatibility)
-    if (static_cast<int32_t>(tx.version) < 2)
-        s << tx.nTime;
+    s << tx.nTime; // Kotia: in every transaction version
     unsigned char flags = 0;
     // Consistency check
     if (fAllowWitness) {
@@ -316,7 +318,7 @@ class CTransaction
 {
 public:
     // Default transaction version.
-    static const uint32_t CURRENT_VERSION{2};
+    static const uint32_t CURRENT_VERSION{1};
 
     // The local variables are made const to prevent unintended modification
     // without updating the cached hash value. However, CTransaction is not

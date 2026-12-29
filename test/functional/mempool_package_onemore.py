@@ -67,10 +67,10 @@ class MempoolPackagesTest(BitcoinTestFramework):
         # and the second chain should work just fine
         self.chain_tx([second_chain])
 
-        # Ensure an individual transaction with single direct conflict can RBF the chain which used our carve-out rule
-        replacement_tx = replaceable_tx["tx"]
-        replacement_tx.vout[0].nValue -= 1000000
-        self.nodes[0].sendrawtransaction(replacement_tx.serialize().hex())
+        # A transaction in the mempool is never replaced
+        conflicting_tx = replaceable_tx["tx"]
+        conflicting_tx.vout[0].nValue -= 1000000
+        assert_raises_rpc_error(-26, "txn-mempool-conflict", self.nodes[0].sendrawtransaction, conflicting_tx.serialize().hex())
 
         # Finally, check that we added two transactions
         assert_equal(len(self.nodes[0].getrawmempool()), DEFAULT_ANCESTOR_LIMIT + 3)

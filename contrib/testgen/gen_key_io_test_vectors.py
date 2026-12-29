@@ -14,19 +14,21 @@ import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '../../test/functional'))
 
 from test_framework.address import base58_to_byte, byte_to_base58, b58chars  # noqa: E402
-from test_framework.script import OP_0, OP_1, OP_2, OP_3, OP_16, OP_DUP, OP_EQUAL, OP_EQUALVERIFY, OP_HASH160, OP_CHECKSIG  # noqa: E402
+from test_framework.script import OP_0, OP_1, OP_DUP, OP_EQUAL, OP_EQUALVERIFY, OP_HASH160, OP_CHECKSIG, OP_NOP4  # noqa: E402
 from test_framework.segwit_addr import bech32_encode, decode_segwit_address, convertbits, CHARSET, Encoding  # noqa: E402
 
 # key types
-PUBKEY_ADDRESS = 0
-SCRIPT_ADDRESS = 5
-PUBKEY_ADDRESS_TEST = 111
-SCRIPT_ADDRESS_TEST = 196
-PUBKEY_ADDRESS_REGTEST = 111
-SCRIPT_ADDRESS_REGTEST = 196
-PRIVKEY = 128
+PUBKEY_ADDRESS = 46
+SCRIPT_ADDRESS = 45
+PUBKEY_ADDRESS_TEST = 66
+SCRIPT_ADDRESS_TEST = 65
+PUBKEY_ADDRESS_REGTEST = 66
+SCRIPT_ADDRESS_REGTEST = 65
+PRIVKEY = 173
 PRIVKEY_TEST = 239
-PRIVKEY_REGTEST = 239
+PRIVKEY_REGTEST = 193
+
+PQ_ADDRESS = 58 # the same on every chain
 
 # script
 pubkey_prefix = (OP_DUP, OP_HASH160, 20)
@@ -36,6 +38,8 @@ script_suffix = (OP_EQUAL,)
 p2wpkh_prefix = (OP_0, 20)
 p2wsh_prefix = (OP_0, 32)
 p2tr_prefix = (OP_1, 32)
+pq_prefix = (20,)
+pq_suffix = (OP_NOP4,)
 
 metadata_keys = ['isPrivkey', 'chain', 'isCompressed', 'tryCaseFlip']
 # templates for valid sequences
@@ -46,58 +50,53 @@ templates = [
   ((SCRIPT_ADDRESS,),         20, (),   (False, 'main',    None,  None), script_prefix, script_suffix),
   ((PUBKEY_ADDRESS_TEST,),    20, (),   (False, 'test',    None,  None), pubkey_prefix, pubkey_suffix),
   ((SCRIPT_ADDRESS_TEST,),    20, (),   (False, 'test',    None,  None), script_prefix, script_suffix),
-  ((PUBKEY_ADDRESS_TEST,),    20, (),   (False, 'signet',  None,  None), pubkey_prefix, pubkey_suffix),
-  ((SCRIPT_ADDRESS_TEST,),    20, (),   (False, 'signet',  None,  None), script_prefix, script_suffix),
   ((PUBKEY_ADDRESS_REGTEST,), 20, (),   (False, 'regtest', None,  None), pubkey_prefix, pubkey_suffix),
   ((SCRIPT_ADDRESS_REGTEST,), 20, (),   (False, 'regtest', None,  None), script_prefix, script_suffix),
+  ((PQ_ADDRESS,),             20, (),   (False, 'main',    None,  None), pq_prefix, pq_suffix),
+  ((PQ_ADDRESS,),             20, (),   (False, 'test',    None,  None), pq_prefix, pq_suffix),
+  ((PQ_ADDRESS,),             20, (),   (False, 'regtest', None,  None), pq_prefix, pq_suffix),
   ((PRIVKEY,),                32, (),   (True,  'main',    False, None), (),            ()),
   ((PRIVKEY,),                32, (1,), (True,  'main',    True,  None), (),            ()),
   ((PRIVKEY_TEST,),           32, (),   (True,  'test',    False, None), (),            ()),
   ((PRIVKEY_TEST,),           32, (1,), (True,  'test',    True,  None), (),            ()),
-  ((PRIVKEY_TEST,),           32, (),   (True,  'signet',  False, None), (),            ()),
-  ((PRIVKEY_TEST,),           32, (1,), (True,  'signet',  True,  None), (),            ()),
   ((PRIVKEY_REGTEST,),        32, (),   (True,  'regtest', False, None), (),            ()),
   ((PRIVKEY_REGTEST,),        32, (1,), (True,  'regtest', True,  None), (),            ())
 ]
 # templates for valid bech32 sequences
 bech32_templates = [
   # hrp, version, witprog_size, metadata, encoding, output_prefix
-  ('bc',    0, 20, (False, 'main',    None, True), Encoding.BECH32,  p2wpkh_prefix),
-  ('bc',    0, 32, (False, 'main',    None, True), Encoding.BECH32,  p2wsh_prefix),
-  ('bc',    1, 32, (False, 'main',    None, True), Encoding.BECH32M, p2tr_prefix),
-  ('bc',    2,  2, (False, 'main',    None, True), Encoding.BECH32M, (OP_2, 2)),
-  ('tb',    0, 20, (False, 'test',    None, True), Encoding.BECH32,  p2wpkh_prefix),
-  ('tb',    0, 32, (False, 'test',    None, True), Encoding.BECH32,  p2wsh_prefix),
-  ('tb',    1, 32, (False, 'test',    None, True), Encoding.BECH32M, p2tr_prefix),
-  ('tb',    3, 16, (False, 'test',    None, True), Encoding.BECH32M, (OP_3, 16)),
-  ('tb',    0, 20, (False, 'signet',  None, True), Encoding.BECH32,  p2wpkh_prefix),
-  ('tb',    0, 32, (False, 'signet',  None, True), Encoding.BECH32,  p2wsh_prefix),
-  ('tb',    1, 32, (False, 'signet',  None, True), Encoding.BECH32M, p2tr_prefix),
-  ('tb',    3, 32, (False, 'signet',  None, True), Encoding.BECH32M, (OP_3, 32)),
-  ('bcrt',  0, 20, (False, 'regtest', None, True), Encoding.BECH32,  p2wpkh_prefix),
-  ('bcrt',  0, 32, (False, 'regtest', None, True), Encoding.BECH32,  p2wsh_prefix),
-  ('bcrt',  1, 32, (False, 'regtest', None, True), Encoding.BECH32M, p2tr_prefix),
-  ('bcrt', 16, 40, (False, 'regtest', None, True), Encoding.BECH32M, (OP_16, 40))
+  ('kot',    0, 20, (False, 'main',    None, True), Encoding.BECH32,  p2wpkh_prefix),
+  ('kot',    0, 32, (False, 'main',    None, True), Encoding.BECH32,  p2wsh_prefix),
+  ('kot',    1, 32, (False, 'main',    None, True), Encoding.BECH32M, p2tr_prefix),
+  ('tkot',   0, 20, (False, 'test',    None, True), Encoding.BECH32,  p2wpkh_prefix),
+  ('tkot',   0, 32, (False, 'test',    None, True), Encoding.BECH32,  p2wsh_prefix),
+  ('tkot',   1, 32, (False, 'test',    None, True), Encoding.BECH32M, p2tr_prefix),
+  ('kotrt',  0, 20, (False, 'regtest', None, True), Encoding.BECH32,  p2wpkh_prefix),
+  ('kotrt',  0, 32, (False, 'regtest', None, True), Encoding.BECH32,  p2wsh_prefix),
+  ('kotrt',  1, 32, (False, 'regtest', None, True), Encoding.BECH32M, p2tr_prefix),
 ]
 # templates for invalid bech32 sequences
 bech32_ng_templates = [
   # hrp, version, witprog_size, encoding, invalid_bech32, invalid_checksum, invalid_char
-  ('tc',    0, 20, Encoding.BECH32,  False, False, False),
-  ('bt',    1, 32, Encoding.BECH32M, False, False, False),
-  ('tb',   17, 32, Encoding.BECH32M, False, False, False),
-  ('bcrt',  3,  1, Encoding.BECH32M, False, False, False),
-  ('bc',   15, 41, Encoding.BECH32M, False, False, False),
-  ('tb',    0, 16, Encoding.BECH32,  False, False, False),
-  ('bcrt',  0, 32, Encoding.BECH32,  True,  False, False),
-  ('bc',    0, 16, Encoding.BECH32,  True,  False, False),
-  ('tb',    0, 32, Encoding.BECH32,  False, True,  False),
-  ('bcrt',  0, 20, Encoding.BECH32,  False, False, True),
-  ('bc',    0, 20, Encoding.BECH32M, False, False, False),
-  ('tb',    0, 32, Encoding.BECH32M, False, False, False),
-  ('bcrt',  0, 20, Encoding.BECH32M, False, False, False),
-  ('bc',    1, 32, Encoding.BECH32,  False, False, False),
-  ('tb',    2, 16, Encoding.BECH32,  False, False, False),
-  ('bcrt', 16, 20, Encoding.BECH32,  False, False, False),
+  ('kot',    2,  2, Encoding.BECH32M, False, False, False), # a version without rules
+  ('tkot',   3, 16, Encoding.BECH32M, False, False, False), # a version without rules
+  ('kotrt', 16, 40, Encoding.BECH32M, False, False, False), # a version without rules
+  ('kto',    0, 20, Encoding.BECH32,  False, False, False),
+  ('tok',    1, 32, Encoding.BECH32M, False, False, False),
+  ('tkot',  17, 32, Encoding.BECH32M, False, False, False),
+  ('kotrt',  3,  1, Encoding.BECH32M, False, False, False),
+  ('kot',   15, 41, Encoding.BECH32M, False, False, False),
+  ('tkot',   0, 16, Encoding.BECH32,  False, False, False),
+  ('kotrt',  0, 32, Encoding.BECH32,  True,  False, False),
+  ('kot',    0, 16, Encoding.BECH32,  True,  False, False),
+  ('tkot',   0, 32, Encoding.BECH32,  False, True,  False),
+  ('kotrt',  0, 20, Encoding.BECH32,  False, False, True),
+  ('kot',    0, 20, Encoding.BECH32M, False, False, False),
+  ('tkot',   0, 32, Encoding.BECH32M, False, False, False),
+  ('kotrt',  0, 20, Encoding.BECH32M, False, False, False),
+  ('kot',    1, 32, Encoding.BECH32,  False, False, False),
+  ('tkot',   2, 16, Encoding.BECH32,  False, False, False),
+  ('kotrt', 16, 20, Encoding.BECH32,  False, False, False),
 ]
 
 def is_valid(v):
@@ -119,8 +118,9 @@ def is_valid(v):
 
 def is_valid_bech32(v):
     '''Check vector v for bech32 validity'''
-    for hrp in ['bc', 'tb', 'bcrt']:
-        if decode_segwit_address(hrp, v) != (None, None):
+    for hrp in ['kot', 'tkot', 'kotrt']:
+        version, program = decode_segwit_address(hrp, v)
+        if (version == 0 and len(program) in (20, 32)) or (version == 1 and len(program) == 32):
             return True
     return False
 

@@ -2,15 +2,14 @@
 # Copyright (c) 2016-2022 The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Test NULLDUMMY softfork.
+"""Test the NULLDUMMY rule, which holds from the first block on.
 
 Connect to a single node.
 Generate 2 blocks (save the coinbases for later).
 Generate COINBASE_MATURITY (CB) more blocks to ensure the coinbases are mature.
 [Policy/Consensus] Check that NULLDUMMY compliant transactions are accepted in block CB + 3.
-[Policy] Check that non-NULLDUMMY transactions are rejected before activation.
-[Consensus] Check that the new NULLDUMMY rules are not enforced on block CB + 4.
-[Policy/Consensus] Check that the new NULLDUMMY rules are enforced on block CB + 5.
+[Policy/Consensus] Check that non-NULLDUMMY transactions are rejected in block CB + 4, before segwit is active.
+[Policy/Consensus] Check that they are rejected in block CB + 5 too, with segwit active and also as witness transactions.
 """
 import time
 
@@ -52,8 +51,8 @@ class NULLDUMMYTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.setup_clean_chain = True
-        # This script tests NULLDUMMY activation, which is part of the 'segwit' deployment, so we go through
-        # normal segwit activation here (and don't use the default always-on behaviour).
+        # Kotia: the NULLDUMMY rule holds from the first block. Segwit gets active in the middle of the test,
+        # to see that the rule holds for witness transactions as well.
         self.extra_args = [[
             f'-testactivationheight=segwit@{COINBASE_MATURITY + 5}',
             '-addresstype=legacy',
@@ -87,7 +86,7 @@ class NULLDUMMYTest(BitcoinTestFramework):
         self.lastblockheight = COINBASE_MATURITY + 2
         self.lastblocktime = int(time.time()) + self.lastblockheight
 
-        self.log.info(f"Test 1: NULLDUMMY compliant base transactions should be accepted to mempool and mined before activation [{COINBASE_MATURITY + 3}]")
+        self.log.info(f"Test 1: NULLDUMMY compliant base transactions should be accepted to mempool and mined before segwit activation [{COINBASE_MATURITY + 3}]")
         test1txs = [self.create_transaction(txid=coinbase_txid[0], addr=self.ms_address, amount=49,
                                             privkey=self.nodes[0].get_deterministic_priv_key().key)]
         txid1 = self.nodes[0].sendrawtransaction(test1txs[0].serialize_with_witness().hex(), 0)
@@ -101,18 +100,21 @@ class NULLDUMMYTest(BitcoinTestFramework):
         txid3 = self.nodes[0].sendrawtransaction(test1txs[2].serialize_with_witness().hex(), 0)
         self.block_submit(self.nodes[0], test1txs, accept=True)
 
-        self.log.info("Test 2: Non-NULLDUMMY base multisig transaction should not be accepted to mempool before activation")
+        self.log.info("Test 2: Non-NULLDUMMY base multisig transaction should not be accepted to mempool")
         test2tx = self.create_transaction(txid=txid2, input_details=ms_unlock_details,
                                           addr=self.ms_address, amount=47,
                                           privkey=self.privkey)
+        valid2tx = CTransaction(test2tx)
         invalidate_nulldummy_tx(test2tx)
         assert_raises_rpc_error(-26, NULLDUMMY_ERROR, self.nodes[0].sendrawtransaction, test2tx.serialize_with_witness().hex(), 0)
 
-        self.log.info(f"Test 3: Non-NULLDUMMY base transactions should be accepted in a block before activation [{COINBASE_MATURITY + 4}]")
-        self.block_submit(self.nodes[0], [test2tx], accept=True)
+        self.log.info(f"Test 3: Non-NULLDUMMY base transactions should not be accepted in a block, also before segwit activation [{COINBASE_MATURITY + 4}]")
+        self.block_submit(self.nodes[0], [test2tx], accept=False)
+        valid2tx.rehash()
+        self.block_submit(self.nodes[0], [valid2tx], accept=True)
 
-        self.log.info("Test 4: Non-NULLDUMMY base multisig transaction is invalid after activation")
-        test4tx = self.create_transaction(txid=test2tx.hash, input_details=ms_unlock_details,
+        self.log.info("Test 4: Non-NULLDUMMY base multisig transaction is invalid after segwit activation")
+        test4tx = self.create_transaction(txid=valid2tx.hash, input_details=ms_unlock_details,
                                           addr=getnewdestination()[2], amount=46,
                                           privkey=self.privkey)
         test6txs = [CTransaction(test4tx)]
@@ -120,7 +122,7 @@ class NULLDUMMYTest(BitcoinTestFramework):
         assert_raises_rpc_error(-26, NULLDUMMY_ERROR, self.nodes[0].sendrawtransaction, test4tx.serialize_with_witness().hex(), 0)
         self.block_submit(self.nodes[0], [test4tx], accept=False)
 
-        self.log.info("Test 5: Non-NULLDUMMY P2WSH multisig transaction invalid after activation")
+        self.log.info("Test 5: Non-NULLDUMMY P2WSH multisig transaction invalid after segwit activation")
         test5tx = self.create_transaction(txid=txid3, input_details={"scriptPubKey": test1txs[2].vout[0].scriptPubKey.hex(),
                                           "amount": 49, "witnessScript": wms["redeemScript"]},
                                           addr=getnewdestination(address_type='p2sh-segwit')[2], amount=48,

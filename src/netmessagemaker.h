@@ -15,7 +15,7 @@ namespace NetMsg {
     {
         CSerializedNetMsg msg;
         msg.m_type = std::move(msg_type);
-        int32_t serModes = SER_NETWORK | SER_POSMARKER;
+        int32_t serModes = SER_NETWORK;
         VectorWriter{serModes, msg.data, 0, std::forward<Args>(args)...};
         return msg;
     }

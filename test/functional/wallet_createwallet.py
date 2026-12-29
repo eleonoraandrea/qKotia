@@ -5,7 +5,7 @@
 """Test createwallet arguments.
 """
 
-from test_framework.address import key_to_p2wpkh
+from test_framework.address import key_to_p2pkh
 from test_framework.descriptors import descsum_create
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
@@ -16,7 +16,6 @@ from test_framework.wallet_util import generate_keypair, WalletUnlock
 
 
 EMPTY_PASSPHRASE_MSG = "Empty string given as passphrase, wallet will not be encrypted."
-LEGACY_WALLET_MSG = "Wallet created successfully. The legacy wallet type is being deprecated and support for creating and opening legacy wallets will be removed in the future."
 
 
 class CreateWalletTest(BitcoinTestFramework):
@@ -55,7 +54,7 @@ class CreateWalletTest(BitcoinTestFramework):
         if self.options.descriptors:
             result = w1.importdescriptors([{'desc': descsum_create('wpkh(' + privkey + ')'), 'timestamp': 'now'}])
         else:
-            result = w1.importmulti([{'scriptPubKey': {'address': key_to_p2wpkh(pubkey)}, 'timestamp': 'now', 'keys': [privkey]}])
+            result = w1.importmulti([{'scriptPubKey': {'address': key_to_p2pkh(pubkey)}, 'timestamp': 'now', 'keys': [privkey]}])
         assert not result[0]['success']
         assert 'warnings' not in result[0]
         assert_equal(result[0]['error']['code'], -4)
@@ -82,12 +81,12 @@ class CreateWalletTest(BitcoinTestFramework):
         # Set the seed
         if self.options.descriptors:
             w3.importdescriptors([{
-                'desc': descsum_create('wpkh(tprv8ZgxMBicQKsPcwuZGKp8TeWppSuLMiLe2d9PupB14QpPeQsqoj3LneJLhGHH13xESfvASyd4EFLJvLrG8b7DrLxEuV7hpF9uUc6XruKA1Wq/0h/*)'),
+                'desc': descsum_create('wpkh(xprv9s21ZrQH143K28g2bkxdHztqWKV88CJdh5EH3PkYaSKurp8kpMhbGtvtn67czgZv5EPPSt1J4tkWTVJX1NmH3HgeNquQ9tRrZWM7REbNEnh/0h/*)'),
                 'timestamp': 'now',
                 'active': True
             },
             {
-                'desc': descsum_create('wpkh(tprv8ZgxMBicQKsPcwuZGKp8TeWppSuLMiLe2d9PupB14QpPeQsqoj3LneJLhGHH13xESfvASyd4EFLJvLrG8b7DrLxEuV7hpF9uUc6XruKA1Wq/1h/*)'),
+                'desc': descsum_create('wpkh(xprv9s21ZrQH143K28g2bkxdHztqWKV88CJdh5EH3PkYaSKurp8kpMhbGtvtn67czgZv5EPPSt1J4tkWTVJX1NmH3HgeNquQ9tRrZWM7REbNEnh/1h/*)'),
                 'timestamp': 'now',
                 'active': True,
                 'internal': True
@@ -112,12 +111,12 @@ class CreateWalletTest(BitcoinTestFramework):
             # Now set a seed and it should work. Wallet should also be encrypted
             if self.options.descriptors:
                 w4.importdescriptors([{
-                    'desc': descsum_create('wpkh(tprv8ZgxMBicQKsPcwuZGKp8TeWppSuLMiLe2d9PupB14QpPeQsqoj3LneJLhGHH13xESfvASyd4EFLJvLrG8b7DrLxEuV7hpF9uUc6XruKA1Wq/0h/*)'),
+                    'desc': descsum_create('wpkh(xprv9s21ZrQH143K28g2bkxdHztqWKV88CJdh5EH3PkYaSKurp8kpMhbGtvtn67czgZv5EPPSt1J4tkWTVJX1NmH3HgeNquQ9tRrZWM7REbNEnh/0h/*)'),
                     'timestamp': 'now',
                     'active': True
                 },
                 {
-                    'desc': descsum_create('wpkh(tprv8ZgxMBicQKsPcwuZGKp8TeWppSuLMiLe2d9PupB14QpPeQsqoj3LneJLhGHH13xESfvASyd4EFLJvLrG8b7DrLxEuV7hpF9uUc6XruKA1Wq/1h/*)'),
+                    'desc': descsum_create('wpkh(xprv9s21ZrQH143K28g2bkxdHztqWKV88CJdh5EH3PkYaSKurp8kpMhbGtvtn67czgZv5EPPSt1J4tkWTVJX1NmH3HgeNquQ9tRrZWM7REbNEnh/1h/*)'),
                     'timestamp': 'now',
                     'active': True,
                     'internal': True
@@ -161,7 +160,7 @@ class CreateWalletTest(BitcoinTestFramework):
             assert_equal(walletinfo['keypoolsize_hd_internal'], keys)
         # Allow empty passphrase, but there should be a warning
         resp = self.nodes[0].createwallet(wallet_name='w7', disable_private_keys=False, blank=False, passphrase='')
-        assert_equal(resp["warnings"], [EMPTY_PASSPHRASE_MSG] if self.options.descriptors else [EMPTY_PASSPHRASE_MSG, LEGACY_WALLET_MSG])
+        assert_equal(resp["warnings"], [EMPTY_PASSPHRASE_MSG])
 
         w7 = node.get_wallet_rpc('w7')
         assert_raises_rpc_error(-15, 'Error: running with an unencrypted wallet, but walletpassphrase was called.', w7.walletpassphrase, '', 60)
@@ -176,16 +175,17 @@ class CreateWalletTest(BitcoinTestFramework):
         assert_raises_rpc_error(-4, 'Passphrase provided but private keys are disabled. A passphrase is only used to encrypt private keys, so cannot be used for wallets with private keys disabled.', self.nodes[0].createwallet, wallet_name='w9', disable_private_keys=True, passphrase='thisisapassphrase')
 
         if self.is_bdb_compiled():
-            self.log.info("Test legacy wallet deprecation")
+            self.log.info("Test that legacy wallets are created and loaded without a warning")
             result = self.nodes[0].createwallet(wallet_name="legacy_w0", descriptors=False, passphrase=None)
             assert_equal(result, {
                 "name": "legacy_w0",
-                "warnings": [LEGACY_WALLET_MSG],
             })
+            self.nodes[0].unloadwallet("legacy_w0")
+            assert_equal(self.nodes[0].loadwallet("legacy_w0"), {"name": "legacy_w0"})
             result = self.nodes[0].createwallet(wallet_name="legacy_w1", descriptors=False, passphrase="")
             assert_equal(result, {
                 "name": "legacy_w1",
-                "warnings": [EMPTY_PASSPHRASE_MSG, LEGACY_WALLET_MSG],
+                "warnings": [EMPTY_PASSPHRASE_MSG],
             })
 
 

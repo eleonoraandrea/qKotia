@@ -639,7 +639,7 @@ SIG_POP_BYTE = {"failure": {"sign": byte_popper(default_sign)}}
 SINGLE_SIG = {"inputs": [getter("sign")]}
 SIG_ADD_ZERO = {"failure": {"sign": zero_appender(default_sign)}}
 
-# blackcoin: DUST_RELAY_TX_FEE and DEFAULT_MIN_RELAY_TX_FEE are 100000 sat/kvB (100 sat/vB)
+# The dust limit of Kotia is 30000 sat/kvB, its lowest fee 10000 sat/kvB
 DUST_LIMIT = 20000
 MIN_FEE = 10000000
 
@@ -1306,7 +1306,7 @@ class TaprootTest(BitcoinTestFramework):
         witness and add_witness_commitment(block)
         block.solve()
         # blackcoin: RPC submitblock (DecodeHexBlk) uses SER_NETWORK without SER_POSMARKER (80-byte header)
-        block_response = node.submitblock(block.serialize(with_posmarker=False).hex())
+        block_response = node.submitblock(block.serialize().hex())
         if err_msg is not None:
             assert block_response is not None and err_msg in block_response, "Missing error message '%s' from block response '%s': %s" % (err_msg, "(None)" if block_response is None else block_response, msg)
         if accept:
@@ -1552,7 +1552,7 @@ class TaprootTest(BitcoinTestFramework):
         block.rehash()
         block.solve()
         # blackcoin: RPC submitblock (DecodeHexBlk) uses SER_NETWORK without SER_POSMARKER (80-byte header)
-        self.nodes[0].submitblock(block.serialize(with_posmarker=False).hex())
+        self.nodes[0].submitblock(block.serialize().hex())
         assert_equal(self.nodes[0].getblockcount(), 1)
         self.generate(self.nodes[0], COINBASE_MATURITY)
 
@@ -1761,7 +1761,7 @@ class TaprootTest(BitcoinTestFramework):
         aux = tx_test.setdefault("auxiliary", {})
         aux['fullySignedTx'] = tx.serialize().hex()
         keypath_tests.append(tx_test)
-        # Mine the spending transaction (verifies all Taproot key-path signatures against blackmored)
+        # Mine the spending transaction (verifies all Taproot key-path signatures against kotiad)
         self.block_submit(self.nodes[0], [tx], "Spending txn", None, sigops_weight=10000, accept=True, witness=True)
 
         if GEN_TEST_VECTORS:

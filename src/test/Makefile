@@ -1,6 +1,6 @@
 all:
-	$(MAKE) -C .. blackmore_test
+	$(MAKE) -C .. kotia_test
 clean:
-	$(MAKE) -C .. blackmore_test_clean
+	$(MAKE) -C .. kotia_test_clean
 check:
-	$(MAKE) -C .. blackmore_test_check
+	$(MAKE) -C .. kotia_test_check

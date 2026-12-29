@@ -322,7 +322,7 @@ enum ServiceFlags : uint64_t {
     // See BIP157 and BIP158 for details on how this is implemented.
     NODE_COMPACT_FILTERS = (1 << 6),
     // NODE_NETWORK_LIMITED means the same as NODE_NETWORK with the limitation of only
-    // serving the last 2700 (2 day) blocks
+    // serving the last 1440 (2 day) blocks
     // See BIP159 for details on how this is implemented.
     NODE_NETWORK_LIMITED = (1 << 10),
 
@@ -351,7 +351,7 @@ std::vector<std::string> serviceFlagsToStr(uint64_t flags);
  * should be updated appropriately to filter for nodes with
  * desired service flags (compatible with our new flags).
  */
-constexpr ServiceFlags SeedsServiceFlags() { return ServiceFlags(NODE_NETWORK | NODE_WITNESS); }
+constexpr ServiceFlags SeedsServiceFlags() { return NODE_NETWORK; } // Kotia 1.x and 2.0.x do not know NODE_WITNESS
 
 /**
  * Checks if a peer with the given service flags may be capable of having a

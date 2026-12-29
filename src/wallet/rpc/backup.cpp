@@ -21,6 +21,7 @@
 #include <util/fs.h>
 #include <util/time.h>
 #include <util/translation.h>
+#include <wallet/mnemonic.h>
 #include <wallet/rpc/util.h>
 #include <wallet/wallet.h>
 
@@ -224,7 +225,7 @@ RPCHelpMan importaddress()
             "Note: Use \"getwalletinfo\" to query the scanning progress.\n"
             "Note: This command is only compatible with legacy wallets. Use \"importdescriptors\" for descriptor wallets.\n",
                 {
-                    {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The Blackcoin address (or hex-encoded script)"},
+                    {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The Kotia address (or hex-encoded script)"},
                     {"label", RPCArg::Type::STR, RPCArg::Default{""}, "An optional label"},
                     {"rescan", RPCArg::Type::BOOL, RPCArg::Default{true}, "Scan the chain and mempool for wallet transactions."},
                     {"p2sh", RPCArg::Type::BOOL, RPCArg::Default{false}, "Add the P2SH version of the script as well"},
@@ -290,7 +291,7 @@ RPCHelpMan importaddress()
 
             pwallet->ImportScriptPubKeys(strLabel, scripts, /*have_solving_data=*/false, /*apply_label=*/true, /*timestamp=*/1);
         } else {
-            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Blackcoin address or script");
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Kotia address or script");
         }
     }
     if (fRescan)
@@ -531,7 +532,7 @@ RPCHelpMan dumpprivkey()
                 "Then the importprivkey can be used with this output\n"
                 "Note: This command is only compatible with legacy wallets.\n",
                 {
-                    {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The blackcoin address for the private key"},
+                    {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The kotia address for the private key"},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "key", "The private key"
@@ -555,10 +556,13 @@ RPCHelpMan dumpprivkey()
     std::string strAddress = request.params[0].get_str();
     CTxDestination dest = DecodeDestination(strAddress);
     if (!IsValidDestination(dest)) {
-        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Blackcoin address");
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid Kotia address");
     }
     if (pwallet->m_wallet_unlock_staking_only)
         throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Wallet is unlocked for staking only");
+    if (std::holds_alternative<PQKeyHash>(dest)) {
+        throw JSONRPCError(RPC_TYPE_ERROR, "Q private keys cannot be exported with dumpprivkey; use backupwallet");
+    }
     auto keyid = GetKeyForDestination(spk_man, dest);
     if (keyid.IsNull()) {
         throw JSONRPCError(RPC_TYPE_ERROR, "Address does not refer to a key");
@@ -573,6 +577,48 @@ RPCHelpMan dumpprivkey()
 }
 
 
+RPCHelpMan dumpmnemonic()
+{
+    return RPCHelpMan{"dumpmnemonic",
+                "\nShows the words that restore this wallet (see createwallet and restoremnemonic).\n"
+                "Anyone who has the words can take all coins of this wallet.\n"
+                "The words do not restore labels, imported keys and multisig addresses.\n",
+                {},
+                RPCResult{
+                    RPCResult::Type::STR, "words", "The words, separated by spaces"
+                },
+                RPCExamples{
+                    HelpExampleCli("dumpmnemonic", "")
+            + HelpExampleRpc("dumpmnemonic", "")
+                },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+{
+    const std::shared_ptr<const CWallet> pwallet = GetWalletForJSONRPCRequest(request);
+    if (!pwallet) return UniValue::VNULL;
+
+    LOCK(pwallet->cs_wallet);
+
+    const LegacyScriptPubKeyMan* spk_man = pwallet->GetLegacyScriptPubKeyMan();
+    if (!spk_man || !spk_man->HaveMnemonic()) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "This wallet was created without words; use backupwallet for a backup");
+    }
+
+    EnsureWalletIsUnlocked(*pwallet);
+    if (pwallet->m_wallet_unlock_staking_only) {
+        throw JSONRPCError(RPC_WALLET_UNLOCK_NEEDED, "Wallet is unlocked for staking only");
+    }
+
+    mnemonic::SecureBytes entropy;
+    SecureString words;
+    if (!spk_man->GetMnemonic(entropy) || !mnemonic::EntropyToWords(entropy, words)) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "The words could not be read");
+    }
+    return std::string(words.begin(), words.end());
+},
+    };
+}
+
+
 RPCHelpMan dumpwallet()
 {
     return RPCHelpMan{"dumpwallet",
@@ -580,7 +626,7 @@ RPCHelpMan dumpwallet()
                 "Imported scripts are included in the dumpfile, but corresponding BIP173 addresses, etc. may not be added automatically by importwallet.\n"
                 "Note that if your wallet contains keys which are not derived from your HD seed (e.g. imported keys), these are not covered by\n"
                 "only backing up the seed itself, and must be backed up too (e.g. ensure you back up the whole dumpfile).\n"
-                "Note: This command is only compatible with legacy wallets.\n",
+                "Note: This command is only compatible with legacy wallets. It refuses wallets with Q addresses, because a dump can not hold their keys; use backupwallet instead.\n",
                 {
                     {"filename", RPCArg::Type::STR, RPCArg::Optional::NO, "The filename with path (absolute path recommended)"},
                 },
@@ -609,6 +655,11 @@ RPCHelpMan dumpwallet()
     LOCK(wallet.cs_wallet);
 
     EnsureWalletIsUnlocked(wallet);
+
+    // Do not create a partial backup without a word
+    if (spk_man.HavePQAddress()) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "dumpwallet does not include Q keys; use backupwallet for a complete backup");
+    }
 
     fs::path filepath = fs::u8path(request.params[0].get_str());
     filepath = fs::absolute(filepath);
@@ -801,6 +852,7 @@ static std::string RecurseImportData(const CScript& script, ImportData& import_d
     case TxoutType::NULL_DATA:
         return "unspendable script";
     case TxoutType::NONSTANDARD:
+    case TxoutType::PQKEYHASH:
     case TxoutType::WITNESS_UNKNOWN:
     case TxoutType::WITNESS_V1_TAPROOT:
     case TxoutType::ANCHOR:
@@ -961,6 +1013,9 @@ static UniValue ProcessImportDescriptor(ImportData& import_data, std::map<CKeyID
     }
     if (parsed_desc->GetOutputType() == OutputType::BECH32M) {
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Bech32m descriptors cannot be imported into legacy wallets");
+    }
+    if (const auto type{parsed_desc->GetOutputType()}; type && !IsOutputTypeAvailable(*type)) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
     }
 
     have_solving_data = parsed_desc->IsSolvable();
@@ -1312,7 +1367,7 @@ RPCHelpMan importmulti()
                                       "block from time %d, which is after or within %d seconds of key creation, and "
                                       "could contain transactions pertaining to the key. As a result, transactions "
                                       "and coins using this key may not appear in the wallet. This error could be "
-                                      "caused by data corruption (see blackmored log for details) and could "
+                                      "caused by data corruption (see kotiad log for details) and could "
                                       "be dealt with by downloading and rescanning the relevant blocks (see -reindex "
                                       "option and rescanblockchain RPC).",
                                 GetImportTimestamp(request, now), scannedTime - TIMESTAMP_WINDOW - 1, TIMESTAMP_WINDOW)));
@@ -1374,6 +1429,10 @@ static UniValue ProcessDescriptorImport(CWallet& wallet, const UniValue& data, c
                     throw JSONRPCError(RPC_INVALID_PARAMETER, "next_index is out of range");
                 }
             }
+        }
+
+        if (const auto type{parsed_desc->GetOutputType()}; type && !IsOutputTypeAvailable(*type)) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "SegWit addresses are not in use on this chain");
         }
 
         // Active descriptors must be ranged
@@ -1610,7 +1669,7 @@ RPCHelpMan importdescriptors()
                                       "block from time %d, which is after or within %d seconds of key creation, and "
                                       "could contain transactions pertaining to the desc. As a result, transactions "
                                       "and coins using this desc may not appear in the wallet. This error could be "
-                                      "caused by data corruption (see blackmored log for details) and could "
+                                      "caused by data corruption (see kotiad log for details) and could "
                                       "be dealt with by downloading and rescanning the relevant blocks (see -reindex "
                                       "option and rescanblockchain RPC).",
                                 GetImportTimestamp(request, now), scanned_time - TIMESTAMP_WINDOW - 1, TIMESTAMP_WINDOW)));

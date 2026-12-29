@@ -10,6 +10,7 @@
 #include <qt/guiconstants.h>
 #include <qt/guiutil.h>
 #include <qt/walletmodel.h>
+#include <qt/walletsetupdialog.h>
 
 #include <external_signer.h>
 #include <interfaces/handler.h>
@@ -26,6 +27,7 @@
 #include <QMessageBox>
 #include <QMetaObject>
 #include <QMutexLocker>
+#include <QPushButton>
 #include <QThread>
 #include <QTimer>
 #include <QWindow>
@@ -227,13 +229,32 @@ CreateWalletActivity::CreateWalletActivity(WalletController* wallet_controller, 
 
 CreateWalletActivity::~CreateWalletActivity()
 {
+    delete m_setup_dialog;
     delete m_create_wallet_dialog;
     delete m_passphrase_dialog;
+}
+
+void CreateWalletActivity::offerPassphrase()
+{
+    QMessageBox box(QMessageBox::Question, tr("Protect your wallet"),
+                    tr("Do you want to protect the wallet on this computer with a passphrase?") + "<br><br>" +
+                    tr("You will need the passphrase to send coins. Your words stay valid, and whoever has them does not need the passphrase."),
+                    QMessageBox::NoButton, m_parent_widget);
+    QPushButton* yes_button = box.addButton(tr("Set passphrase"), QMessageBox::AcceptRole);
+    box.addButton(tr("Not now"), QMessageBox::RejectRole);
+    box.setDefaultButton(yes_button);
+    box.exec();
+    if (box.clickedButton() == yes_button) {
+        askPassphrase();
+    } else {
+        createWallet();
+    }
 }
 
 void CreateWalletActivity::askPassphrase()
 {
     m_passphrase_dialog = new AskPassphraseDialog(AskPassphraseDialog::Encrypt, m_parent_widget, &m_passphrase);
+    m_passphrase_dialog->setHasMnemonic(!m_create_wallet_dialog);
     m_passphrase_dialog->setWindowModality(Qt::ApplicationModal);
     m_passphrase_dialog->show();
 
@@ -244,7 +265,11 @@ void CreateWalletActivity::askPassphrase()
         createWallet();
     });
     connect(m_passphrase_dialog, &QDialog::rejected, [this] {
-        Q_EMIT finished();
+        if (m_create_wallet_dialog) {
+            Q_EMIT finished();
+        } else {
+            offerPassphrase(); // the words are on paper already, do not throw them away
+        }
     });
 }
 
@@ -255,12 +280,25 @@ void CreateWalletActivity::createWallet()
         tr("Create Wallet"),
         /*: Descriptive text of the create wallet progress window which indicates
             to the user which wallet is currently being created. */
-        tr("Creating Wallet <b>%1</b>…").arg(m_create_wallet_dialog->walletName().toHtmlEscaped()));
+        tr("Creating Wallet <b>%1</b>…").arg((m_create_wallet_dialog ? m_create_wallet_dialog->walletName() : m_setup_dialog->walletName()).toHtmlEscaped()));
+
+    if (!m_create_wallet_dialog) {
+        QTimer::singleShot(500ms, worker(), [this, name = m_setup_dialog->walletName().toStdString(), entropy = m_setup_dialog->entropy(), restore = m_setup_dialog->choice() == WalletSetupDialog::RestoreFromWords] {
+            auto wallet{node().walletLoader().createMnemonicWallet(name, m_passphrase, entropy, restore, m_warning_message)};
+
+            if (wallet) {
+                m_wallet_model = m_wallet_controller->getOrCreateWallet(std::move(*wallet));
+            } else {
+                m_error_message = util::ErrorString(wallet);
+            }
+
+            QTimer::singleShot(500ms, this, &CreateWalletActivity::finish);
+        });
+        return;
+    }
 
     std::string name = m_create_wallet_dialog->walletName().toStdString();
     uint64_t flags = 0;
-    // Enable descriptors by default.
-    flags |= WALLET_FLAG_DESCRIPTORS;
     if (m_create_wallet_dialog->isDisablePrivateKeysChecked()) {
         flags |= WALLET_FLAG_DISABLE_PRIVATE_KEYS;
     }
@@ -268,7 +306,8 @@ void CreateWalletActivity::createWallet()
         flags |= WALLET_FLAG_BLANK_WALLET;
     }
     if (m_create_wallet_dialog->isExternalSignerChecked()) {
-        flags |= WALLET_FLAG_EXTERNAL_SIGNER;
+        // Q addresses need a legacy wallet, external signers a descriptor wallet.
+        flags |= WALLET_FLAG_EXTERNAL_SIGNER | WALLET_FLAG_DESCRIPTORS;
     }
 
     QTimer::singleShot(500ms, worker(), [this, name, flags] {
@@ -299,7 +338,32 @@ void CreateWalletActivity::finish()
 
 void CreateWalletActivity::create()
 {
+    QStringList used_names;
+    for (const auto& [path, _] : node().walletLoader().listWalletDir()) used_names << QString::fromStdString(path);
+
+    m_setup_dialog = new WalletSetupDialog(used_names, m_parent_widget);
+    m_setup_dialog->setWindowModality(Qt::ApplicationModal);
+    m_setup_dialog->show();
+
+    connect(m_setup_dialog, &QObject::destroyed, [this] {
+        m_setup_dialog = nullptr;
+    });
+    connect(m_setup_dialog, &QDialog::rejected, [this] {
+        Q_EMIT finished();
+    });
+    connect(m_setup_dialog, &QDialog::accepted, [this] {
+        if (m_setup_dialog->choice() == WalletSetupDialog::CreateWithFile) {
+            createFromFile();
+        } else {
+            offerPassphrase();
+        }
+    });
+}
+
+void CreateWalletActivity::createFromFile()
+{
     m_create_wallet_dialog = new CreateWalletDialog(m_parent_widget);
+    m_create_wallet_dialog->setWalletName(m_setup_dialog->walletName());
 
     std::vector<std::unique_ptr<interfaces::ExternalSigner>> signers;
     try {

@@ -163,6 +163,14 @@ public:
         LOCK(m_wallet->cs_wallet);
         return m_wallet->GetNewDestination(type, label);
     }
+    util::Result<CTxDestination> getNewPQDestination(const std::string& label) override { return m_wallet->GetNewPQDestination(label); }
+    bool canHavePQAddresses() override { return m_wallet->IsLegacy() && !m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
+    bool hasMnemonic() override
+    {
+        LOCK(m_wallet->cs_wallet);
+        const LegacyScriptPubKeyMan* spk_man{m_wallet->GetLegacyScriptPubKeyMan()};
+        return spk_man && spk_man->HaveMnemonic();
+    }
     bool getPubKey(const CScript& script, const CKeyID& address, CPubKey& pub_key) override
     {
         std::unique_ptr<SigningProvider> provider = m_wallet->GetSolvingProvider(script);
@@ -503,7 +511,6 @@ public:
     {
         RemoveWallet(m_context, m_wallet, /*load_on_start=*/false);
     }
-    unsigned int getDonationPercentage() override { return m_wallet->m_donation_percentage; }
     bool tryGetStakeWeight(uint64_t& nWeight) override
     {
         TRY_LOCK(m_wallet->cs_wallet, locked_wallet);
@@ -629,6 +636,23 @@ public:
         options.require_create = true;
         options.create_flags = wallet_creation_flags;
         options.create_passphrase = passphrase;
+        bilingual_str error;
+        std::unique_ptr<Wallet> wallet{MakeWallet(m_context, CreateWallet(m_context, name, /*load_on_start=*/true, options, status, error, warnings))};
+        if (wallet) {
+            return wallet;
+        } else {
+            return util::Error{error};
+        }
+    }
+    util::Result<std::unique_ptr<Wallet>> createMnemonicWallet(const std::string& name, const SecureString& passphrase, const std::vector<unsigned char, secure_allocator<unsigned char>>& entropy, bool restore, std::vector<bilingual_str>& warnings) override
+    {
+        DatabaseOptions options;
+        DatabaseStatus status;
+        ReadDatabaseArgs(*m_context.args, options);
+        options.require_create = true;
+        options.create_passphrase = passphrase;
+        options.create_mnemonic = entropy;
+        options.restore_mnemonic = restore;
         bilingual_str error;
         std::unique_ptr<Wallet> wallet{MakeWallet(m_context, CreateWallet(m_context, name, /*load_on_start=*/true, options, status, error, warnings))};
         if (wallet) {

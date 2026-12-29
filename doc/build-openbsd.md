@@ -2,7 +2,7 @@
 
 **Updated for OpenBSD [7.5](https://www.openbsd.org/75.html)**
 
-This guide describes how to build blackmored, command-line utilities, and GUI on OpenBSD.
+This guide describes how to build kotiad, command-line utilities, and GUI on OpenBSD.
 
 ## Preparation
 
@@ -17,17 +17,17 @@ pkg_add autoconf automake python
 
 See [dependencies.md](dependencies.md) for a complete overview.
 
-### 2. Clone Blackcoin Repo
-Clone the Blackcoin More repository to a directory. All build scripts and commands will run from this directory.
+### 2. Clone Kotia Repo
+Clone the kotia repository to a directory. All build scripts and commands will run from this directory.
 ``` bash
-git clone https://github.com/CoinBlack/blackcoin-more.git
+git clone https://github.com/eleonoraandrea/qKotia.git
 ```
 
 ### 3. Install Optional Dependencies
 
 #### Wallet Dependencies
 
-It is not necessary to build wallet functionality to run either `blackmored` or `blackmore-qt`.
+It is not necessary to build wallet functionality to run either `kotiad` or `kotia-qt`.
 
 ###### Descriptor Wallet Support
 
@@ -40,8 +40,8 @@ pkg_add sqlite3
 ###### Legacy Wallet Support
 BerkeleyDB is only required to support legacy wallets.
 
-It is recommended to use Berkeley DB 4.8. You cannot use the BerkeleyDB library
-from ports. However you can build it yourself, [using depends](/depends).
+The distributed executables use Berkeley DB 5.3. You can build it yourself,
+[using depends](/depends).
 
 Refer to [depends/README.md](/depends/README.md) for detailed instructions.
 
@@ -60,7 +60,7 @@ export BDB_PREFIX="/path/to/bitcoin/depends/x86_64-unknown-openbsd"
 #### GUI Dependencies
 ###### Qt5
 
-Blackcoin More includes a GUI built with the cross-platform Qt Framework. To compile the GUI, Qt 5 is required.
+kotia includes a GUI built with the cross-platform Qt Framework. To compile the GUI, Qt 5 is required.
 
 ```bash
 pkg_add qtbase qttools
@@ -82,7 +82,7 @@ Bitcoin Core can provide notifications via ZeroMQ. If the package is installed, 
 pkg_add zeromq
 ```
 
-## Building Blackcoin More
+## Building kotia
 
 **Important**: Use `gmake` (the non-GNU `make` will exit with an error).
 
@@ -98,7 +98,7 @@ export AUTOMAKE_VERSION=1.16
 
 ### 1. Configuration
 
-There are many ways to configure Blackcoin More, here are a few common examples:
+There are many ways to configure kotia, here are a few common examples:
 
 ##### Descriptor Wallet and GUI:
 This enables the GUI and descriptor wallet support, assuming `sqlite` and `qt5` are installed.
@@ -112,7 +112,7 @@ This enables support for both wallet types and disables the GUI:
 
 ```bash
 ./configure --with-gui=no \
-    BDB_LIBS="-L${BDB_PREFIX}/lib -ldb_cxx-4.8" \
+    BDB_LIBS="-L${BDB_PREFIX}/lib -ldb_cxx-5.3" \
     BDB_CFLAGS="-I${BDB_PREFIX}/include" \
     MAKE=gmake
 ```
