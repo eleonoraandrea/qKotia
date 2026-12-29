@@ -3,14 +3,18 @@
 This file starts with the changes of Kotia. The entries of Blackcoin More, on
 which it is based, follow below.
 
-## Kotia, new base
+## qKotia 28.4.0
+How to update, and what is different for services: `doc/release-notes.md`.
 - Based on Blackcoin More 28.4.2 (Bitcoin Core 28.4) instead of Bitcoin Core 0.13.2/0.14. The rules of the chain are
-  those of qKotia 2.0.27.
+  those of qKotia 2.0.27. The number of a version starts with that of Bitcoin Core from now on.
 - The index of the blocks has another format. Start once with `-reindex` after the update; the blocks on disk are kept.
 - New wallets can be made from 12 words (BIP39), which also restore the keys of Q addresses.
 - Coins on Q addresses can be used for staking.
-- SegWit with trees of scripts for Q keys (P2MR, `doc/p2mr.md`), on testnet and regtest only. It is not active on the
-  main network.
+- New kinds of addresses: Q addresses with SegWit (P2MR, `doc/p2mr.md`), SegWit and Taproot. On the main network they
+  start together with the `Q...` addresses, 10,000 blocks after 750 of the last 1000 staked blocks came from nodes that
+  protect them. On testnet and regtest they can be used at once.
+- A `wallet.dat` that an older version has encrypted is written once again when it is opened for the first time, because
+  single private keys could still be readable in it. Copies of the file stay as they are: make a new backup.
 - A payment is never older than the coins it spends, even if the clock of the computer is slow.
 - Wallets with Q addresses use Berkeley DB 5.3 like qKotia 2.0.27, so that both can open the same file.
 - Addresses are written in Base58. `kotia:q...` and `kotia:p...` are still understood.
