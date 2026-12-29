@@ -14,11 +14,13 @@
 #include <qt/sendcoinsdialog.h>
 #include <qt/transactiontablemodel.h>
 
+#include <chainparams.h>
 #include <common/args.h> // for GetBoolArg
 #include <interfaces/handler.h>
 #include <interfaces/node.h>
 #include <key_io.h>
 #include <node/interface_ui.h>
+#include <node/miner.h>
 #include <node/types.h>
 #include <psbt.h>
 #include <util/translation.h>
@@ -32,6 +34,8 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QSet>
+#include <QSettings>
+#include <QStringList>
 #include <QTimer>
 #include <QFile>
 
@@ -59,9 +63,25 @@ private Q_SLOTS:
         // Update the model with results of task that take more time to be completed
         walletModel->checkStakeWeightChanged();
     }
+
+public Q_SLOTS:
+    void setStaking(bool enabled)
+    {
+        if(stopping.load() || !walletModel || walletModel->node().shutdownRequested())
+            return;
+
+        // Stopping waits for the thread that stakes, the window must not
+        walletModel->wallet().setEnabledStaking(enabled);
+        Q_EMIT walletModel->stakingChanged();
+    }
 };
 
 #include <qt/walletmodel.moc>
+
+//! Setting with the wallets that the user told not to stake
+static const QString WALLETS_NOT_STAKING{"WalletsNotStaking"};
+//! The mark keeps the entry of the wallet without a name from being empty
+static QString StakingEntry(const QString& wallet_name) { return "=" + wallet_name; }
 
 WalletModel::WalletModel(std::unique_ptr<interfaces::Wallet> wallet, ClientModel& client_model, const PlatformStyle *platformStyle, QObject *parent) :
     QObject(parent),
@@ -82,6 +102,7 @@ WalletModel::WalletModel(std::unique_ptr<interfaces::Wallet> wallet, ClientModel
     // Start thread
     worker = new WalletWorker(this);
     worker->moveToThread(&(t));
+    connect(this, &WalletModel::stakingRequested, worker, &WalletWorker::setStaking);
     t.start();
 
     subscribeToCoreSignals();
@@ -617,6 +638,36 @@ CAmount WalletModel::getAvailableBalance(const CCoinControl* control)
 uint64_t WalletModel::getStakeWeight()
 {
     return nWeight.load();
+}
+
+std::optional<WalletModel::StakingEstimate> WalletModel::getStakingEstimate()
+{
+    const uint64_t weight{getStakeWeight()};
+    if (!weight || !m_wallet->getStakerActive() || !m_wallet->getEnabledStaking()) return std::nullopt;
+    const uint64_t network_weight = 1.1429 * m_node.getPoSKernelPS();
+    const uint64_t seconds = 1.0455 * Params().GetConsensus().nTargetSpacing * network_weight / weight;
+    return StakingEstimate{weight, network_weight, seconds};
+}
+
+bool WalletModel::canStake() const
+{
+    return node::CanStake() && !m_wallet->privateKeysDisabled();
+}
+
+void WalletModel::setStakingEnabled(bool enabled)
+{
+    if (!canStake()) return;
+    QSettings settings;
+    QStringList not_staking{settings.value(WALLETS_NOT_STAKING).toStringList()};
+    not_staking.removeAll(StakingEntry(getWalletName()));
+    if (!enabled) not_staking.append(StakingEntry(getWalletName()));
+    settings.setValue(WALLETS_NOT_STAKING, not_staking);
+    Q_EMIT stakingRequested(enabled);
+}
+
+bool WalletModel::isStakingWanted(const QString& wallet_name)
+{
+    return !QSettings().value(WALLETS_NOT_STAKING).toStringList().contains(StakingEntry(wallet_name));
 }
 
 bool WalletModel::getWalletUnlockStakingOnly()

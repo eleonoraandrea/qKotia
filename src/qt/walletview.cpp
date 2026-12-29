@@ -27,6 +27,7 @@
 #include <QHBoxLayout>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 WalletView::WalletView(WalletModel* wallet_model, const PlatformStyle* _platformStyle, QWidget* parent)
@@ -69,11 +70,25 @@ WalletView::WalletView(WalletModel* wallet_model, const PlatformStyle* _platform
     usedReceivingAddressesPage = new AddressBookPage(platformStyle, AddressBookPage::ForEditing, AddressBookPage::ReceivingTab, this);
     usedReceivingAddressesPage->setModel(walletModel->getAddressTableModel());
 
-    addWidget(overviewPage);
-    addWidget(transactionsPage);
-    addWidget(receiveCoinsPage);
-    addWidget(sendCoinsPage);
+    // Keep every wallet page reachable on small displays. Individual pages
+    // keep their natural height; only pages that need more room scroll.
+    const auto add_scrollable_page = [this](QWidget* page) {
+        QScrollArea* scroll = new QScrollArea(this);
+        scroll->setObjectName(QStringLiteral("walletPage"));
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(page);
+        addWidget(scroll);
+        return scroll;
+    };
+    m_overview_scroll = add_scrollable_page(overviewPage);
+    m_transactions_scroll = add_scrollable_page(transactionsPage);
+    m_receive_scroll = add_scrollable_page(receiveCoinsPage);
+    m_send_scroll = add_scrollable_page(sendCoinsPage);
 
+    connect(overviewPage, &OverviewPage::sendCoinsClicked, this, &WalletView::sendCoinsClicked);
+    connect(overviewPage, &OverviewPage::receiveCoinsClicked, this, &WalletView::receiveCoinsClicked);
+    connect(overviewPage, &OverviewPage::historyClicked, this, &WalletView::historyClicked);
     connect(overviewPage, &OverviewPage::transactionClicked, this, &WalletView::transactionClicked);
     // Clicking on a transaction on the overview pre-selects the transaction on the transaction history page
     connect(overviewPage, &OverviewPage::transactionClicked, transactionView, qOverload<const QModelIndex&>(&TransactionView::focusTransaction));
@@ -145,22 +160,22 @@ void WalletView::processNewTransaction(const QModelIndex& parent, int start, int
 
 void WalletView::gotoOverviewPage()
 {
-    setCurrentWidget(overviewPage);
+    setCurrentWidget(m_overview_scroll);
 }
 
 void WalletView::gotoHistoryPage()
 {
-    setCurrentWidget(transactionsPage);
+    setCurrentWidget(m_transactions_scroll);
 }
 
 void WalletView::gotoReceiveCoinsPage()
 {
-    setCurrentWidget(receiveCoinsPage);
+    setCurrentWidget(m_receive_scroll);
 }
 
 void WalletView::gotoSendCoinsPage(QString addr)
 {
-    setCurrentWidget(sendCoinsPage);
+    setCurrentWidget(m_send_scroll);
 
     if (!addr.isEmpty())
         sendCoinsPage->setAddress(addr);

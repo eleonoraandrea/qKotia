@@ -764,6 +764,8 @@ public:
     CAmount m_reserve_balance{DEFAULT_RESERVE_BALANCE};
     std::atomic<bool> m_enabled_staking{false};
     std::atomic<bool> m_stop_staking_thread{false};
+    //! Whether staking starts by itself once the wallet is loaded
+    std::atomic<bool> m_staking_on_load{true};
     uint64_t GetStakeWeight() const;
 
     /** Number of pre-generated keys/scripts by each spkm (part of the look-ahead process, used to detect payments) */

@@ -110,6 +110,9 @@
          </item>
          <item>
           <widget class="QPushButton" name="ellipsisButton">
+           <property name="styleSheet">
+            <string notr="true">QPushButton { padding: 8px 4px; }</string>
+           </property>
            <property name="sizePolicy">
             <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
              <horstretch>0</horstretch>

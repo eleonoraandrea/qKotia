@@ -53,6 +53,8 @@
 #include <QCursor>
 #include <QDateTime>
 #include <QDragEnterEvent>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QListWidget>
@@ -66,7 +68,6 @@
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStatusBar>
-#include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <QToolBar>
@@ -94,8 +95,10 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
 {
     QSettings settings;
     if (!restoreGeometry(settings.value("MainWindowGeometry").toByteArray())) {
-        // Restore failed (perhaps missing setting), center the window
-        move(QGuiApplication::primaryScreen()->availableGeometry().center() - frameGeometry().center());
+        // Restore failed (perhaps missing setting), give the window a size that suits the wallet pages and center it
+        const QRect available{QGuiApplication::primaryScreen()->availableGeometry()};
+        resize(QSize{1000, 660}.boundedTo(available.size()));
+        move(available.center() - frameGeometry().center());
     }
 
     setContextMenuPolicy(Qt::PreventContextMenu);
@@ -130,7 +133,7 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
         Q_EMIT consoleShown(rpcConsole);
     }
 
-    modalOverlay = new ModalOverlay(enableWallet, this->centralWidget());
+    modalOverlay = new ModalOverlay(enableWallet, this);
 
     // Accept D&D of URIs
     setAcceptDrops(true);
@@ -212,15 +215,6 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
     progressBar->setAlignment(Qt::AlignCenter);
     progressBar->setVisible(false);
 
-    // Override style sheet for progress bar for styles that have a segmented progress bar,
-    // as they make the text unreadable (workaround for issue #1071)
-    // See https://doc.qt.io/qt-5/gallery.html
-    QString curStyle = QApplication::style()->metaObject()->className();
-    if(curStyle == "QWindowsStyle" || curStyle == "QWindowsXPStyle")
-    {
-        progressBar->setStyleSheet("QProgressBar { background-color: #e8e8e8; border: 1px solid grey; border-radius: 7px; padding: 1px; text-align: center; } QProgressBar::chunk { background: QLinearGradient(x1: 0, y1: 0, x2: 1, y2: 0, stop: 0 #FF8000, stop: 1 orange); border-radius: 7px; margin: 0px; }");
-    }
-
     statusBar()->addWidget(progressBarLabel);
     statusBar()->addWidget(progressBar);
     statusBar()->addPermanentWidget(frameBlocks);
@@ -268,30 +262,29 @@ BitcoinGUI::~BitcoinGUI()
 void BitcoinGUI::createActions()
 {
     QActionGroup *tabGroup = new QActionGroup(this);
-    connect(modalOverlay, &ModalOverlay::triggered, tabGroup, &QActionGroup::setEnabled);
 
-    overviewAction = new QAction(platformStyle->SingleColorIcon(":/icons/overview"), tr("&Overview"), this);
+    overviewAction = new QAction(platformStyle->PageIcon(":/icons/overview"), tr("&Overview"), this);
     overviewAction->setStatusTip(tr("Show general overview of wallet"));
     overviewAction->setToolTip(overviewAction->statusTip());
     overviewAction->setCheckable(true);
     overviewAction->setShortcut(QKeySequence(QStringLiteral("Alt+1")));
     tabGroup->addAction(overviewAction);
 
-    sendCoinsAction = new QAction(platformStyle->SingleColorIcon(":/icons/send"), tr("&Send"), this);
+    sendCoinsAction = new QAction(platformStyle->PageIcon(":/icons/send"), tr("&Send"), this);
     sendCoinsAction->setStatusTip(tr("Send coins to a Kotia address"));
     sendCoinsAction->setToolTip(sendCoinsAction->statusTip());
     sendCoinsAction->setCheckable(true);
     sendCoinsAction->setShortcut(QKeySequence(QStringLiteral("Alt+2")));
     tabGroup->addAction(sendCoinsAction);
 
-    receiveCoinsAction = new QAction(platformStyle->SingleColorIcon(":/icons/receiving_addresses"), tr("&Receive"), this);
+    receiveCoinsAction = new QAction(platformStyle->PageIcon(":/icons/receiving_addresses"), tr("&Receive"), this);
     receiveCoinsAction->setStatusTip(tr("Request payments (generates QR codes and kotia: URIs)"));
     receiveCoinsAction->setToolTip(receiveCoinsAction->statusTip());
     receiveCoinsAction->setCheckable(true);
     receiveCoinsAction->setShortcut(QKeySequence(QStringLiteral("Alt+3")));
     tabGroup->addAction(receiveCoinsAction);
 
-    historyAction = new QAction(platformStyle->SingleColorIcon(":/icons/history"), tr("&Transactions"), this);
+    historyAction = new QAction(platformStyle->PageIcon(":/icons/history"), tr("&Transactions"), this);
     historyAction->setStatusTip(tr("Browse transaction history"));
     historyAction->setToolTip(historyAction->statusTip());
     historyAction->setCheckable(true);
@@ -618,10 +611,42 @@ void BitcoinGUI::createToolBars()
 {
     if(walletFrame)
     {
-        QToolBar *toolbar = addToolBar(tr("Tabs toolbar"));
+        QToolBar *toolbar = addToolBar(tr("Wallet navigation"));
         appToolBar = toolbar;
+        toolbar->setObjectName(QStringLiteral("walletNavigation"));
+        toolbar->setIconSize(QSize(19, 19));
         toolbar->setMovable(false);
         toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+
+        // Compact brand block at the start of the navigation bar.
+        QWidget *brand = new QWidget(toolbar);
+        brand->setObjectName(QStringLiteral("walletBrand"));
+        brand->setFixedWidth(176);
+        QHBoxLayout *brandLayout = new QHBoxLayout(brand);
+        brandLayout->setContentsMargins(0, 0, 0, 0);
+        brandLayout->setSpacing(9);
+        QLabel *brandMark = new QLabel(QStringLiteral("Q"), brand);
+        brandMark->setObjectName(QStringLiteral("walletBrandMark"));
+        brandMark->setAlignment(Qt::AlignCenter);
+        brandMark->setFixedSize(34, 34);
+        brandLayout->addWidget(brandMark);
+        QVBoxLayout *brandTextLayout = new QVBoxLayout();
+        brandTextLayout->setContentsMargins(0, 0, 0, 0);
+        brandTextLayout->setSpacing(0);
+        QLabel *brandName = new QLabel(QStringLiteral("KOTIA"), brand);
+        brandName->setObjectName(QStringLiteral("walletBrandName"));
+        QLabel *brandSub = new QLabel(tr("QUANTUM WALLET"), brand);
+        brandSub->setObjectName(QStringLiteral("walletBrandSub"));
+        brandTextLayout->addWidget(brandName);
+        brandTextLayout->addWidget(brandSub);
+        brandLayout->addLayout(brandTextLayout);
+        brandLayout->addStretch(1);
+        toolbar->addWidget(brand);
+        QFrame *brandDivider = new QFrame(toolbar);
+        brandDivider->setObjectName(QStringLiteral("walletBrandDivider"));
+        brandDivider->setFixedSize(1, 26);
+        toolbar->addWidget(brandDivider);
+
         toolbar->addAction(overviewAction);
         toolbar->addAction(sendCoinsAction);
         toolbar->addAction(receiveCoinsAction);
@@ -778,6 +803,9 @@ void BitcoinGUI::addWallet(WalletModel* walletModel)
     }
 
     connect(wallet_view, &WalletView::outOfSyncWarningClicked, this, &BitcoinGUI::showModalOverlay);
+    connect(wallet_view, &WalletView::sendCoinsClicked, this, [this] { gotoSendCoinsPage(); });
+    connect(wallet_view, &WalletView::receiveCoinsClicked, this, &BitcoinGUI::gotoReceiveCoinsPage);
+    connect(wallet_view, &WalletView::historyClicked, this, &BitcoinGUI::gotoHistoryPage);
     connect(wallet_view, &WalletView::transactionClicked, this, &BitcoinGUI::gotoHistoryPage);
     connect(wallet_view, &WalletView::coinsSent, this, &BitcoinGUI::gotoHistoryPage);
     connect(wallet_view, &WalletView::message, [this](const QString& title, const QString& message, unsigned int style) {
@@ -1195,7 +1223,7 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
         if(walletFrame)
         {
             walletFrame->showOutOfSyncWarning(false);
-            modalOverlay->showHide(true, true);
+            modalOverlay->hide();
         }
 #endif // ENABLE_WALLET
 
@@ -1226,7 +1254,6 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
         if(walletFrame)
         {
             walletFrame->showOutOfSyncWarning(true);
-            modalOverlay->showHide();
         }
 #endif // ENABLE_WALLET
 
@@ -1317,10 +1344,10 @@ void BitcoinGUI::message(const QString& title, QString message, unsigned int sty
 void BitcoinGUI::changeEvent(QEvent *e)
 {
     if (e->type() == QEvent::PaletteChange) {
-        overviewAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/overview")));
-        sendCoinsAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/send")));
-        receiveCoinsAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/receiving_addresses")));
-        historyAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/history")));
+        overviewAction->setIcon(platformStyle->PageIcon(QStringLiteral(":/icons/overview")));
+        sendCoinsAction->setIcon(platformStyle->PageIcon(QStringLiteral(":/icons/send")));
+        receiveCoinsAction->setIcon(platformStyle->PageIcon(QStringLiteral(":/icons/receiving_addresses")));
+        historyAction->setIcon(platformStyle->PageIcon(QStringLiteral(":/icons/history")));
     }
 
     QMainWindow::changeEvent(e);
@@ -1584,13 +1611,10 @@ void BitcoinGUI::updateStakingIcon()
     WalletModel * const walletModel = walletView->getWalletModel();
 
     uint64_t nWeight = walletModel->getStakeWeight();
-    if (walletModel->wallet().getStakerActive() &&
-            walletModel->wallet().getEnabledStaking() && nWeight)
+    if (const auto estimate{walletModel->getStakingEstimate()})
     {
-        uint64_t nNetworkWeight = 1.1429 * walletModel->node().getPoSKernelPS();
-        const Consensus::Params& consensusParams = Params().GetConsensus();
-        int64_t nTargetSpacing = consensusParams.nTargetSpacing;
-        uint64_t nEstimateTime = 1.0455 * nTargetSpacing * nNetworkWeight / nWeight;
+        uint64_t nNetworkWeight = estimate->network_weight;
+        uint64_t nEstimateTime = estimate->seconds;
 
         QString text;
         if (nEstimateTime < 60)
@@ -1671,8 +1695,10 @@ void BitcoinGUI::showProgress(const QString &title, int nProgress)
 
 void BitcoinGUI::showModalOverlay()
 {
-    if (modalOverlay && (progressBar->isVisible() || modalOverlay->isLayerVisible()))
-        modalOverlay->toggleVisibility();
+    if (!modalOverlay) return;
+    modalOverlay->show();
+    modalOverlay->raise();
+    modalOverlay->activateWindow();
 }
 
 static bool ThreadSafeMessageBox(BitcoinGUI* gui, const bilingual_str& message, const std::string& caption, unsigned int style)

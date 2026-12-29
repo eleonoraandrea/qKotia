@@ -275,7 +275,7 @@ void BitcoinAmountField::setValid(bool valid)
     if (valid)
         amount->setStyleSheet("");
     else
-        amount->setStyleSheet(STYLE_INVALID);
+        amount->setStyleSheet("QAbstractSpinBox { " STYLE_INVALID " }");
 }
 
 bool BitcoinAmountField::eventFilter(QObject *object, QEvent *event)

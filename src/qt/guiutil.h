@@ -49,6 +49,7 @@ class QMenu;
 class QPoint;
 class QProgressDialog;
 class QUrl;
+class QVariant;
 class QWidget;
 QT_END_NAMESPACE
 
@@ -421,6 +422,11 @@ namespace GUIUtil
             },
             type);
     }
+
+    /**
+     * Sets a property that the style sheet asks for, and shows the look that belongs to it.
+     */
+    void SetStyleProperty(QWidget* widget, const char* name, const QVariant& value);
 
     /**
      * Shows a QDialog instance asynchronously, and deletes it on close.

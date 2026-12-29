@@ -23,6 +23,7 @@ class AddressBookPage;
 QT_BEGIN_NAMESPACE
 class QModelIndex;
 class QProgressDialog;
+class QScrollArea;
 QT_END_NAMESPACE
 
 /*
@@ -64,6 +65,12 @@ private:
     SendCoinsDialog *sendCoinsPage;
     AddressBookPage *usedSendingAddressesPage;
     AddressBookPage *usedReceivingAddressesPage;
+
+    //! What the view switches between. Each of them holds one of the pages above.
+    QScrollArea* m_overview_scroll;
+    QScrollArea* m_transactions_scroll;
+    QScrollArea* m_receive_scroll;
+    QScrollArea* m_send_scroll;
 
     TransactionView *transactionView;
 
@@ -115,6 +122,9 @@ private Q_SLOTS:
 Q_SIGNALS:
     void setPrivacy(bool privacy);
     void transactionClicked();
+    void sendCoinsClicked();
+    void receiveCoinsClicked();
+    void historyClicked();
     void coinsSent();
     /**  Fired when a message should be reported to the user */
     void message(const QString &title, const QString &message, unsigned int style);

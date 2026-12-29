@@ -12,6 +12,7 @@
 #include <interfaces/wallet.h>
 #include <support/allocators/secure.h>
 
+#include <optional>
 #include <vector>
 
 #include <QObject>
@@ -150,6 +151,22 @@ public:
 
     uint64_t getStakeWeight();
 
+    //! What staking with this wallet can earn, estimated from the last blocks
+    struct StakingEstimate {
+        uint64_t weight;         //!< of this wallet
+        uint64_t network_weight; //!< of all wallets that stake
+        uint64_t seconds;        //!< until the next reward
+    };
+    //! Nothing while the wallet does not stake
+    std::optional<StakingEstimate> getStakingEstimate();
+
+    //! Whether the node allows staking and the wallet can have keys for it
+    bool canStake() const;
+    //! Start or stop staking with this wallet, now and after every start of the program
+    void setStakingEnabled(bool enabled);
+    //! Whether the user wants the wallet of this name to stake
+    static bool isStakingWanted(const QString& wallet_name);
+
     void refresh(bool pk_hash_only = false);
 
     uint256 getLastBlockProcessed() const;
@@ -234,6 +251,12 @@ Q_SIGNALS:
 
     // Notify that there are now keys in the keypool
     void canGetAddressesChanged();
+
+    // Ask the worker thread to start or stop staking
+    void stakingRequested(bool enabled);
+
+    // The worker thread is done with it
+    void stakingChanged();
 
     void timerTimeout();
 

@@ -64,9 +64,12 @@
 #include <QSize>
 #include <QStandardPaths>
 #include <QString>
+#include <QStyle>
 #include <QTextDocument> // for Qt::mightBeRichText
 #include <QThread>
 #include <QUrlQuery>
+#include <QVariant>
+#include <QWidget>
 #include <QtGlobal>
 
 #include <cassert>
@@ -864,6 +867,7 @@ void ThemedLabel::changeEvent(QEvent* e)
 
 void ThemedLabel::updateThemedPixmap()
 {
+    if (m_image_filename.isEmpty()) return;
     setPixmap(m_platform_style->SingleColorIcon(m_image_filename).pixmap(m_pixmap_width, m_pixmap_height));
 }
 
@@ -993,6 +997,14 @@ void PrintSlotException(
     description += "->";
     description += receiver->metaObject()->className();
     PrintExceptionContinue(exception, description);
+}
+
+void SetStyleProperty(QWidget* widget, const char* name, const QVariant& value)
+{
+    if (widget->property(name) == value) return;
+    widget->setProperty(name, value);
+    widget->style()->unpolish(widget);
+    widget->style()->polish(widget);
 }
 
 void ShowModalDialogAsynchronously(QDialog* dialog)

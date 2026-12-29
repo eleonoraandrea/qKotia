@@ -404,7 +404,7 @@ void OptionsDialog::on_showTrayIcon_stateChanged(int state)
 
 void OptionsDialog::showRestartWarning(bool fPersistent)
 {
-    ui->statusLabel->setStyleSheet("QLabel { color: red; }");
+    ui->statusLabel->setStyleSheet(STYLE_ERROR_TEXT);
 
     if(fPersistent)
     {
@@ -439,7 +439,7 @@ void OptionsDialog::updateProxyValidationState()
     else
     {
         setOkButtonState(false);
-        ui->statusLabel->setStyleSheet("QLabel { color: red; }");
+        ui->statusLabel->setStyleSheet(STYLE_ERROR_TEXT);
         ui->statusLabel->setText(tr("The supplied proxy address is invalid."));
     }
 }

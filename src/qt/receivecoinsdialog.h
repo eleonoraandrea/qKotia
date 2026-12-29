@@ -13,6 +13,7 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QPoint>
+#include <QTableView>
 #include <QVariant>
 
 class PlatformStyle;
@@ -26,6 +27,14 @@ QT_BEGIN_NAMESPACE
 class QModelIndex;
 QT_END_NAMESPACE
 
+/** The table of the requests. It takes all the room that is left on the page, but asks only for a few rows. */
+class RecentRequestsView : public QTableView
+{
+public:
+    using QTableView::QTableView;
+    QSize sizeHint() const override { return {QTableView::sizeHint().width(), minimumHeight()}; }
+};
+
 /** Dialog for requesting payment of bitcoins */
 class ReceiveCoinsDialog : public QDialog
 {
@@ -33,10 +42,10 @@ class ReceiveCoinsDialog : public QDialog
 
 public:
     enum ColumnWidths {
-        DATE_COLUMN_WIDTH = 130,
-        LABEL_COLUMN_WIDTH = 120,
-        AMOUNT_MINIMUM_COLUMN_WIDTH = 180,
-        MINIMUM_COLUMN_WIDTH = 130
+        DATE_COLUMN_WIDTH = 150,
+        LABEL_COLUMN_WIDTH = 170,
+        AMOUNT_MINIMUM_COLUMN_WIDTH = 190,
+        MINIMUM_COLUMN_WIDTH = 100
     };
 
     explicit ReceiveCoinsDialog(const PlatformStyle *platformStyle, QWidget *parent = nullptr);
@@ -49,10 +58,6 @@ public Q_SLOTS:
     void reject() override;
     void accept() override;
 
-protected:
-    void resizeEvent(QResizeEvent* event) override;
-    void showEvent(QShowEvent* event) override;
-
 private:
     Ui::ReceiveCoinsDialog *ui;
     WalletModel* model{nullptr};
@@ -64,12 +69,12 @@ private:
 
     QModelIndex selectedRow();
     void copyColumnToClipboard(int column);
+    //! Remember the widths of the columns for the next start
+    void saveColumnWidths();
     //! Fills the list of the types of addresses that the wallet can give out now
     void updateAddressTypes();
-    //! Says why some types are not in the list yet
+    //! Says whether there are Q addresses, and why some types are not in the list yet
     void updateAddressTypesHint();
-    //! Makes room for all lines of it
-    void fitAddressTypesHint();
 
 private Q_SLOTS:
     void on_receiveButton_clicked();

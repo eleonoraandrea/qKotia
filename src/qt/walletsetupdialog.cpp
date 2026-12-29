@@ -6,6 +6,7 @@
 
 #include <qt/walletsetupdialog.h>
 
+#include <qt/guiconstants.h>
 #include <qt/guiutil.h>
 
 #include <random.h>
@@ -36,14 +37,14 @@ static QLabel* NewErrorLabel()
 {
     auto* label = new QLabel();
     label->setWordWrap(true);
-    label->setStyleSheet("QLabel { color: red; }");
+    label->setStyleSheet(STYLE_ERROR_TEXT);
     return label;
 }
 
 static QFrame* NewPanel()
 {
     auto* panel = new QFrame();
-    panel->setFrameShape(QFrame::StyledPanel);
+    panel->setProperty("walletPanel", true);
     return panel;
 }
 
@@ -90,6 +91,7 @@ WalletSetupDialog::WalletSetupDialog(const QStringList& used_names, QWidget* par
     for (int i = 0; i < NUM_WORDS; ++i) {
         auto* number = new QLabel(QString("%1.").arg(i + 1));
         number->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        number->setProperty("walletSupporting", true);
         auto* word = new QLabel();
         QFont font{word->font()};
         font.setPointSize(font.pointSize() + 3);
@@ -134,6 +136,7 @@ WalletSetupDialog::WalletSetupDialog(const QStringList& used_names, QWidget* par
     layout->addWidget(m_restore_edit);
     layout->addWidget(m_restore_error = NewErrorLabel());
     auto* note = new QLabel(tr("The program looks for the coins of all kinds of addresses, also of Q addresses. Labels, imported keys and multisig addresses are not part of the words."));
+    note->setProperty("walletSupporting", true);
     note->setWordWrap(true);
     layout->addWidget(note);
     layout->addStretch();
@@ -183,12 +186,10 @@ QVBoxLayout* WalletSetupDialog::addPage(const QString& heading, const QString& t
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(14);
     auto* heading_label = new QLabel(heading);
-    QFont font{heading_label->font()};
-    font.setPointSize(font.pointSize() + 4);
-    font.setBold(true);
-    heading_label->setFont(font);
+    heading_label->setProperty("walletHeading", true);
     layout->addWidget(heading_label);
     auto* text_label = new QLabel(text);
+    text_label->setProperty("walletSupporting", true);
     text_label->setWordWrap(true);
     layout->addWidget(text_label);
     m_pages->addWidget(page);
@@ -206,8 +207,9 @@ void WalletSetupDialog::addChoice(QVBoxLayout* layout, Choice choice, const QStr
     font.setBold(true);
     button->setFont(font);
     auto* label = new QLabel(text);
+    label->setProperty("walletSupporting", true);
     label->setWordWrap(true);
-    label->setIndent(24);
+    label->setIndent(26);
     panel_layout->addWidget(button);
     panel_layout->addWidget(label);
     layout->addWidget(panel);

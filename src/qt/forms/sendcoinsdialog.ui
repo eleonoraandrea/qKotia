@@ -13,14 +13,52 @@
   <property name="windowTitle">
    <string>Send Coins</string>
   </property>
-  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,1,0">
+  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,0,1,0">
+   <property name="spacing">
+    <number>10</number>
+   </property>
+   <property name="leftMargin">
+    <number>22</number>
+   </property>
+   <property name="topMargin">
+    <number>20</number>
+   </property>
+   <property name="rightMargin">
+    <number>22</number>
+   </property>
    <property name="bottomMargin">
-    <number>8</number>
+    <number>20</number>
    </property>
    <item>
+    <widget class="QLabel" name="sendTitle">
+     <property name="walletHeading" stdset="0">
+      <bool>true</bool>
+     </property>
+     <property name="text">
+      <string>Send payment</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="sendDescription">
+     <property name="walletSupporting" stdset="0">
+      <bool>true</bool>
+     </property>
+     <property name="text">
+      <string>Enter a recipient and amount. Review the payment and fee before confirming.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QFrame" name="frameCoinControl">
+     <property name="walletPanel" stdset="0">
+      <bool>true</bool>
+     </property>
      <property name="sizePolicy">
-      <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+      <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
        <horstretch>0</horstretch>
        <verstretch>0</verstretch>
       </sizepolicy>
@@ -30,12 +68,6 @@
        <width>16777215</width>
        <height>16777215</height>
       </size>
-     </property>
-     <property name="frameShape">
-      <enum>QFrame::StyledPanel</enum>
-     </property>
-     <property name="frameShadow">
-      <enum>QFrame::Sunken</enum>
      </property>
      <layout class="QVBoxLayout" name="verticalLayoutCoinControl2">
       <property name="spacing">
@@ -59,10 +91,13 @@
          <number>0</number>
         </property>
         <property name="leftMargin">
-         <number>10</number>
+         <number>18</number>
         </property>
         <property name="topMargin">
-         <number>10</number>
+         <number>14</number>
+        </property>
+        <property name="rightMargin">
+         <number>18</number>
         </property>
         <item>
          <layout class="QHBoxLayout" name="horizontalLayoutCoinControl1">
@@ -133,7 +168,7 @@
              </font>
             </property>
             <property name="styleSheet">
-             <string notr="true">color:red;font-weight:bold;</string>
+             <string notr="true">color:#ff9ba3;font-weight:bold;</string>
             </property>
             <property name="text">
              <string>Insufficient funds!</string>
@@ -578,7 +613,7 @@
          <property name="sizeHint" stdset="0">
           <size>
            <width>20</width>
-           <height>40</height>
+           <height>0</height>
           </size>
          </property>
         </spacer>

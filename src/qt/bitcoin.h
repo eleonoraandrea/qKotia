@@ -96,6 +96,8 @@ private:
 #ifdef ENABLE_WALLET
     PaymentServer* paymentServer{nullptr};
     WalletController* m_wallet_controller{nullptr};
+    std::unique_ptr<interfaces::Handler> m_handler_init_wallet;
+    std::unique_ptr<interfaces::Handler> m_handler_load_wallet;
 #endif
     const PlatformStyle* platformStyle{nullptr};
     std::unique_ptr<QWidget> shutdownWindow;

@@ -5,6 +5,11 @@
 #include <qt/overviewpage.h>
 #include <qt/forms/ui_overviewpage.h>
 
+#include <consensus/amount.h>
+#include <interfaces/node.h>
+#include <netbase.h>
+#include <outputtype.h>
+#include <qt/askpassphrasedialog.h>
 #include <qt/bitcoinunits.h>
 #include <qt/clientmodel.h>
 #include <qt/guiconstants.h>
@@ -21,12 +26,25 @@
 #include <QDateTime>
 #include <QPainter>
 #include <QStatusTipEvent>
+#include <QStyle>
+#include <QTimer>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 
-#define DECORATION_SIZE 42
+using namespace std::chrono_literals;
+
+#define DECORATION_SIZE 26
 #define NUM_ITEMS 5
+#define TRANSACTION_ROW_HEIGHT 56
+//! Room left and right of the text in a row, and what always stays of the address
+#define TEXT_LEFT 44
+#define TEXT_RIGHT 10
+#define ADDRESS_MINIMUM_WIDTH 80
+
+//! Staking changes on its own, so its card looks after it
+static constexpr auto STAKING_UPDATE_DELAY{5s};
 
 Q_DECLARE_METATYPE(interfaces::WalletBalances)
 
@@ -45,69 +63,55 @@ public:
     {
         painter->save();
 
-        QIcon icon = qvariant_cast<QIcon>(index.data(TransactionTableModel::RawDecorationRole));
-        QRect mainRect = option.rect;
-        QRect decorationRect(mainRect.topLeft(), QSize(DECORATION_SIZE, DECORATION_SIZE));
-        int xspace = DECORATION_SIZE + 8;
-        int ypad = 6;
-        int halfheight = (mainRect.height() - 2*ypad)/2;
-        QRect amountRect(mainRect.left() + xspace, mainRect.top()+ypad, mainRect.width() - xspace, halfheight);
-        QRect addressRect(mainRect.left() + xspace, mainRect.top()+ypad+halfheight, mainRect.width() - xspace, halfheight);
-        icon = platformStyle->SingleColorIcon(icon);
-        icon.paint(painter, decorationRect);
-
-        QDateTime date = index.data(TransactionTableModel::DateRole).toDateTime();
-        QString address = index.data(Qt::DisplayRole).toString();
-        qint64 amount = index.data(TransactionTableModel::AmountRole).toLongLong();
-        bool confirmed = index.data(TransactionTableModel::ConfirmedRole).toBool();
-        QVariant value = index.data(Qt::ForegroundRole);
-        QColor foreground = option.palette.color(QPalette::Text);
-        if(value.canConvert<QBrush>())
-        {
-            QBrush brush = qvariant_cast<QBrush>(value);
-            foreground = brush.color();
+        const QRect row{option.rect};
+        const bool selected = option.state & QStyle::State_Selected;
+        painter->setClipRect(row);
+        if (selected || (option.state & QStyle::State_MouseOver)) {
+            painter->fillRect(row.adjusted(0, 1, -1, -1), selected ? QColor("#154b53") : QColor("#10293d"));
+        }
+        painter->setPen(QColor("#1c384d"));
+        painter->drawLine(row.bottomLeft(), row.bottomRight());
+        if (option.state & QStyle::State_HasFocus) {
+            painter->setPen(QColor("#6deedb"));
+            painter->drawRect(row.adjusted(1, 1, -2, -2));
         }
 
-        if (index.data(TransactionTableModel::WatchonlyRole).toBool()) {
-            QIcon iconWatchonly = qvariant_cast<QIcon>(index.data(TransactionTableModel::WatchonlyDecorationRole));
-            QRect watchonlyRect(addressRect.left(), addressRect.top(), 16, addressRect.height());
-            iconWatchonly = platformStyle->TextColorIcon(iconWatchonly);
-            iconWatchonly.paint(painter, watchonlyRect);
-            addressRect.setLeft(addressRect.left() + watchonlyRect.width() + 5);
-        }
+        const QRect icon_rect{row.left() + 6, row.center().y() - DECORATION_SIZE / 2, DECORATION_SIZE, DECORATION_SIZE};
+        const QIcon icon{qvariant_cast<QIcon>(index.data(TransactionTableModel::RawDecorationRole))};
+        platformStyle->SingleColorIcon(icon).paint(painter, QStyle::visualRect(option.direction, row, icon_rect));
 
-        painter->setPen(foreground);
-        QRect boundingRect;
-        painter->drawText(addressRect, Qt::AlignLeft | Qt::AlignVCenter, address, &boundingRect);
+        const qint64 amount = index.data(TransactionTableModel::AmountRole).toLongLong();
+        const bool confirmed = index.data(TransactionTableModel::ConfirmedRole).toBool();
+        QString amount_text = BitcoinUnits::formatWithUnit(unit, amount, true, BitcoinUnits::SeparatorStyle::ALWAYS);
+        if (!confirmed) amount_text = QStringLiteral("[%1]").arg(amount_text);
 
-        if(amount < 0)
-        {
-            foreground = COLOR_NEGATIVE;
-        }
-        else if(!confirmed)
-        {
-            foreground = COLOR_UNCONFIRMED;
-        }
-        else
-        {
-            foreground = option.palette.color(QPalette::Text);
-        }
-        painter->setPen(foreground);
-        QString amountText = BitcoinUnits::formatWithUnit(unit, amount, true, BitcoinUnits::SeparatorStyle::ALWAYS);
-        if(!confirmed)
-        {
-            amountText = QString("[") + amountText + QString("]");
-        }
-
-        QRect amount_bounding_rect;
-        painter->drawText(amountRect, Qt::AlignRight | Qt::AlignVCenter, amountText, &amount_bounding_rect);
-
+        // Above: address and amount. Below: date, and a sign for watch-only coins.
+        const QRect content{row.adjusted(TEXT_LEFT, 4, -TEXT_RIGHT, -4)};
+        const int line_height{content.height() / 2};
+        const int amount_width{GUIUtil::TextWidth(option.fontMetrics, amount_text) + 6};
+        const QRect amount_rect{content.right() - amount_width + 1, content.top(), amount_width, line_height};
+        const QRect address_rect{content.left(), content.top(), std::max(0, content.width() - amount_width - TEXT_RIGHT), line_height};
+        const bool watch_only = index.data(TransactionTableModel::WatchonlyRole).toBool();
+        const QRect date_rect{content.left(), content.top() + line_height, content.width() - (watch_only ? 22 : 0), line_height};
+        const auto draw_text = [&](const QRect& rect, Qt::Alignment alignment, const QString& text) {
+            painter->drawText(QStyle::visualRect(option.direction, row, rect),
+                              QStyle::visualAlignment(option.direction, alignment | Qt::AlignVCenter),
+                              option.fontMetrics.elidedText(text, Qt::ElideRight, rect.width()));
+        };
         painter->setPen(option.palette.color(QPalette::Text));
-        QRect date_bounding_rect;
-        painter->drawText(amountRect, Qt::AlignLeft | Qt::AlignVCenter, GUIUtil::dateTimeStr(date), &date_bounding_rect);
+        draw_text(address_rect, Qt::AlignLeading, index.data(Qt::DisplayRole).toString());
+        painter->setPen(amount < 0 ? COLOR_NEGATIVE : confirmed ? QColor("#6bf0d4") : QColor("#e3c48b"));
+        draw_text(amount_rect, Qt::AlignTrailing, amount_text);
+        painter->setPen(QColor("#8ca9c1"));
+        draw_text(date_rect, Qt::AlignLeading, GUIUtil::dateTimeStr(index.data(TransactionTableModel::DateRole).toDateTime()));
+        if (watch_only) {
+            const QIcon watch_icon{platformStyle->TextColorIcon(qvariant_cast<QIcon>(index.data(TransactionTableModel::WatchonlyDecorationRole)))};
+            const QRect watch_rect{content.right() - 15, date_rect.top(), 16, line_height};
+            watch_icon.paint(painter, QStyle::visualRect(option.direction, row, watch_rect));
+        }
 
-        // 0.4*date_bounding_rect.width() is used to visually distinguish a date from an amount.
-        const int minimum_width = 1.4 * date_bounding_rect.width() + amount_bounding_rect.width();
+        // The address can be shortened, the amount never
+        const int minimum_width{ADDRESS_MINIMUM_WIDTH + TEXT_RIGHT + amount_width};
         const auto search = m_minimum_width.find(index.row());
         if (search == m_minimum_width.end() || search->second != minimum_width) {
             m_minimum_width[index.row()] = minimum_width;
@@ -121,8 +125,10 @@ public:
     {
         const auto search = m_minimum_width.find(index.row());
         const int minimum_text_width = search == m_minimum_width.end() ? 0 : search->second;
-        return {DECORATION_SIZE + 8 + minimum_text_width, DECORATION_SIZE};
+        return {TEXT_LEFT + minimum_text_width + TEXT_RIGHT, RowHeight(option.fontMetrics)};
     }
+
+    static int RowHeight(const QFontMetrics& metrics) { return std::max(TRANSACTION_ROW_HEIGHT, metrics.height() * 2 + 12); }
 
     BitcoinUnit unit{BitcoinUnit::BTC};
 
@@ -146,22 +152,25 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     ui->setupUi(this);
 
     // use a SingleColorIcon for the "out of sync warning" icon
-    QIcon icon = m_platform_style->SingleColorIcon(QStringLiteral(":/icons/warning"));
-    ui->labelTransactionsStatus->setIcon(icon);
-    ui->labelWalletStatus->setIcon(icon);
+    ui->syncWarning->setIcon(m_platform_style->SingleColorIcon(QStringLiteral(":/icons/warning")));
 
     // Recent transactions
     ui->listTransactions->setItemDelegate(txdelegate);
     ui->listTransactions->setIconSize(QSize(DECORATION_SIZE, DECORATION_SIZE));
-    ui->listTransactions->setMinimumHeight(NUM_ITEMS * (DECORATION_SIZE + 2));
+    ui->listTransactions->setMouseTracking(true);
     ui->listTransactions->setAttribute(Qt::WA_MacShowFocusRect, false);
+    ui->labelAlerts->setTextFormat(Qt::PlainText);
+    LimitTransactionRows();
 
     connect(ui->listTransactions, &TransactionOverviewWidget::clicked, this, &OverviewPage::handleTransactionClicked);
+    connect(ui->sendButton, &QPushButton::clicked, this, &OverviewPage::sendCoinsClicked);
+    connect(ui->receiveButton, &QPushButton::clicked, this, &OverviewPage::receiveCoinsClicked);
+    connect(ui->historyButton, &QPushButton::clicked, this, &OverviewPage::historyClicked);
+    connect(ui->stakingButton, &QPushButton::clicked, this, &OverviewPage::toggleStaking);
 
     // start with displaying the "out of sync" warnings
     showOutOfSyncWarning(true);
-    connect(ui->labelWalletStatus, &QPushButton::clicked, this, &OverviewPage::outOfSyncWarningClicked);
-    connect(ui->labelTransactionsStatus, &QPushButton::clicked, this, &OverviewPage::outOfSyncWarningClicked);
+    connect(ui->syncWarning, &QPushButton::clicked, this, &OverviewPage::outOfSyncWarningClicked);
 }
 
 void OverviewPage::handleTransactionClicked(const QModelIndex &index)
@@ -179,7 +188,8 @@ void OverviewPage::setPrivacy(bool privacy)
         setBalance(balances);
     }
 
-    ui->listTransactions->setVisible(!m_privacy);
+    LimitTransactionRows();
+    updateStakingStatus();
 
     const QString status_tip = m_privacy ? tr("Privacy mode activated for the Overview tab. To unmask the values, uncheck Settings->Mask values.") : "";
     setStatusTip(status_tip);
@@ -264,6 +274,9 @@ void OverviewPage::setClientModel(ClientModel *model)
 
         connect(model->getOptionsModel(), &OptionsModel::fontForMoneyChanged, this, &OverviewPage::setMonospacedFont);
         setMonospacedFont(clientModel->getOptionsModel()->getFontForMoney());
+
+        // Every block can bring the start of the Q addresses nearer
+        connect(model, &ClientModel::numBlocksChanged, this, &OverviewPage::updateQuantumStatus);
     }
 }
 
@@ -298,6 +311,21 @@ void OverviewPage::setWalletModel(WalletModel *model)
         connect(model, &WalletModel::notifyWatchonlyChanged, [this](bool showWatchOnly) {
             updateWatchOnlyLabels(showWatchOnly && !walletModel->wallet().privateKeysDisabled());
         });
+
+        updateQuantumStatus();
+        connect(model, &WalletModel::canGetAddressesChanged, this, &OverviewPage::updateQuantumStatus);
+
+        updateStakingStatus();
+        connect(model, &WalletModel::encryptionStatusChanged, this, &OverviewPage::updateStakingStatus);
+        connect(model, &WalletModel::stakingChanged, this, [this] {
+            // A wallet without keys does not start
+            if (m_staking_wanted) m_staking_refused = *m_staking_wanted && !walletModel->wallet().getEnabledStaking();
+            m_staking_wanted.reset();
+            updateStakingStatus();
+        });
+        QTimer* staking_timer{new QTimer(this)};
+        connect(staking_timer, &QTimer::timeout, this, &OverviewPage::updateStakingStatus);
+        staking_timer->start(STAKING_UPDATE_DELAY);
     }
 
     // update the display unit, to not use the default ("BTC")
@@ -307,9 +335,7 @@ void OverviewPage::setWalletModel(WalletModel *model)
 void OverviewPage::changeEvent(QEvent* e)
 {
     if (e->type() == QEvent::PaletteChange) {
-        QIcon icon = m_platform_style->SingleColorIcon(QStringLiteral(":/icons/warning"));
-        ui->labelTransactionsStatus->setIcon(icon);
-        ui->labelWalletStatus->setIcon(icon);
+        ui->syncWarning->setIcon(m_platform_style->SingleColorIcon(QStringLiteral(":/icons/warning")));
     }
 
     QWidget::changeEvent(e);
@@ -318,11 +344,20 @@ void OverviewPage::changeEvent(QEvent* e)
 // Only show most recent NUM_ITEMS rows
 void OverviewPage::LimitTransactionRows()
 {
+    int rows{0};
     if (filter && ui->listTransactions && ui->listTransactions->model() && filter.get() == ui->listTransactions->model()) {
+        rows = std::min(filter->rowCount(), NUM_ITEMS);
         for (int i = 0; i < filter->rowCount(); ++i) {
             ui->listTransactions->setRowHidden(i, i >= NUM_ITEMS);
         }
     }
+    const bool show_list{rows > 0 && !m_privacy};
+    // Room for exactly these rows, the card ends below them
+    ui->listTransactions->setFixedHeight(rows * TxViewDelegate::RowHeight(ui->listTransactions->fontMetrics()));
+    ui->listTransactions->setVisible(show_list);
+    ui->emptyActivity->setText(m_privacy ? tr("Transactions are hidden while the values are masked.") : tr("No transactions yet. Payments you send or receive will appear here."));
+    ui->emptyActivity->setVisible(!show_list);
+    ui->historyButton->setEnabled(!m_privacy);
 }
 
 void OverviewPage::updateDisplayUnit()
@@ -348,13 +383,111 @@ void OverviewPage::updateAlerts(const QString &warnings)
 
 void OverviewPage::showOutOfSyncWarning(bool fShow)
 {
-    ui->labelWalletStatus->setVisible(fShow);
-    ui->labelTransactionsStatus->setVisible(fShow);
+    ui->syncWarning->setVisible(fShow);
+}
+
+void OverviewPage::updateQuantumStatus()
+{
+    if (!walletModel) return;
+    const bool active{walletModel->wallet().canGetAddressType(OutputType::PQ_LEGACY)};
+    QString tooltip;
+    if (active) {
+        tooltip = tr("Use Receive to create a Q address.");
+        if (!walletModel->wallet().hasMnemonic()) tooltip += " " + tr("Back up the wallet file after creating it.");
+    } else {
+        tooltip = QString::fromStdString(walletModel->wallet().getWaitingReason(OutputType::PQ_LEGACY).translated);
+        if (tooltip.isEmpty()) tooltip = tr("This wallet cannot create Q addresses.");
+    }
+    ui->quantumStatus->setText(active ? tr("Quantum Q active") : tr("Quantum Q inactive"));
+    ui->quantumStatus->setToolTip(tooltip);
+    GUIUtil::SetStyleProperty(ui->quantumStatus, "quantumActive", active);
+}
+
+void OverviewPage::toggleStaking(bool enable)
+{
+    if (!walletModel) return;
+
+    // The last wish is still being carried out. The button stays enabled
+    // meanwhile, or it would lose the keyboard focus to the next widget.
+    if (m_staking_wanted) {
+        updateStakingStatus();
+        return;
+    }
+
+    // Staking needs the private keys, so ask for the passphrase and unlock
+    // for staking only when the wallet is encrypted and locked.
+    if (enable && walletModel->getEncryptionStatus() == WalletModel::Locked) {
+        AskPassphraseDialog dlg(AskPassphraseDialog::UnlockStaking, this);
+        dlg.setModel(walletModel);
+        dlg.exec();
+        if (walletModel->getEncryptionStatus() == WalletModel::Locked) {
+            updateStakingStatus();
+            return;
+        }
+    }
+
+    m_staking_wanted = enable;
+    walletModel->setStakingEnabled(enable);
+    updateStakingStatus();
+}
+
+void OverviewPage::updateStakingStatus()
+{
+    if (!walletModel) return;
+
+    interfaces::Wallet& wallet{walletModel->wallet()};
+    const bool possible{walletModel->canStake()};
+    const bool enabled{possible && m_staking_wanted.value_or(wallet.getEnabledStaking())};
+    if (enabled) m_staking_refused = false;
+    const uint64_t weight{walletModel->getStakeWeight()};
+    const auto estimate{walletModel->getStakingEstimate()};
+
+    ui->stakingButton->setEnabled(possible);
+    ui->stakingButton->setChecked(enabled);
+    ui->stakingButton->setText(!possible ? tr("Staking unavailable") : enabled ? tr("Stop staking") : tr("Enable staking"));
+    ui->stakingButton->setToolTip(enabled ? tr("Staking is enabled. Click to stop generating proof-of-stake blocks.") : tr("Turn proof-of-stake block generation on or off."));
+
+    QString status;
+    if (wallet.privateKeysDisabled()) {
+        status = tr("This wallet has no private keys, so it cannot stake.");
+    } else if (!possible) {
+        status = tr("Staking is disabled for this node, for example by the -staking=0 startup option.");
+    } else if (m_staking_refused) {
+        status = tr("Staking did not start. The wallet needs a key first.");
+    } else if (!enabled) {
+        status = tr("Staking is disabled. Enable it to start earning rewards.");
+    } else if (estimate) {
+        status = tr("Staking is active. Your wallet is looking for a proof-of-stake block.");
+    } else if (wallet.isLocked()) {
+        status = tr("Staking is enabled but the wallet is locked. Unlock it to start staking.");
+    } else if (walletModel->node().getNodeCount(ConnectionDirection::Both) == 0) {
+        status = tr("Staking is enabled and waiting for peers.");
+    } else if (walletModel->node().isInitialBlockDownload()) {
+        status = tr("Staking is enabled and waiting for the synchronization to finish.");
+    } else if (!weight) {
+        status = tr("Staking is enabled, but there are no mature coins available.");
+    } else {
+        status = tr("Staking is enabled and waiting for the next search round.");
+    }
+    ui->stakingStatusLabel->setText(status);
+
+    // The weight tells about the balance
+    QString detail;
+    if (possible && !m_privacy) {
+        const auto coins = [](uint64_t amount) { return QString::number(static_cast<double>(amount) / COIN, 'f', 2); };
+        detail = tr("Your weight: %1").arg(coins(weight));
+        if (estimate) {
+            detail += " | " + tr("Network weight: %1").arg(coins(estimate->network_weight));
+            detail += " | " + tr("Expected reward: ~%1").arg(GUIUtil::formatNiceTimeOffset(estimate->seconds));
+        }
+    }
+    ui->stakingDetailLabel->setText(detail);
+    ui->stakingDetailLabel->setVisible(!detail.isEmpty());
 }
 
 void OverviewPage::setMonospacedFont(const QFont& f)
 {
-    ui->labelBalance->setFont(f);
+    // The available balance keeps the font of the headings
     ui->labelUnconfirmed->setFont(f);
     ui->labelImmature->setFont(f);
     ui->labelStake->setFont(f);

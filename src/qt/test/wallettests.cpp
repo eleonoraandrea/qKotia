@@ -43,6 +43,7 @@
 #include <QLabel>
 #include <QObject>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -337,26 +338,23 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
     for (QWidget* widget : QApplication::topLevelWidgets()) {
         if (widget->inherits("ReceiveRequestDialog")) {
             ReceiveRequestDialog* receiveRequestDialog = qobject_cast<ReceiveRequestDialog*>(widget);
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("payment_header")->text(), QString("Payment information"));
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("uri_tag")->text(), QString("URI:"));
-            QString uri = receiveRequestDialog->QObject::findChild<QLabel*>("uri_content")->text();
-            QCOMPARE(uri.count("kotia:"), 2);
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("address_tag")->text(), QString("Address:"));
+            QTextEdit* info = receiveRequestDialog->QObject::findChild<QTextEdit*>("outUri");
+            // Every cell of the table is a line of the text
+            const QStringList lines{info->toPlainText().split('\n')};
+            const auto entry = [&lines](const QString& name) { return lines.contains(name) ? lines.value(lines.indexOf(name) + 1) : QString{}; };
+
             QVERIFY(address.isEmpty());
-            address = receiveRequestDialog->QObject::findChild<QLabel*>("address_content")->text();
+            address = entry("Address");
             QVERIFY(!address.isEmpty());
 
-            QCOMPARE(uri.count("amount=0.00000001"), 2);
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("amount_tag")->text(), QString("Amount:"));
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("amount_content")->text(), QString::fromStdString("0.00000001 " + CURRENCY_UNIT));
-
-            QCOMPARE(uri.count("label=TEST_LABEL_1"), 2);
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("label_tag")->text(), QString("Label:"));
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("label_content")->text(), QString("TEST_LABEL_1"));
-
-            QCOMPARE(uri.count("message=TEST_MESSAGE_1"), 2);
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("message_tag")->text(), QString("Message:"));
-            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("message_content")->text(), QString("TEST_MESSAGE_1"));
+            const QString uri{"kotia:" + address + "?amount=0.00000001&label=TEST_LABEL_1&message=TEST_MESSAGE_1"};
+            QCOMPARE(entry("URI"), uri);
+            QCOMPARE(info->toHtml().count("href=\"" + uri.toHtmlEscaped() + "\""), 1);
+            QCOMPARE(entry("Amount"), QString::fromStdString("0.00000001 " + CURRENCY_UNIT));
+            QCOMPARE(entry("Label"), QString("TEST_LABEL_1"));
+            QCOMPARE(entry("Message"), QString("TEST_MESSAGE_1"));
+            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("dialogTitle")->text(), QString("Payment request ready"));
+            QCOMPARE(receiveRequestDialog->QObject::findChild<QLabel*>("requestBadge")->text(), QString("CLASSIC"));
         }
     }
 
@@ -491,6 +489,7 @@ void TestAddressTypes(interfaces::Node& node, bool words)
     std::unique_ptr<const PlatformStyle> platformStyle(PlatformStyle::instantiate("other"));
     MiniGUI mini_gui(node, platformStyle.get());
     mini_gui.initModelForWallet(node, wallet, platformStyle.get());
+    QScrollArea page; // as in the main window
     ReceiveCoinsDialog dialog(platformStyle.get());
     dialog.setModel(mini_gui.walletModel.get());
     QComboBox* types{dialog.findChild<QComboBox*>("addressType")};
@@ -505,13 +504,15 @@ void TestAddressTypes(interfaces::Node& node, bool words)
     QCOMPARE(hint->text(), QString{"Quantum Q, SegWit and Taproot addresses can be used from block 102 on. Before it, anyone could take the coins."});
     QVERIFY(!hint->isHidden());
     // All of its lines can be read, however small the window is
-    dialog.show();
+    page.setWidgetResizable(true);
+    page.setWidget(&dialog);
+    page.show();
     for (const int width : {0, 733, 1200, 733}) {
-        dialog.resize(width, 0);
+        page.resize(width, 0);
         qApp->processEvents();
         QVERIFY2(hint->height() >= hint->heightForWidth(hint->width()), qPrintable(QString("%1 of %2 pixels").arg(hint->height()).arg(hint->heightForWidth(hint->width()))));
     }
-    dialog.hide();
+    page.hide();
 
     WITH_LOCK(wallet->cs_wallet, wallet->SetLastBlockProcessed(101, tip));
     qApp->processEvents();

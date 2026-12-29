@@ -281,11 +281,14 @@ public:
     //! Set wallet unlock for staking only
     virtual void setWalletUnlockStakingOnly(bool unlock) = 0;
 
-    //! Set wallet enabled for staking
+    //! Start or stop staking with this wallet. Can take a while: a thread that stakes finishes its work first.
     virtual void setEnabledStaking(bool enabled) = 0;
 
     //! Get wallet enabled for staking
     virtual bool getEnabledStaking() = 0;
+
+    //! Set whether staking starts by itself once the wallet is loaded
+    virtual void setStakingOnLoad(bool enabled) = 0;
 
     //! Return whether is a legacy wallet
     virtual bool isLegacy() = 0;

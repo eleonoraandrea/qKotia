@@ -29,7 +29,8 @@ public:
 private Q_SLOTS:
     void on_btnCopyURI_clicked();
     void on_btnCopyAddress_clicked();
-    void updateDisplayUnit();
+    //! Writes down what the payer has to know
+    void updateInfo();
 
 private:
     Ui::ReceiveRequestDialog *ui;

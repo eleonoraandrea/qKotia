@@ -6,27 +6,57 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>798</width>
-    <height>318</height>
+    <width>596</width>
+    <height>342</height>
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Form</string>
+   <string>Wallet overview</string>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">QFrame#balanceCard {
+ background: qradialgradient(cx:0.86, cy:0.08, radius:1.15, fx:0.86, fy:0.08, stop:0 #208f86, stop:0.3 #105566, stop:0.66 #0a2c45, stop:1 #071b2d);
+ border: 1px solid #2d7e79; border-radius: 16px;
+}
+QFrame#balanceCard QLabel { color: #bfe0e4; background: transparent; }
+QFrame#balanceCard QLabel#labelBalance { color: white; font-family: 'Lato'; font-size: 21pt; font-weight: 900; }
+QFrame#balanceCard QLabel#balancesTitle { color: #e8fffb; font-family: 'Lato'; font-size: 12pt; font-weight: 800; }
+QFrame#balanceCard QLabel#labelTotal { color: #e7fffb; font-weight: 700; }
+QLabel#balancesTitle, QLabel#activityTitle, QLabel#stakingTitle { font-family: 'Lato'; font-size: 13pt; font-weight: 800; color: #f3faff; }
+QLabel#emptyActivity, QLabel#stakingStatusLabel, QLabel#stakingDetailLabel { color: #90acc4; }
+QLabel#quantumStatus { background: rgba(112,132,154,28); border: 1px solid #2a465b; border-radius: 13px; padding: 7px 13px; color: #a9c2d8; font-weight: 700; }
+QLabel#quantumStatus[quantumActive="true"] { background: rgba(43,192,168,36); border-color: #2f817a; color: #a8fff0; }
+QPushButton#syncWarning { background: rgba(255,180,84,26); border-color: #806236; color: #ffd08a; }
+QPushButton#syncWarning:hover { background: rgba(255,180,84,46); border-color: #b0874b; }
+QPushButton#syncWarning:focus, QPushButton#historyButton:focus, QPushButton#stakingButton:focus { border-color: #7ce8ff; }
+QFrame#balanceCard QPushButton#receiveButton { background: rgba(255,255,255,26); border-color: rgba(164,246,232,80); color: #eafffb; }
+QFrame#balanceCard QPushButton#receiveButton:hover { background: rgba(255,255,255,46); border-color: #9af1e2; }
+QFrame#balanceCard QPushButton#receiveButton:focus, QFrame#balanceCard QPushButton#sendButton:focus { border-color: #c4fff5; }
+QFrame#stakingCard { background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #102738, stop:1 #0a1a2a); border: 1px solid #214a50; border-radius: 16px; }
+QPushButton#stakingButton:checked { background: #2c625c; border-color: #4bb0a2; color: #e5fffb; }
+QPushButton#historyButton { background: #0f2639; border-color: #2a4c65; color: #bfe3ee; }
+QPushButton#historyButton:disabled { background: #0d1e2e; border-color: #1c354a; color: #5d7a92; }
+QListView#listTransactions { background: transparent; border: none; }</string>
   </property>
   <layout class="QVBoxLayout" name="topLayout">
+   <property name="spacing"><number>16</number></property>
+   <property name="leftMargin"><number>22</number></property>
+   <property name="topMargin"><number>20</number></property>
+   <property name="rightMargin"><number>22</number></property>
+   <property name="bottomMargin"><number>20</number></property>
    <item>
     <widget class="QLabel" name="labelAlerts">
      <property name="visible">
       <bool>false</bool>
      </property>
      <property name="styleSheet">
-      <string notr="true">QLabel { background-color: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0, stop:0 #F0D0A0, stop:1 #F8D488); color:#000000; }</string>
+       <string notr="true">QLabel { background: #3a2b15; color: #ffd79a; border: 1px solid #7c5b2a; border-radius: 9px; padding: 6px; }</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
      </property>
      <property name="margin">
-      <number>3</number>
+       <number>9</number>
      </property>
      <property name="textInteractionFlags">
       <set>Qt::TextSelectableByMouse</set>
@@ -34,77 +64,49 @@
     </widget>
    </item>
    <item>
-    <layout class="QHBoxLayout" name="horizontalLayout" stretch="1,1">
+    <layout class="QHBoxLayout" name="overviewHeader">
+      <item>
+       <widget class="QLabel" name="overviewTitle">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Expanding" vsizetype="Preferred"><horstretch>1</horstretch><verstretch>0</verstretch></sizepolicy>
+        </property>
+        <property name="walletHeading" stdset="0"><bool>true</bool></property>
+        <property name="text"><string>Wallet overview</string></property>
+       </widget>
+      </item>
+      <item alignment="Qt::AlignRight">
+       <widget class="QLabel" name="quantumStatus">
+        <property name="text"><string>Quantum Q inactive</string></property>
+       </widget>
+      </item>
+     <item alignment="Qt::AlignRight">
+      <widget class="QPushButton" name="syncWarning">
+       <property name="text"><string>Wallet not synced</string></property>
+       <property name="toolTip"><string>Balances and transactions may be out of date. Show synchronization details.</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+     <layout class="QHBoxLayout" name="horizontalLayout" stretch="6,5">
+      <property name="spacing"><number>16</number></property>
      <item>
       <layout class="QVBoxLayout" name="verticalLayout_2">
        <item>
-        <widget class="QFrame" name="frame">
-         <property name="frameShape">
-          <enum>QFrame::StyledPanel</enum>
-         </property>
-         <property name="frameShadow">
-          <enum>QFrame::Raised</enum>
-         </property>
-         <layout class="QVBoxLayout" name="verticalLayout_4">
-          <item>
-           <layout class="QHBoxLayout" name="horizontalLayout_4">
-            <item>
-             <widget class="QLabel" name="label_5">
-              <property name="font">
-               <font>
-                <weight>75</weight>
-                <bold>true</bold>
-               </font>
-              </property>
-              <property name="text">
-               <string>Balances</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QPushButton" name="labelWalletStatus">
-              <property name="enabled">
-               <bool>true</bool>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>45</width>
-                <height>16777215</height>
-               </size>
-              </property>
-              <property name="toolTip">
-               <string>The displayed information may be out of date. Your wallet automatically synchronizes with the Kotia network after a connection is established, but this process has not completed yet.</string>
-              </property>
-              <property name="text">
-               <string/>
-              </property>
-              <property name="icon">
-               <iconset resource="../bitcoin.qrc">
-                <normaloff>:/icons/warning</normaloff>
-                <disabledoff>:/icons/warning</disabledoff>:/icons/warning</iconset>
-              </property>
-              <property name="iconSize">
-               <size>
-                <width>24</width>
-                <height>24</height>
-               </size>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="horizontalSpacer_3">
-              <property name="orientation">
-               <enum>Qt::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
-           </layout>
+         <widget class="QFrame" name="balanceCard">
+          <property name="frameShape">
+           <enum>QFrame::NoFrame</enum>
+          </property>
+          <layout class="QVBoxLayout" name="balanceLayout">
+           <property name="spacing"><number>16</number></property>
+            <property name="leftMargin"><number>20</number></property>
+            <property name="topMargin"><number>20</number></property>
+            <property name="rightMargin"><number>20</number></property>
+            <property name="bottomMargin"><number>20</number></property>
+           <item>
+            <widget class="QLabel" name="balancesTitle">
+              <property name="text"><string>Your balance</string></property>
+            </widget>
           </item>
           <item>
            <layout class="QGridLayout" name="gridLayout">
@@ -113,6 +115,12 @@
             </property>
             <item row="2" column="2">
              <widget class="QLabel" name="labelWatchPending">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -132,6 +140,12 @@
             </item>
             <item row="2" column="1">
              <widget class="QLabel" name="labelUnconfirmed">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -151,6 +165,12 @@
             </item>
             <item row="3" column="2">
              <widget class="QLabel" name="labelWatchImmature">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -197,12 +217,18 @@
             <item row="6" column="0">
              <widget class="QLabel" name="labelTotalText">
               <property name="text">
-               <string>Total:</string>
+               <string>Total</string>
               </property>
              </widget>
             </item>
             <item row="3" column="1">
              <widget class="QLabel" name="labelImmature">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -220,28 +246,21 @@
               </property>
              </widget>
             </item>
-            <item row="2" column="3">
-             <spacer name="horizontalSpacer_2">
-              <property name="orientation">
-               <enum>Qt::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
             <item row="3" column="0">
              <widget class="QLabel" name="labelImmatureText">
               <property name="text">
-               <string>Immature:</string>
+               <string>Immature</string>
               </property>
              </widget>
             </item>
             <item row="6" column="1">
              <widget class="QLabel" name="labelTotal">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -249,7 +268,7 @@
                <string>Your current total balance</string>
               </property>
               <property name="text">
-               <string notr="true">100 000 000.00000000 KOT</string>
+               <string notr="true">0.00000000 KOT</string>
               </property>
               <property name="alignment">
                <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
@@ -261,6 +280,12 @@
             </item>
             <item row="6" column="2">
              <widget class="QLabel" name="labelWatchTotal">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -268,7 +293,7 @@
                <string>Current total balance in watch-only addresses</string>
               </property>
               <property name="text">
-               <string notr="true">100 000 000.00000000 KOT</string>
+               <string notr="true">0.00000000 KOT</string>
               </property>
               <property name="alignment">
                <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
@@ -281,7 +306,7 @@
             <item row="0" column="2">
              <widget class="QLabel" name="labelWatchonly">
               <property name="text">
-               <string>Watch-only:</string>
+               <string>Watch-only</string>
               </property>
               <property name="alignment">
                <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
@@ -291,12 +316,18 @@
             <item row="1" column="0">
              <widget class="QLabel" name="labelBalanceText">
               <property name="text">
-               <string>Available:</string>
+                <string>Available</string>
               </property>
              </widget>
             </item>
             <item row="1" column="1">
              <widget class="QLabel" name="labelBalance">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -304,7 +335,7 @@
                <string>Your current spendable balance</string>
               </property>
               <property name="text">
-               <string notr="true">100 000 000.00000000 KOT</string>
+               <string notr="true">0.00000000 KOT</string>
               </property>
               <property name="alignment">
                <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
@@ -316,6 +347,12 @@
             </item>
             <item row="1" column="2">
              <widget class="QLabel" name="labelWatchAvailable">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -323,7 +360,7 @@
                <string>Your current balance in watch-only addresses</string>
               </property>
               <property name="text">
-               <string notr="true">100 000 000.00000000 KOT</string>
+               <string notr="true">0.00000000 KOT</string>
               </property>
               <property name="alignment">
                <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
@@ -336,14 +373,14 @@
             <item row="2" column="0">
              <widget class="QLabel" name="labelPendingText">
               <property name="text">
-               <string>Pending:</string>
+                <string>Pending</string>
               </property>
              </widget>
             </item>
             <item row="0" column="1">
              <widget class="QLabel" name="labelSpendable">
               <property name="text">
-               <string>Spendable:</string>
+               <string>Spendable</string>
               </property>
               <property name="alignment">
                <set>Qt::AlignRight|Qt::AlignTrailing|Qt::AlignVCenter</set>
@@ -353,12 +390,18 @@
             <item row="4" column="0">
              <widget class="QLabel" name="labelStakeText">
               <property name="text">
-               <string>Stake:</string>
+               <string>Stake</string>
               </property>
              </widget>
             </item>
             <item row="4" column="1">
              <widget class="QLabel" name="labelStake">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -378,6 +421,12 @@
             </item>
             <item row="4" column="2">
              <widget class="QLabel" name="labelWatchStake">
+              <property name="font">
+               <font>
+                <weight>75</weight>
+                <bold>true</bold>
+               </font>
+              </property>
               <property name="cursor">
                <cursorShape>IBeamCursor</cursorShape>
               </property>
@@ -395,36 +444,65 @@
               </property>
              </widget>
             </item>
-            <item row="2" column="3">
-             <spacer name="horizontalSpacer_21">
-              <property name="orientation">
-               <enum>Qt::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
+            </layout>
+           </item>
+           <item>
+            <layout class="QHBoxLayout" name="paymentActions">
+             <item>
+              <widget class="QPushButton" name="sendButton">
+               <property name="text"><string>Send</string></property>
+              </widget>
+             </item>
+             <item>
+              <widget class="QPushButton" name="receiveButton">
+               <property name="text"><string>Receive</string></property>
+              </widget>
+             </item>
+            </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+         <widget class="QFrame" name="stakingCard">
+          <property name="walletPanel" stdset="0"><bool>true</bool></property>
+         <property name="frameShape">
+          <enum>QFrame::NoFrame</enum>
+         </property>
+          <layout class="QVBoxLayout" name="stakingLayout">
+          <property name="spacing"><number>12</number></property>
+          <property name="leftMargin"><number>18</number></property>
+          <property name="topMargin"><number>12</number></property>
+          <property name="rightMargin"><number>18</number></property>
+          <property name="bottomMargin"><number>12</number></property>
+          <item>
+           <layout class="QVBoxLayout" name="stakingTextLayout">
+            <property name="spacing"><number>2</number></property>
+            <item>
+             <widget class="QLabel" name="stakingTitle">
+              <property name="text"><string>Staking</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="stakingStatusLabel">
+              <property name="text"><string>Staking is off.</string></property>
+              <property name="wordWrap"><bool>true</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="stakingDetailLabel">
+              <property name="text"><string notr="true"> </string></property>
+              <property name="wordWrap"><bool>true</bool></property>
+             </widget>
             </item>
            </layout>
           </item>
-          <item>
-           <spacer name="verticalSpacer_3">
-            <property name="orientation">
-             <enum>Qt::Vertical</enum>
-            </property>
-            <property name="sizeType">
-             <enum>QSizePolicy::Fixed</enum>
-            </property>
-            <property name="sizeHint" stdset="0">
-             <size>
-              <width>20</width>
-              <height>25</height>
-             </size>
-            </property>
-           </spacer>
+           <item alignment="Qt::AlignLeft">
+           <widget class="QPushButton" name="stakingButton">
+            <property name="text"><string>Enable staking</string></property>
+            <property name="checkable"><bool>true</bool></property>
+            <property name="toolTip"><string>Turn proof-of-stake block generation on or off.</string></property>
+           </widget>
           </item>
          </layout>
         </widget>
@@ -437,7 +515,7 @@
          <property name="sizeHint" stdset="0">
           <size>
            <width>20</width>
-           <height>40</height>
+           <height>0</height>
           </size>
          </property>
         </spacer>
@@ -447,99 +525,50 @@
      <item>
       <layout class="QVBoxLayout" name="verticalLayout_3">
        <item>
-        <widget class="QFrame" name="frame_2">
-         <property name="frameShape">
-          <enum>QFrame::StyledPanel</enum>
-         </property>
-         <property name="frameShadow">
-          <enum>QFrame::Raised</enum>
-         </property>
-         <layout class="QVBoxLayout" name="verticalLayout">
-          <item>
-           <layout class="QHBoxLayout" name="horizontalLayout_2">
-            <item>
-             <widget class="QLabel" name="label_4">
-              <property name="font">
-               <font>
-                <weight>75</weight>
-                <bold>true</bold>
-               </font>
-              </property>
-              <property name="text">
-               <string>Recent transactions</string>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QPushButton" name="labelTransactionsStatus">
-              <property name="enabled">
-               <bool>true</bool>
-              </property>
-              <property name="maximumSize">
-               <size>
-                <width>45</width>
-                <height>16777215</height>
-               </size>
-              </property>
-              <property name="toolTip">
-               <string>The displayed information may be out of date. Your wallet automatically synchronizes with the Kotia network after a connection is established, but this process has not completed yet.</string>
-              </property>
-              <property name="text">
-               <string/>
-              </property>
-              <property name="icon">
-               <iconset resource="../bitcoin.qrc">
-                <normaloff>:/icons/warning</normaloff>
-                <disabledoff>:/icons/warning</disabledoff>:/icons/warning</iconset>
-              </property>
-              <property name="iconSize">
-               <size>
-                <width>24</width>
-                <height>24</height>
-               </size>
-              </property>
-             </widget>
-            </item>
-            <item>
-             <spacer name="horizontalSpacer">
-              <property name="orientation">
-               <enum>Qt::Horizontal</enum>
-              </property>
-              <property name="sizeHint" stdset="0">
-               <size>
-                <width>40</width>
-                <height>20</height>
-               </size>
-              </property>
-             </spacer>
-            </item>
-           </layout>
-          </item>
-          <item>
-           <widget class="TransactionOverviewWidget" name="listTransactions">
-            <property name="styleSheet">
-             <string notr="true">QListView { background: transparent; }</string>
-            </property>
+          <widget class="QFrame" name="activityCard">
+           <property name="walletPanel" stdset="0"><bool>true</bool></property>
+          <property name="frameShape">
+           <enum>QFrame::NoFrame</enum>
+          </property>
+          <layout class="QVBoxLayout" name="activityLayout">
+           <property name="spacing"><number>12</number></property>
+           <property name="leftMargin"><number>18</number></property>
+           <property name="topMargin"><number>16</number></property>
+           <property name="rightMargin"><number>18</number></property>
+           <property name="bottomMargin"><number>16</number></property>
+           <item>
+            <widget class="QLabel" name="activityTitle">
+             <property name="text"><string>Recent transactions</string></property>
+            </widget>
+           </item>
+           <item>
+             <widget class="QLabel" name="emptyActivity">
+              <property name="text"><string>No transactions yet. Payments you send or receive will appear here.</string></property>
+             <property name="wordWrap"><bool>true</bool></property>
+            </widget>
+           </item>
+           <item>
+            <widget class="TransactionOverviewWidget" name="listTransactions">
+             <property name="accessibleName"><string>Recent transactions</string></property>
             <property name="frameShape">
              <enum>QFrame::NoFrame</enum>
             </property>
-            <property name="verticalScrollBarPolicy">
-             <enum>Qt::ScrollBarAlwaysOff</enum>
+             <property name="verticalScrollBarPolicy">
+              <enum>Qt::ScrollBarAsNeeded</enum>
             </property>
             <property name="horizontalScrollBarPolicy">
              <enum>Qt::ScrollBarAlwaysOff</enum>
             </property>
-            <property name="sizeAdjustPolicy">
-             <enum>QAbstractScrollArea::AdjustToContents</enum>
+             <property name="selectionMode">
+              <enum>QAbstractItemView::SingleSelection</enum>
             </property>
-            <property name="selectionMode">
-             <enum>QAbstractItemView::NoSelection</enum>
-            </property>
-            <property name="uniformItemSizes">
-             <bool>true</bool>
-            </property>
-           </widget>
-          </item>
+            </widget>
+           </item>
+           <item alignment="Qt::AlignLeft">
+            <widget class="QPushButton" name="historyButton">
+             <property name="text"><string>Open transaction history</string></property>
+            </widget>
+           </item>
          </layout>
         </widget>
        </item>
@@ -551,7 +580,7 @@
          <property name="sizeHint" stdset="0">
           <size>
            <width>20</width>
-           <height>40</height>
+           <height>0</height>
           </size>
          </property>
         </spacer>

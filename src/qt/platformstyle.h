@@ -36,6 +36,12 @@ public:
     /** Colorize an icon (given object) with the text color */
     QIcon TextColorIcon(const QIcon& icon) const;
 
+    /** Icon of a page in the navigation: the button of the open page is as bright as the other icons, so its own is dark */
+    QIcon PageIcon(const QString& filename) const;
+
+    /** Icon of the bright button for the main action of a page */
+    QIcon ActionIcon(const QString& filename) const;
+
 private:
     PlatformStyle(const QString &name, bool imagesOnButtons, bool colorizeIcons, bool useExtraSpacing);
 

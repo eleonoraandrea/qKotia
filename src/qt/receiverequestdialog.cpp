@@ -5,6 +5,10 @@
 #include <qt/receiverequestdialog.h>
 #include <qt/forms/ui_receiverequestdialog.h>
 
+#include <addresstype.h>
+#include <key_io.h>
+#include <outputtype.h>
+
 #include <qt/bitcoinunits.h>
 #include <qt/guiutil.h>
 #include <qt/optionsmodel.h>
@@ -12,7 +16,12 @@
 #include <qt/walletmodel.h>
 
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QIcon>
+#include <QPushButton>
 #include <QString>
+
+#include <variant>
 
 #include <config/bitcoin-config.h> // IWYU pragma: keep
 
@@ -21,6 +30,11 @@ ReceiveRequestDialog::ReceiveRequestDialog(QWidget* parent)
       ui(new Ui::ReceiveRequestDialog)
 {
     ui->setupUi(this);
+
+    QPushButton* close_button{ui->buttonBox->button(QDialogButtonBox::Close)};
+    close_button->setIcon(QIcon());
+    close_button->setAutoDefault(false);
+
     GUIUtil::handleCloseWindowShortcut(this);
 }
 
@@ -34,7 +48,7 @@ void ReceiveRequestDialog::setModel(WalletModel *_model)
     this->model = _model;
 
     if (_model)
-        connect(_model->getOptionsModel(), &OptionsModel::displayUnitChanged, this, &ReceiveRequestDialog::updateDisplayUnit);
+        connect(_model->getOptionsModel(), &OptionsModel::displayUnitChanged, this, &ReceiveRequestDialog::updateInfo);
 
     // update the display unit if necessary
     update();
@@ -43,49 +57,36 @@ void ReceiveRequestDialog::setModel(WalletModel *_model)
 void ReceiveRequestDialog::setInfo(const SendCoinsRecipient &_info)
 {
     this->info = _info;
-    setWindowTitle(tr("Request payment to %1").arg(info.label.isEmpty() ? info.address : info.label));
-    QString uri = GUIUtil::formatBitcoinURI(info);
+
+    const CTxDestination destination{DecodeDestination(info.address.toStdString())};
+    const auto type{OutputTypeFromDestination(destination)};
+    const bool quantum{type && IsPQOutputType(*type)};
+    QString kind{tr("CLASSIC")};
+    if (quantum) {
+        kind = tr("QUANTUM Q");
+    } else if (type == OutputType::BECH32 || std::holds_alternative<ScriptHash>(destination)) {
+        kind = tr("SEGWIT");
+    } else if (type == OutputType::BECH32M) {
+        kind = tr("TAPROOT");
+    }
+    setWindowTitle(quantum ? tr("Quantum Q address") : tr("Request payment to %1").arg(info.label.isEmpty() ? info.address : info.label));
+    ui->dialogTitle->setText(quantum ? tr("Quantum address ready") : tr("Payment request ready"));
+    ui->dialogSubtitle->setText(quantum ? tr("Share this Q address or QR code. Payments are protected by ML-DSA-44.") : tr("Share this payment request or QR code with the payer."));
+    ui->requestBadge->setText(kind);
+    GUIUtil::SetStyleProperty(ui->requestBadge, "quantumRequest", quantum);
 
 #ifdef USE_QRCODE
-    if (ui->qr_code->setQR(uri, info.address)) {
+    if (ui->qr_code->setQR(GUIUtil::formatBitcoinURI(info), info.address)) {
         connect(ui->btnSaveAs, &QPushButton::clicked, ui->qr_code, &QRImageWidget::saveImage);
     } else {
         ui->btnSaveAs->setEnabled(false);
     }
 #else
     ui->btnSaveAs->hide();
-    ui->qr_code->hide();
+    ui->qrCard->hide();
 #endif
 
-    ui->uri_content->setText("<a href=\"" + uri + "\">" + GUIUtil::HtmlEscape(uri) + "</a>");
-    ui->address_content->setText(info.address);
-
-    if (!info.amount) {
-        ui->amount_tag->hide();
-        ui->amount_content->hide();
-    } // Amount is set in updateDisplayUnit() slot.
-    updateDisplayUnit();
-
-    if (!info.label.isEmpty()) {
-        ui->label_content->setText(info.label);
-    } else {
-        ui->label_tag->hide();
-        ui->label_content->hide();
-    }
-
-    if (!info.message.isEmpty()) {
-        ui->message_content->setText(info.message);
-    } else {
-        ui->message_tag->hide();
-        ui->message_content->hide();
-    }
-
-    if (!model->getWalletName().isEmpty()) {
-        ui->wallet_content->setText(model->getWalletName());
-    } else {
-        ui->wallet_tag->hide();
-        ui->wallet_content->hide();
-    }
+    updateInfo();
 
     ui->btnVerify->setVisible(model->wallet().hasExternalSigner());
 
@@ -94,10 +95,23 @@ void ReceiveRequestDialog::setInfo(const SendCoinsRecipient &_info)
     });
 }
 
-void ReceiveRequestDialog::updateDisplayUnit()
+void ReceiveRequestDialog::updateInfo()
 {
     if (!model) return;
-    ui->amount_content->setText(BitcoinUnits::formatWithUnit(model->getOptionsModel()->getDisplayUnit(), info.amount));
+
+    const QString uri{GUIUtil::HtmlEscape(GUIUtil::formatBitcoinURI(info))};
+    const QString fixed_pitch{QString("font-family:'%1'; font-size:9pt;").arg(GUIUtil::fixedPitchFont().family())};
+    QString rows;
+    const auto add_row = [&rows](const QString& name, const QString& value) {
+        rows += QString("<tr><td style=\"color:#8faec4; padding-right:12px;\"><b>%1</b></td><td style=\"color:#eef7ff;\">%2</td></tr>").arg(name, value);
+    };
+    add_row(tr("Address"), QString("<span style=\"%1\">%2</span>").arg(fixed_pitch, GUIUtil::HtmlEscape(info.address)));
+    add_row(tr("URI"), QString("<a href=\"%2\" style=\"%1 color:#8ef9e7;\">%2</a>").arg(fixed_pitch, uri));
+    if (info.amount) add_row(tr("Amount"), BitcoinUnits::formatWithUnit(model->getOptionsModel()->getDisplayUnit(), info.amount));
+    if (!info.label.isEmpty()) add_row(tr("Label"), GUIUtil::HtmlEscape(info.label));
+    if (!info.message.isEmpty()) add_row(tr("Message"), GUIUtil::HtmlEscape(info.message));
+    if (!model->getWalletName().isEmpty()) add_row(tr("Wallet"), GUIUtil::HtmlEscape(model->getWalletName()));
+    ui->outUri->setHtml("<table cellspacing=\"0\" cellpadding=\"4\">" + rows + "</table>");
 }
 
 void ReceiveRequestDialog::on_btnCopyURI_clicked()

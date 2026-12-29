@@ -8,7 +8,6 @@
 #include <qt/guiconstants.h>
 #include <qt/guiutil.h>
 #include <qt/walletmodel.h>
-#include <node/miner.h>
 
 #include <support/allocators/secure.h>
 
@@ -187,11 +186,8 @@ void AskPassphraseDialog::accept()
                 }
             } else {
                 model->setWalletUnlockStakingOnly(ui->stakingCheckBox->isChecked());
-                if (UnlockStaking == mode) {
-                    // Start the staking if enabled on the machine
-                    bool staking = node::CanStake();
-                    model->wallet().setEnabledStaking(staking);
-                }
+                // Without the tick, staking stays as the user left it
+                if (UnlockStaking == mode && ui->stakingCheckBox->isChecked()) model->setStakingEnabled(true);
                 if (m_passphrase_out) {
                     m_passphrase_out->assign(oldpass);
                 }

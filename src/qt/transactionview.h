@@ -21,6 +21,7 @@ QT_BEGIN_NAMESPACE
 class QComboBox;
 class QDateTimeEdit;
 class QFrame;
+class QLabel;
 class QLineEdit;
 class QMenu;
 class QModelIndex;
@@ -53,11 +54,11 @@ public:
     };
 
     enum ColumnWidths {
-        STATUS_COLUMN_WIDTH = 30,
-        WATCHONLY_COLUMN_WIDTH = 23,
-        DATE_COLUMN_WIDTH = 120,
-        TYPE_COLUMN_WIDTH = 113,
-        AMOUNT_MINIMUM_COLUMN_WIDTH = 120,
+        STATUS_COLUMN_WIDTH = 32,
+        WATCHONLY_COLUMN_WIDTH = 32,
+        DATE_COLUMN_WIDTH = 150,
+        TYPE_COLUMN_WIDTH = 124,
+        AMOUNT_MINIMUM_COLUMN_WIDTH = 180,
         MINIMUM_COLUMN_WIDTH = 23
     };
 
@@ -74,6 +75,7 @@ private:
     QComboBox *watchOnlyWidget;
     QLineEdit *search_widget;
     QLineEdit *amountWidget;
+    QLabel* m_count_label;
 
     QMenu *contextMenu;
 
@@ -105,6 +107,9 @@ private Q_SLOTS:
     void copyTxPlainText();
     void openThirdPartyTxUrl(QString url);
     void updateWatchOnlyColumn(bool fHaveWatchOnly);
+    void clearFilters();
+    //! Says how many transactions there are, and how many of them the filters show
+    void updateCount();
     void abandonTx();
 
 Q_SIGNALS:

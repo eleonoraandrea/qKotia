@@ -28,6 +28,7 @@
 #include <QSettings>
 #include <QTextDocument>
 
+#include <initializer_list>
 #include <string>
 
 ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWidget *parent) :
@@ -44,7 +45,7 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWid
         ui->removeRequestButton->setIcon(QIcon());
     } else {
         ui->clearButton->setIcon(_platformStyle->SingleColorIcon(":/icons/remove"));
-        ui->receiveButton->setIcon(_platformStyle->SingleColorIcon(":/icons/receiving_addresses"));
+        ui->receiveButton->setIcon(_platformStyle->ActionIcon(":/icons/receiving_addresses"));
         ui->showRequestButton->setIcon(_platformStyle->SingleColorIcon(":/icons/eye"));
         ui->removeRequestButton->setIcon(_platformStyle->SingleColorIcon(":/icons/remove"));
     }
@@ -65,15 +66,6 @@ ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWid
     tableView->setAlternatingRowColors(true);
     tableView->setSelectionBehavior(QAbstractItemView::SelectRows);
     tableView->setSelectionMode(QAbstractItemView::ContiguousSelection);
-
-    QSettings settings;
-    if (!tableView->horizontalHeader()->restoreState(settings.value("RecentRequestsViewHeaderState").toByteArray())) {
-        tableView->setColumnWidth(RecentRequestsTableModel::Date, DATE_COLUMN_WIDTH);
-        tableView->setColumnWidth(RecentRequestsTableModel::Label, LABEL_COLUMN_WIDTH);
-        tableView->setColumnWidth(RecentRequestsTableModel::Amount, AMOUNT_MINIMUM_COLUMN_WIDTH);
-        tableView->horizontalHeader()->setMinimumSectionSize(MINIMUM_COLUMN_WIDTH);
-        tableView->horizontalHeader()->setStretchLastSection(true);
-    }
 }
 
 void ReceiveCoinsDialog::setModel(WalletModel *_model)
@@ -88,7 +80,22 @@ void ReceiveCoinsDialog::setModel(WalletModel *_model)
 
         QTableView* tableView = ui->recentRequestsView;
         tableView->setModel(_model->getRecentRequestsTableModel());
+
+        // There are no columns before the table has its model
+        QHeaderView* header{tableView->horizontalHeader()};
+        QSettings settings;
+        if (!header->restoreState(settings.value("RecentRequestsViewHeaderState").toByteArray())) {
+            tableView->setColumnWidth(RecentRequestsTableModel::Date, DATE_COLUMN_WIDTH);
+            tableView->setColumnWidth(RecentRequestsTableModel::Label, LABEL_COLUMN_WIDTH);
+            tableView->setColumnWidth(RecentRequestsTableModel::Amount, AMOUNT_MINIMUM_COLUMN_WIDTH);
+            header->setMinimumSectionSize(MINIMUM_COLUMN_WIDTH);
+        }
+        // The message takes the room that the other columns leave
+        header->setStretchLastSection(false);
+        header->setSectionResizeMode(RecentRequestsTableModel::Message, QHeaderView::Stretch);
         tableView->sortByColumn(RecentRequestsTableModel::Date, Qt::DescendingOrder);
+        // At the end of the program the wallets are deleted before their pages
+        connect(_model, &QObject::destroyed, this, &ReceiveCoinsDialog::saveColumnWidths);
 
         connect(tableView->selectionModel(),
             &QItemSelectionModel::selectionChanged, this,
@@ -155,35 +162,30 @@ void ReceiveCoinsDialog::updateAddressTypesHint()
     }
     ui->addressTypesHint->setText(reason);
     ui->addressTypesHint->setVisible(!reason.isEmpty());
-    fitAddressTypesHint();
-}
 
-void ReceiveCoinsDialog::fitAddressTypesHint()
-{
-    // For the smallest size of the window, a text that is wrapped counts as one line. The others could be cut off.
-    QLabel* hint{ui->addressTypesHint};
-    hint->setMinimumHeight(0); // heightForWidth() never returns less than this
-    // Nothing has its width before it is shown. The field for the label is as wide as the hint.
-    if (isVisible() && !hint->text().isEmpty()) hint->setMinimumHeight(hint->heightForWidth(ui->reqLabel->width()));
-}
-
-void ReceiveCoinsDialog::resizeEvent(QResizeEvent* event)
-{
-    QDialog::resizeEvent(event);
-    fitAddressTypesHint();
-}
-
-void ReceiveCoinsDialog::showEvent(QShowEvent* event)
-{
-    QDialog::showEvent(event);
-    fitAddressTypesHint();
+    const bool active{model->wallet().canGetAddressType(OutputType::PQ_LEGACY)};
+    ui->pqStatusTitle->setText(active ? tr("Quantum Q active") : tr("Quantum Q inactive"));
+    ui->pqStatus->setText(!active ? tr("This wallet cannot create Q addresses.") : tr("Choose Quantum Q in the list to get an address protected by post-quantum signatures.") + " " + (model->wallet().hasMnemonic() ? tr("Your words restore it.") : tr("Back up the wallet file after creating it.")));
+    // Before the start, the reason says all there is to say
+    ui->pqStatus->setVisible(active || reason.isEmpty());
+    for (QWidget* widget : std::initializer_list<QWidget*>{ui->quantumCard, ui->quantumGlyph, ui->pqStatusTitle, ui->pqBadge, ui->pqStatus, ui->addressTypesHint}) {
+        GUIUtil::SetStyleProperty(widget, "quantumActive", active);
+    }
 }
 
 ReceiveCoinsDialog::~ReceiveCoinsDialog()
 {
-    QSettings settings;
-    settings.setValue("RecentRequestsViewHeaderState", ui->recentRequestsView->horizontalHeader()->saveState());
+    saveColumnWidths();
     delete ui;
+}
+
+void ReceiveCoinsDialog::saveColumnWidths()
+{
+    // The columns are gone once the model of the table is deleted
+    const QHeaderView* header{ui->recentRequestsView->horizontalHeader()};
+    if (header->count() == 0) return;
+    QSettings settings;
+    settings.setValue("RecentRequestsViewHeaderState", header->saveState());
 }
 
 void ReceiveCoinsDialog::clear()

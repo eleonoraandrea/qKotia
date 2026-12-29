@@ -10,77 +10,31 @@
 #include <chainparams.h>
 #include <qt/guiutil.h>
 
-#include <QEasingCurve>
-#include <QPropertyAnimation>
-#include <QResizeEvent>
+#include <algorithm>
+
+//! The progress bar counts in steps of a hundredth of a percent
+static constexpr int PROGRESS_STEPS{10000};
 
 ModalOverlay::ModalOverlay(bool enable_wallet, QWidget* parent)
-    : QWidget(parent),
+    : QDialog(parent, GUIUtil::dialog_flags),
       ui(new Ui::ModalOverlay),
       bestHeaderDate(QDateTime())
 {
     ui->setupUi(this);
-    connect(ui->closeButton, &QPushButton::clicked, this, &ModalOverlay::closeClicked);
-    if (parent) {
-        parent->installEventFilter(this);
-        raise();
-    }
-    ui->closeButton->installEventFilter(this);
-
-    blockProcessTime.clear();
-    setVisible(false);
+    connect(ui->closeButton, &QPushButton::clicked, this, &QDialog::reject);
     if (!enable_wallet) {
-        ui->infoText->setVisible(false);
-        ui->infoTextStrong->setText(tr("%1 is currently syncing.  It will download headers and blocks from peers and validate them until reaching the tip of the block chain.").arg(PACKAGE_NAME));
+        ui->heading->setText(tr("Synchronization"));
+        ui->description->setText(tr("%1 is currently syncing.  It will download headers and blocks from peers and validate them until reaching the tip of the block chain.").arg(PACKAGE_NAME));
     }
+    ui->progressBar->setRange(0, PROGRESS_STEPS);
+    resize(470, sizeHint().height());
 
-    m_animation.setTargetObject(this);
-    m_animation.setPropertyName("pos");
-    m_animation.setDuration(300 /* ms */);
-    m_animation.setEasingCurve(QEasingCurve::OutQuad);
+    GUIUtil::handleCloseWindowShortcut(this);
 }
 
 ModalOverlay::~ModalOverlay()
 {
     delete ui;
-}
-
-bool ModalOverlay::eventFilter(QObject * obj, QEvent * ev) {
-    if (obj == parent()) {
-        if (ev->type() == QEvent::Resize) {
-            QResizeEvent * rev = static_cast<QResizeEvent*>(ev);
-            resize(rev->size());
-            if (!layerIsVisible)
-                setGeometry(0, height(), width(), height());
-
-            if (m_animation.endValue().toPoint().y() > 0) {
-                m_animation.setEndValue(QPoint(0, height()));
-            }
-        }
-        else if (ev->type() == QEvent::ChildAdded) {
-            raise();
-        }
-    }
-
-    if (obj == ui->closeButton && ev->type() == QEvent::FocusOut && layerIsVisible) {
-        ui->closeButton->setFocus(Qt::OtherFocusReason);
-    }
-
-    return QWidget::eventFilter(obj, ev);
-}
-
-//! Tracks parent widget changes
-bool ModalOverlay::event(QEvent* ev) {
-    if (ev->type() == QEvent::ParentAboutToChange) {
-        if (parent()) parent()->removeEventFilter(this);
-    }
-    else if (ev->type() == QEvent::ParentChange) {
-        if (parent()) {
-            parent()->installEventFilter(this);
-            raise();
-        }
-    }
-    return QWidget::event(ev);
 }
 
 void ModalOverlay::setKnownBestHeight(int count, const QDateTime& blockDate, bool presync)
@@ -128,7 +82,7 @@ void ModalOverlay::tipUpdate(int count, const QDateTime& blockDate, double nVeri
         if(remainingMSecs >= 0) {
             ui->expectedTimeLeft->setText(GUIUtil::formatNiceTimeOffset(remainingMSecs / 1000.0));
         } else {
-            ui->expectedTimeLeft->setText(QObject::tr("unknown"));
+            ui->expectedTimeLeft->setText(tr("Unknown…"));
         }
 
         static const int MAX_SAMPLES = 5000;
@@ -138,10 +92,11 @@ void ModalOverlay::tipUpdate(int count, const QDateTime& blockDate, double nVeri
     }
 
     // show the last block date
-    ui->newestBlockDate->setText(blockDate.toString());
+    ui->newestBlockDate->setText(GUIUtil::dateTimeStr(blockDate));
 
     // show the percentage done according to nVerificationProgress
     ui->percentageProgress->setText(QString::number(nVerificationProgress*100, 'f', 2)+"%");
+    ui->progressBar->setValue(nVerificationProgress > 0 ? std::min(nVerificationProgress, 1.0) * PROGRESS_STEPS : 0);
 
     if (!bestHeaderDate.isValid())
         // not syncing
@@ -169,38 +124,4 @@ void ModalOverlay::UpdateHeaderSyncLabel() {
 void ModalOverlay::UpdateHeaderPresyncLabel(int height, const QDateTime& blockDate) {
     int est_headers_left = blockDate.secsTo(QDateTime::currentDateTime()) / Params().GetConsensus().nTargetSpacing;
     ui->numberOfBlocksLeft->setText(tr("Unknown. Pre-syncing Headers (%1, %2%)…").arg(height).arg(QString::number(100.0 / (height + est_headers_left) * height, 'f', 1)));
-}
-
-void ModalOverlay::toggleVisibility()
-{
-    showHide(layerIsVisible, true);
-    if (!layerIsVisible)
-        userClosed = true;
-}
-
-void ModalOverlay::showHide(bool hide, bool userRequested)
-{
-    if ( (layerIsVisible && !hide) || (!layerIsVisible && hide) || (!hide && userClosed && !userRequested))
-        return;
-
-    Q_EMIT triggered(hide);
-
-    if (!isVisible() && !hide)
-        setVisible(true);
-
-    m_animation.setStartValue(QPoint(0, hide ? 0 : height()));
-    // The eventFilter() updates the endValue if it is required for QEvent::Resize.
-    m_animation.setEndValue(QPoint(0, hide ? height() : 0));
-    m_animation.start(QAbstractAnimation::KeepWhenStopped);
-    layerIsVisible = !hide;
-
-    if (layerIsVisible) {
-        ui->closeButton->setFocus(Qt::OtherFocusReason);
-    }
-}
-
-void ModalOverlay::closeClicked()
-{
-    showHide(true);
-    userClosed = true;
 }

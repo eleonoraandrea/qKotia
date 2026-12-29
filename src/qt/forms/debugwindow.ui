@@ -20,7 +20,7 @@
       <bool>false</bool>
      </property>
      <property name="styleSheet">
-      <string notr="true">QLabel { background-color: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0, stop:0 #F0D0A0, stop:1 #F8D488); color:#000000; }</string>
+      <string notr="true">QLabel { background: #3a2b15; color: #ffd79a; border: 1px solid #7c5b2a; border-radius: 9px; padding: 6px; }</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
@@ -601,6 +601,9 @@
            <property name="enabled">
             <bool>false</bool>
            </property>
+           <property name="styleSheet">
+            <string notr="true">QPushButton { background: transparent; border: none; padding: 0; min-height: 0; }</string>
+           </property>
            <property name="maximumSize">
             <size>
              <width>16</width>
@@ -1100,6 +1103,9 @@
                           <width>32</width>
                           <height>32</height>
                         </size>
+                      </property>
+                      <property name="styleSheet">
+                        <string notr="true">QToolButton { padding: 0; min-height: 0; }</string>
                       </property>
                       <property name="toolTip">
                         <string>Hide Peers Detail</string>

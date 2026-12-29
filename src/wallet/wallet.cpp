@@ -3694,7 +3694,7 @@ void CWallet::postInitProcess()
     WITH_LOCK(cs_wallet, chain().requestMempoolTransactions(*this));
 
     // Start mine proof-of-stake blocks in the background
-    StartStake();
+    if (m_staking_on_load) StartStake();
 }
 
 bool CWallet::BackupWallet(const std::string& strDest) const

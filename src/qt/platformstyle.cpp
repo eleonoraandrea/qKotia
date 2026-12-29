@@ -8,6 +8,7 @@
 #include <QColor>
 #include <QImage>
 #include <QPalette>
+#include <QPixmap>
 
 static const struct {
     const char *platformId;
@@ -19,7 +20,7 @@ static const struct {
     const bool useExtraSpacing;
 } platform_styles[] = {
     {"macosx", false, true, true},
-    {"windows", true, false, false},
+    {"windows", true, true, false},
     /* Other: linux, unix, ... */
     {"other", true, true, false}
 };
@@ -119,6 +120,20 @@ QIcon PlatformStyle::SingleColorIcon(const QIcon& icon) const
 QIcon PlatformStyle::TextColorIcon(const QIcon& icon) const
 {
     return ColorizeIcon(icon, TextColor());
+}
+
+QIcon PlatformStyle::PageIcon(const QString& filename) const
+{
+    QIcon icon{SingleColorIcon(filename)};
+    icon.addPixmap(QPixmap::fromImage(ColorizeImage(filename, QApplication::palette().color(QPalette::HighlightedText))), QIcon::Normal, QIcon::On);
+    return icon;
+}
+
+QIcon PlatformStyle::ActionIcon(const QString& filename) const
+{
+    QIcon icon{ColorizeIcon(filename, QApplication::palette().color(QPalette::HighlightedText))};
+    icon.addPixmap(QPixmap::fromImage(ColorizeImage(filename, QApplication::palette().color(QPalette::Disabled, QPalette::ButtonText))), QIcon::Disabled);
+    return icon;
 }
 
 const PlatformStyle *PlatformStyle::instantiate(const QString &platformId)

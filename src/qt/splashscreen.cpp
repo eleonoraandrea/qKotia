@@ -20,106 +20,115 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QFont>
+#include <QFontMetrics>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QRadialGradient>
 #include <QScreen>
+#include <QStringList>
 
+//! Room for the copyright at the bottom, the messages stand above it
+static constexpr int COPYRIGHT_HEIGHT{38};
+//! Left and right of the messages
+static constexpr int MESSAGE_MARGIN{20};
 
 SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
     : QWidget()
 {
-    // set reference point, paddings
-    int paddingRight            = 15;
-    int paddingTop              = 50;
-    int titleVersionVSpace      = 17;
-    int titleCopyrightVSpace    = 40;
-
-    float fontFactor            = 1.0;
-    float devicePixelRatio      = 1.0;
-    devicePixelRatio = static_cast<QGuiApplication*>(QCoreApplication::instance())->devicePixelRatio();
+    const qreal devicePixelRatio{static_cast<QGuiApplication*>(QCoreApplication::instance())->devicePixelRatio()};
 
     // define text to place
-    QString titleText       = PACKAGE_NAME;
-    QString versionText     = QString("Version %1").arg(QString::fromStdString(FormatFullVersion()));
+    const QString titleText{"Kotia"};
+    const QString versionText{tr("Version %1").arg(QString::fromStdString(FormatFullVersion()))};
+    const QString taglineText{tr("Secure. Private. Proof-of-Stake.")};
+    const QString quantumText{tr("Q addresses with ML-DSA-44 signatures")};
+    const QString& titleAddText = networkStyle->getTitleAddText();
+    const auto copyright = [](int from, int to, const QString& holders) { return QString("%1 %2-%3 The %4 developers").arg(QChar(0xA9)).arg(from).arg(to).arg(holders); };
+    const QStringList copyrightTexts{
+        copyright(2009, COPYRIGHT_YEAR, "Bitcoin Core") + "  |  " + copyright(2014, 2018, "Blackcoin"),
+        copyright(2018, COPYRIGHT_YEAR, "Blackcoin More") + "  |  " + copyright(2021, COPYRIGHT_YEAR, "Kotia")};
 
-    QString copyrightTextBitcoin     = QChar(0xA9)+QString(" %1-%2 ").arg(2009).arg(COPYRIGHT_YEAR) + QString("The Bitcoin Core developers");
-    QString copyrightTextBlackcoin   = QChar(0xA9)+QString(" %1-%2 ").arg(2014).arg(2018) + QString("The Blackcoin developers");
-    QString copyrightTextBlackmore   = QChar(0xA9)+QString(" %1-%2 ").arg(2018).arg(COPYRIGHT_YEAR) + QString("The Blackcoin More developers");
-    QString copyrightTextKotia       = QChar(0xA9)+QString(" %1-%2 ").arg(2021).arg(COPYRIGHT_YEAR) + QString("The Kotia developers");
-
-    // QString copyrightText   = QString::fromUtf8(CopyrightHolders(strprintf("\xc2\xA9 %u-%u ", 2009, COPYRIGHT_YEAR)).c_str());
-    const QString& titleAddText    = networkStyle->getTitleAddText();
-
-    QString font            = QApplication::font().toString();
+    const auto font_of_size = [](int size) {
+        QFont font{QApplication::font()};
+        font.setPointSize(size);
+        return font;
+    };
 
     // create a bitmap according to device pixelratio
-    QSize splashSize(480*devicePixelRatio,320*devicePixelRatio);
-    pixmap = QPixmap(splashSize);
-
+    const QSize splashSize{640, 360};
+    pixmap = QPixmap(splashSize * devicePixelRatio);
     // change to HiDPI if it makes sense
     pixmap.setDevicePixelRatio(devicePixelRatio);
 
     QPainter pixPaint(&pixmap);
-    pixPaint.setPen(QColor(100,100,100));
+    pixPaint.setRenderHint(QPainter::Antialiasing);
+    pixPaint.setRenderHint(QPainter::SmoothPixmapTransform);
 
-    // draw a slightly radial gradient
-    QRadialGradient gradient(QPoint(0,0), splashSize.width()/devicePixelRatio);
-    gradient.setColorAt(0, Qt::white);
-    gradient.setColorAt(1, QColor(247,247,247));
-    QRect rGradient(QPoint(0,0), splashSize);
-    pixPaint.fillRect(rGradient, gradient);
+    // Background
+    const QRect area{QPoint(0, 0), splashSize};
+    QLinearGradient gradient(area.topLeft(), area.bottomRight());
+    gradient.setColorAt(0.0, QColor(14, 24, 44));
+    gradient.setColorAt(0.55, QColor(18, 32, 58));
+    gradient.setColorAt(1.0, QColor(8, 14, 28));
+    pixPaint.fillRect(area, gradient);
 
-    // draw the bitcoin icon, expected size of PNG: 1024x1024
-    QRect rectIcon(QPoint(-130,-102), QSize(430,430));
+    // Subtle glow behind the logo
+    QRadialGradient glow(170, 170, 170);
+    glow.setColorAt(0.0, QColor(0, 180, 220, 55));
+    glow.setColorAt(1.0, QColor(0, 180, 220, 0));
+    pixPaint.fillRect(area, glow);
 
-    const QSize requiredSize(1024,1024);
-    QPixmap icon(networkStyle->getAppIcon().pixmap(requiredSize));
+    // Accent line at the bottom
+    QLinearGradient line(area.topLeft(), area.topRight());
+    line.setColorAt(0.0, QColor(0, 212, 255, 0));
+    line.setColorAt(0.2, QColor(0, 212, 255, 180));
+    line.setColorAt(0.8, QColor(0, 212, 255, 180));
+    line.setColorAt(1.0, QColor(0, 212, 255, 0));
+    pixPaint.fillRect(0, area.height() - 3, area.width(), 3, line);
 
-    pixPaint.drawPixmap(rectIcon, icon);
+    // draw the icon, expected size of PNG: 1024x1024
+    const QRect rectIcon{40, 65, 210, 210};
+    const QPixmap icon{networkStyle->getAppIcon().pixmap(QSize(1024, 1024))};
+    pixPaint.drawPixmap(rectIcon, icon.scaled(rectIcon.size() * devicePixelRatio, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 
-    // check font size and drawing with
-    pixPaint.setFont(QFont(font, 33*fontFactor));
-    QFontMetrics fm = pixPaint.fontMetrics();
-    int titleTextWidth = GUIUtil::TextWidth(fm, titleText);
-    if (titleTextWidth > 176) {
-        fontFactor = fontFactor * 176 / titleTextWidth;
-    }
-
-    pixPaint.setFont(QFont(font, 33*fontFactor));
-    fm = pixPaint.fontMetrics();
-    titleTextWidth  = GUIUtil::TextWidth(fm, titleText);
-    pixPaint.drawText(pixmap.width()/devicePixelRatio-titleTextWidth-paddingRight+2,paddingTop,titleText);
-
-    pixPaint.setFont(QFont(font, 15*fontFactor));
-
-    // if the version string is too long, reduce size
-    fm = pixPaint.fontMetrics();
-    int versionTextWidth  = GUIUtil::TextWidth(fm, versionText);
-    if(versionTextWidth > titleTextWidth+paddingRight-10) {
-        pixPaint.setFont(QFont(font, 10*fontFactor));
-        titleVersionVSpace -= 5;
-    }
-    pixPaint.drawText(pixmap.width()/devicePixelRatio-titleTextWidth-paddingRight+5,paddingTop+titleVersionVSpace,versionText);
-
-    // draw copyright stuff
-    {
-        pixPaint.setFont(QFont(font, 10*fontFactor));
-        const int x = pixmap.width()/devicePixelRatio-titleTextWidth-paddingRight+5;
-        const int y = paddingTop+titleCopyrightVSpace;
-        pixPaint.drawText(x,y,copyrightTextBitcoin);
-        pixPaint.drawText(x,y+10,copyrightTextBlackcoin);
-        pixPaint.drawText(x,y+20,copyrightTextBlackmore);
-        pixPaint.drawText(x,y+30,copyrightTextKotia);
-    }
+    // Texts beside it
+    const int textX{286};
+    const int textWidth{area.width() - 32 - textX};
+    const auto draw_text = [&](int y, int height, const QFont& font, const QColor& color, const QString& text) {
+        pixPaint.setFont(font);
+        pixPaint.setPen(color);
+        pixPaint.drawText(QRect(textX, y, textWidth, height), static_cast<int>(Qt::AlignLeft) | static_cast<int>(Qt::AlignVCenter), text);
+    };
+    QFont titleFont{font_of_size(34)};
+    titleFont.setFamily(QStringLiteral("Lato"));
+    titleFont.setWeight(QFont::Black);
+    draw_text(82, 54, titleFont, QColor(236, 244, 255), titleText);
+    // The version of a build in between is long
+    const bool longVersion{GUIUtil::TextWidth(QFontMetrics(font_of_size(13)), versionText) > textWidth};
+    draw_text(136, 24, font_of_size(longVersion ? 9 : 13), QColor(0, 212, 255), versionText);
+    draw_text(168, 22, font_of_size(11), QColor(170, 190, 210), taglineText);
+    draw_text(194, 22, font_of_size(10), QColor(170, 190, 210), quantumText);
 
     // draw additional text if special network
-    if(!titleAddText.isEmpty()) {
-        QFont boldFont = QFont(font, 10*fontFactor);
-        boldFont.setWeight(QFont::Bold);
-        pixPaint.setFont(boldFont);
-        fm = pixPaint.fontMetrics();
-        int titleAddTextWidth  = GUIUtil::TextWidth(fm, titleAddText);
-        pixPaint.drawText(pixmap.width()/devicePixelRatio-titleAddTextWidth-10,15,titleAddText);
+    if (!titleAddText.isEmpty()) {
+        QFont badgeFont{font_of_size(10)};
+        badgeFont.setBold(true);
+        const int badgeWidth{GUIUtil::TextWidth(QFontMetrics(badgeFont), titleAddText) + 22};
+        const QRect badge{area.width() - 32 - badgeWidth, 24, badgeWidth, 24};
+        pixPaint.setFont(badgeFont);
+        pixPaint.setPen(Qt::NoPen);
+        pixPaint.setBrush(QColor(0, 212, 255, 35));
+        pixPaint.drawRoundedRect(badge, 12, 12);
+        pixPaint.setPen(QColor(0, 212, 255));
+        pixPaint.drawText(badge, Qt::AlignCenter, titleAddText);
+    }
+
+    // draw copyright stuff
+    pixPaint.setFont(font_of_size(7));
+    pixPaint.setPen(QColor(120, 140, 160));
+    for (int i = 0; i < copyrightTexts.size(); ++i) {
+        pixPaint.drawText(QRect(MESSAGE_MARGIN, area.height() - COPYRIGHT_HEIGHT + 14 * i, area.width() - 2 * MESSAGE_MARGIN, 14), static_cast<int>(Qt::AlignLeft) | static_cast<int>(Qt::AlignVCenter), copyrightTexts[i]);
     }
 
     pixPaint.end();
@@ -172,8 +181,8 @@ static void InitMessage(SplashScreen *splash, const std::string &message)
     bool invoked = QMetaObject::invokeMethod(splash, "showMessage",
         Qt::QueuedConnection,
         Q_ARG(QString, QString::fromStdString(message)),
-        Q_ARG(int, Qt::AlignBottom|Qt::AlignHCenter),
-        Q_ARG(QColor, QColor(55,55,55)));
+        Q_ARG(int, Qt::AlignBottom|Qt::AlignLeft),
+        Q_ARG(QColor, QColor(0,212,255)));
     assert(invoked);
 }
 
@@ -228,9 +237,17 @@ void SplashScreen::paintEvent(QPaintEvent *event)
 {
     QPainter painter(this);
     painter.drawPixmap(0, 0, pixmap);
-    QRect r = rect().adjusted(5, 5, -5, -5);
+    if (curMessage.isEmpty()) return;
+
+    QFont font{QApplication::font()};
+    font.setPointSize(9);
+    painter.setFont(font);
+    // A message has up to three lines
+    const QRect room{rect().adjusted(MESSAGE_MARGIN, 0, -MESSAGE_MARGIN, -COPYRIGHT_HEIGHT - 4)};
+    const QRect text{painter.boundingRect(room, curAlignment, curMessage)};
+    painter.fillRect(0, text.top() - 3, width(), text.height() + 6, QColor(8, 14, 28, 120));
     painter.setPen(curColor);
-    painter.drawText(r, curAlignment, curMessage);
+    painter.drawText(room, curAlignment, curMessage);
 }
 
 void SplashScreen::closeEvent(QCloseEvent *event)

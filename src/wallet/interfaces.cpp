@@ -540,11 +540,19 @@ public:
     }
     void setEnabledStaking(bool enabled) override
     {
-        m_wallet->m_enabled_staking = enabled;
+        if (enabled) {
+            m_wallet->StartStake();
+        } else {
+            m_wallet->StopStake();
+        }
     }
     bool getEnabledStaking() override
     {
         return m_wallet->m_enabled_staking;
+    }
+    void setStakingOnLoad(bool enabled) override
+    {
+        m_wallet->m_staking_on_load = enabled;
     }
     bool isLegacy() override { return m_wallet->IsLegacy(); }
     std::unique_ptr<Handler> handleUnload(UnloadFn fn) override

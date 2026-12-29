@@ -9,6 +9,7 @@
 
 #include <QWidget>
 #include <memory>
+#include <optional>
 
 class ClientModel;
 class TransactionFilterProxy;
@@ -44,6 +45,9 @@ public Q_SLOTS:
 Q_SIGNALS:
     void transactionClicked(const QModelIndex &index);
     void outOfSyncWarningClicked();
+    void sendCoinsClicked();
+    void receiveCoinsClicked();
+    void historyClicked();
 
 protected:
     void changeEvent(QEvent* e) override;
@@ -53,6 +57,9 @@ private:
     ClientModel* clientModel{nullptr};
     WalletModel* walletModel{nullptr};
     bool m_privacy{false};
+    //! What the user asked of staking while it is being carried out
+    std::optional<bool> m_staking_wanted;
+    bool m_staking_refused{false};
 
     const PlatformStyle* m_platform_style;
 
@@ -66,6 +73,9 @@ private Q_SLOTS:
     void updateAlerts(const QString &warnings);
     void updateWatchOnlyLabels(bool showWatchOnly);
     void setMonospacedFont(const QFont&);
+    void updateQuantumStatus();
+    void toggleStaking(bool enable);
+    void updateStakingStatus();
 };
 
 #endif // BITCOIN_QT_OVERVIEWPAGE_H
