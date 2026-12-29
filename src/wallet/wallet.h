@@ -421,6 +421,10 @@ private:
      */
     int m_last_block_processed_height GUARDED_BY(cs_wallet) = -1;
 
+    /** Time of the latest coinstake that is not in the chain, but can still come because the chain has not reached
+     * this time. See AbandonOrphanedCoinstakes. */
+    std::optional<int64_t> m_missing_coinstake_time GUARDED_BY(cs_wallet);
+
     std::map<OutputType, ScriptPubKeyMan*> m_external_spk_managers;
     std::map<OutputType, ScriptPubKeyMan*> m_internal_spk_managers;
 
@@ -673,7 +677,7 @@ public:
     };
     ScanResult ScanForWalletTransactions(const uint256& start_block, int start_height, std::optional<int> max_height, const WalletRescanReserver& reserver, bool fUpdate, const bool save_progress);
     void transactionRemovedFromMempool(const CTransactionRef& tx, MemPoolRemovalReason reason) override;
-    /** Set the next time this wallet should resend transactions to 12-36 hours from now, ~1 day on average. */
+    /** Set the next time this wallet should resend transactions to a random time within the next 30 minutes. */
     void SetNextResend() { m_next_resend = GetDefaultNextResend(); }
     /** Return true if all conditions for periodically resending transactions are met. */
     bool ShouldResend() const;

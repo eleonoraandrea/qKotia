@@ -1602,6 +1602,9 @@ void CWallet::blockConnected(ChainstateRole role, const interfaces::BlockInfo& b
         SyncTransaction(block.data->vtx[index], TxStateConfirmed{block.hash, block.height, static_cast<int>(index)});
         transactionRemovedFromMempool(block.data->vtx[index], MemPoolRemovalReason::BLOCK);
     }
+
+    // Now it is known which of the missing coinstakes were lost
+    if (m_missing_coinstake_time && block.chain_time_max >= *m_missing_coinstake_time) AbandonOrphanedCoinstakes();
 }
 
 void CWallet::blockDisconnected(const interfaces::BlockInfo& block)
@@ -2128,12 +2131,13 @@ void CWallet::AbandonOrphanedCoinstakes()
 {
 	LOCK(cs_wallet);
 
-    // Blackcoin: m_last_block_processed_height can be < 0
-    // when loading the wallet during a reindex. Do nothing in that
-    // case.
-    if (m_last_block_processed_height < 0) {
-        return;
-    }
+    // The time of a coinstake is the time of its block, and every block is younger than the one before. So a coinstake
+    // is lost when the chain has reached its time without it. Until then its block can still come: the node may be
+    // behind, after a crash or with -reindex (then the chain is empty at first). If the wallet gave up such a stake,
+    // the payments with its coins would stay abandoned.
+    int64_t chain_time{0};
+    chain().findBlock(m_last_block_processed, FoundBlock().maxTime(chain_time));
+    m_missing_coinstake_time.reset();
 
     for (std::pair<const uint256, CWalletTx>& item : mapWallet) {
         const uint256& wtxid = item.first;
@@ -2142,7 +2146,11 @@ void CWallet::AbandonOrphanedCoinstakes()
             WalletLogPrintf("Warning: Transaction hash mismatch in mapWallet. Key: %s, Hash: %s. Skipping.\n", wtxid.ToString(), wtx.GetHash().ToString());
             continue;
         }
-        if (!wtx.isConfirmed() && GetTxDepthInMainChain(wtx) == 0 && !wtx.isAbandoned() && wtx.IsCoinStake()) {
+        if (!wtx.isConfirmed() && !wtx.isBlockConflicted() && !wtx.isAbandoned() && wtx.IsCoinStake()) {
+            if (wtx.tx->nTime > chain_time) {
+                m_missing_coinstake_time = std::max(m_missing_coinstake_time, std::optional<int64_t>{wtx.tx->nTime});
+                continue;
+            }
             LogPrint(BCLog::COINSTAKE, "[%s] Abandoning coinstake wtx %s\n", GetName(), wtx.GetHash().ToString());
             if (!AbandonTransaction(wtxid)) {
                 LogPrint(BCLog::COINSTAKE, "[%s] Failed to abandon coinstake tx %s\n", GetName(), wtx.GetHash().ToString());
@@ -2208,7 +2216,11 @@ bool CWallet::ShouldResend() const
     return true;
 }
 
-NodeClock::time_point CWallet::GetDefaultNextResend() { return FastRandomContext{}.rand_uniform_delay(NodeClock::now() + 12h, 24h); }
+// Within half an hour, like qKotia 2.0.27. Bitcoin Core waits for 12 to 36 hours, so that other nodes learn less about
+// whose payments these are. But staked and mined blocks differ in their work, and a chain can be replaced by a shorter
+// one. The mempools then drop the payments whose lock time (see DiscourageFeeSniping) the new chain has not reached
+// yet, and only the wallet still has them.
+NodeClock::time_point CWallet::GetDefaultNextResend() { return FastRandomContext{}.rand_uniform_delay(NodeClock::now(), 30min); }
 
 // Resubmit transactions from the wallet to the mempool, optionally asking the
 // mempool to relay them. On startup, we will do this for all unconfirmed
@@ -3686,6 +3698,9 @@ bool CWallet::UpgradeWallet(int version, bilingual_str& error)
 
 void CWallet::postInitProcess()
 {
+    // The blocks of coinstakes can have been lost while the wallet was not running
+    AbandonOrphanedCoinstakes();
+
     // Add wallet transactions that aren't already in a block to mempool
     // Do this here as mempool requires genesis block to be loaded
     ResubmitWalletTransactions(/*relay=*/false, /*force=*/true);

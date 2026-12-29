@@ -5,6 +5,7 @@
 """Stake with the coins of all types of addresses, in wallets with and without words."""
 
 from decimal import Decimal
+import shutil
 import time
 
 from test_framework.messages import (
@@ -167,6 +168,7 @@ class WalletStakingTest(BitcoinTestFramework):
         self.test_encrypted_wallet()
         self.test_spend_stake()
         self.test_orphaned_stake()
+        self.test_crash()
         # The checks behind the start of the marks were really made, in wallets with fewer types there are fewer of them
         assert self.marked >= 4
 
@@ -406,6 +408,105 @@ class WalletStakingTest(BitcoinTestFramework):
         self.check_coinstake(self.stake())
         self.mine(MATURITY)
         assert_equal(self.staker.getbalance(), balances["trusted"] + 2 * REWARD)
+
+    def start_staker(self):
+        self.start_node(0, extra_args=self.extra_args[0] + [f"-mocktime={self.now}"])
+        self.staker.staking(False)
+        self.staker.walletpassphrase(PASSPHRASE, 1000000)
+
+    def keep_chain(self):
+        """Keep a copy of the chain for go_back_to_kept_chain()"""
+        self.stop_node(0)
+        for name in ("blocks", "chainstate"):
+            shutil.copytree(self.staker.chain_path / name, self.staker.chain_path / f"{name}-kept")
+        self.start_staker()
+
+    def go_back_to_kept_chain(self):
+        """Start like after a crash: the wallet has written everything, the node its chain a while ago and its mempool not at all"""
+        self.stop_node(0)
+        for name in ("blocks", "chainstate"):
+            shutil.rmtree(self.staker.chain_path / name)
+            (self.staker.chain_path / f"{name}-kept").rename(self.staker.chain_path / name)
+        (self.staker.chain_path / "mempool.dat").unlink(missing_ok=True)
+        self.start_staker()
+
+    def join_nodes(self):
+        self.connect_nodes(0, 1)
+        self.sync_blocks()
+        self.staker.syncwithvalidationinterfacequeue()
+
+    def test_crash(self):
+        def unspent():
+            return {(coin["txid"], coin["vout"]) for coin in self.staker.listunspent()}
+
+        self.log.info("The coins of a stake come back when its block was lost while the node did not run")
+        coins = unspent()
+        self.keep_chain()
+        stake = self.stake()["tx"][1]
+        assert unspent() < coins
+        self.go_back_to_kept_chain()
+        # The node may still get the block again
+        assert_equal(self.staker.gettransaction(stake["txid"])["confirmations"], 0)
+        assert unspent() < coins
+        self.mine(2, sync_fun=self.no_op)
+        self.join_nodes()
+        assert_equal(self.staker.gettransaction(stake["txid"])["confirmations"], 0)
+        assert_equal(unspent(), coins)
+
+        self.log.info("They also come back when only the wallet was not loaded")
+        self.disconnect_nodes(0, 1)
+        stake = self.stake()["tx"][1]
+        assert unspent() < coins
+        self.staker.unloadwallet(self.default_wallet_name)
+        self.mine(2, sync_fun=self.no_op)
+        self.join_nodes()
+        self.staker.loadwallet(self.default_wallet_name)
+        self.staker.staking(False)
+        self.staker.walletpassphrase(PASSPHRASE, 1000000)
+        assert_equal(self.staker.gettransaction(stake["txid"])["confirmations"], 0)
+        assert_equal(unspent(), coins)
+
+        self.log.info("But not while the node still has to get the block again, so that payments with its coins stay valid")
+        for same_coins in (False, True):
+            # The kept chain ends with a block that is lost later, the node has to go back behind it first.
+            # This block can have staked the same coins.
+            self.disconnect_nodes(0, 1)
+            end = self.stake()
+            self.keep_chain()
+            self.mine(2, sync_fun=self.no_op)
+            self.join_nodes()
+            assert_equal(self.staker.getblockheader(end["hash"])["confirmations"], -1)
+            used = {(txin["txid"], txin["vout"]) for txin in end["tx"][1]["vin"]}
+            locked = [{"txid": txid, "vout": vout} for txid, vout in (unspent() - used if same_coins else used)]
+            self.staker.lockunspent(False, locked)
+            stake = self.stake()["tx"][1]
+            self.staker.lockunspent(True, locked)
+            assert_equal(used.isdisjoint((txin["txid"], txin["vout"]) for txin in stake["vin"]), not same_coins)
+            self.sync_blocks()
+            self.mine(MATURITY)
+            self.disconnect_nodes(0, 1)
+            coin = {"txid": stake["txid"], "vout": len(stake["vout"]) - 1}
+            tx = self.staker.createrawtransaction([coin], {self.other.getnewaddress(): stake["vout"][-1]["value"] - Decimal("0.01")})
+            payment = self.staker.sendrawtransaction(self.staker.signrawtransactionwithwallet(tx)["hex"])
+            self.go_back_to_kept_chain()
+            assert_equal(self.staker.getbestblockhash(), end["hash"])
+            # Two stakes with the same coins are in conflict, as long as the chain has one of them
+            confirmations = [self.staker.gettransaction(txid)["confirmations"] for txid in (stake["txid"], payment)]
+            assert_equal(confirmations, [-1, -1] if same_coins else [0, 0])
+            self.join_nodes()
+            confirmations = [self.staker.gettransaction(txid)["confirmations"] for txid in (stake["txid"], payment)]
+            assert_equal(confirmations, [MATURITY + 1, 0])
+            assert_equal([detail["abandoned"] for detail in self.staker.gettransaction(payment)["details"]], [False])
+
+            # The wallet sends the payment again within half an hour
+            assert_equal(self.staker.getrawmempool(), [])
+            self.set_clocks(30 * 60)
+            self.mine(1)
+            self.staker.syncwithvalidationinterfacequeue()
+            self.staker.mockscheduler(60)
+            self.wait_until(lambda: self.other.getrawmempool() == [payment])
+            self.mine(1)
+            assert_equal(self.staker.gettransaction(payment)["confirmations"], 1)
 
 
 if __name__ == '__main__':

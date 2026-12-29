@@ -17,6 +17,9 @@ from test_framework.util import (
     assert_raises_rpc_error,
 )
 
+# Payments that wait are sent again at a random time within this interval
+RESEND_INTERVAL = 30 * 60
+
 class ResendWalletTransactionsTest(BitcoinTestFramework):
     def add_options(self, parser):
         self.add_wallet_options(parser)
@@ -43,37 +46,32 @@ class ResendWalletTransactionsTest(BitcoinTestFramework):
         # Add a second peer since txs aren't rebroadcast to the same peer (see m_tx_inventory_known_filter)
         peer_second = node.add_p2p_connection(P2PTxInvStore())
 
+        self.log.info("Without a new block there is no reason to send it again")
+        now = int(time.time()) + RESEND_INTERVAL
+        with node.assert_debug_log([], unexpected_msgs=["unconfirmed transactions"]):
+            node.setmocktime(now)
+            node.mockscheduler(60)  # Tell scheduler to call MaybeResendWalletTxs now
+            node.syncwithvalidationinterfacequeue()
+        assert_equal(int(txid, 16) in peer_second.get_invs(), False)
+
         self.log.info("Create a block")
         # Create and submit a block without the transaction.
         # Transactions are only rebroadcast if there has been a block at least five minutes
-        # after the last time we tried to broadcast. Use mocktime and give an extra minute to be sure.
-        block_time = int(time.time()) + 6 * 60
-        node.setmocktime(block_time)
-        block = create_block(int(node.getbestblockhash(), 16), create_coinbase(node.getblockcount() + 1), block_time)
+        # after they were received.
+        block = create_block(int(node.getbestblockhash(), 16), create_coinbase(node.getblockcount() + 1), now)
         block.solve()
         node.submitblock(block.serialize().hex())
 
         # Set correct m_best_block_time, which is used in ResubmitWalletTransactions
         node.syncwithvalidationinterfacequeue()
-        now = int(time.time())
-
-        # Transaction should not be rebroadcast within first 12 hours
-        # Leave 2 mins for buffer
-        twelve_hrs = 12 * 60 * 60
-        two_min = 2 * 60
-        node.setmocktime(now + twelve_hrs - two_min)
-        node.mockscheduler(60)  # Tell scheduler to call MaybeResendWalletTxs now
-        assert_equal(int(txid, 16) in peer_second.get_invs(), False)
 
         self.log.info("Bump time & check that transaction is rebroadcast")
-        # Transaction should be rebroadcast approximately 24 hours in the future,
-        # but can range from 12-36. So bump 36 hours to be sure.
         with node.assert_debug_log(['resubmit 1 unconfirmed transactions']):
-            node.setmocktime(now + 36 * 60 * 60)
+            node.setmocktime(now + RESEND_INTERVAL)
             # Tell scheduler to call MaybeResendWalletTxs now.
             node.mockscheduler(60)
         # Give some time for trickle to occur
-        node.setmocktime(now + 36 * 60 * 60 + 600)
+        node.setmocktime(now + RESEND_INTERVAL + 600)
         peer_second.wait_for_broadcast([txid])
 
         self.log.info("Chain of unconfirmed not-in-mempool txs are rebroadcast")
@@ -120,10 +118,33 @@ class ResendWalletTransactionsTest(BitcoinTestFramework):
 
         # Rebroadcast and check that parent and child are both in the mempool
         with node.assert_debug_log([f'resubmit {1 + len(children)} unconfirmed transactions']):
-            node.setmocktime(evict_time + 36 * 60 * 60) # 36 hrs is the upper limit of the resend timer
+            node.setmocktime(evict_time + RESEND_INTERVAL)
             node.mockscheduler(60)
         node.getmempoolentry(txid)
         node.getmempoolentry(child_txid)
+
+        self.log.info("A payment is rebroadcast that left the mempool because the chain became shorter")
+        # The wallet locks a payment to the height of the chain. Other blocks with more work can replace the last ones,
+        # then the payment has to wait until the new chain has this height as well.
+        self.generate(node, 3)
+        assert_equal(node.getrawmempool(), [])
+        height = node.getblockcount()
+        coin = max(node.listunspent(), key=lambda utxo: utxo["confirmations"])
+        txid = node.send(outputs=[{addr: 1}], inputs=[coin], locktime=height)["txid"]
+        assert_equal(node.getrawmempool(), [txid])
+        node.invalidateblock(node.getblockhash(height - 1))
+        assert_equal(node.getblockcount(), height - 2)
+        assert_equal(node.getrawmempool(), [])
+        node.bumpmocktime(6 * 60)
+        self.generate(node, 3)
+        assert_equal(node.getblockcount(), height + 1)
+        assert_equal(node.getrawmempool(), [])
+        with node.assert_debug_log(['resubmit 1 unconfirmed transactions']):
+            node.bumpmocktime(RESEND_INTERVAL)
+            node.mockscheduler(60)
+        assert_equal(node.getrawmempool(), [txid])
+        self.generate(node, 1)
+        assert_equal(node.gettransaction(txid)["confirmations"], 1)
 
 
 if __name__ == '__main__':
