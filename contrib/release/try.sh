@@ -18,10 +18,17 @@ cli() { "$B/kotia-cli" $OPT -datadir="$D" "$@" 2>&1 | tr -d '\r'; }
 start() {
   "$B/kotiad" $OPT -datadir="$D" -connect=0 -listen=0 -discover=0 -dnsseed=0 -testlowdifficulty \
     -mocktime=$T -staking="${3:-0}" ${2:-} > "$D/out.$1" 2>&1 &
-  case $(cli -rpcwait -rpcwaittimeout=60 getblockcount) in
-    [0-9]*) ;;
-    *) echo "FAIL  the node does not start:"; cat "$D/out.$1"; exit 1 ;;
-  esac
+  # Not with -rpcwait: kotia-cli reads the password before it connects, and that can be too early. On Windows it happens often,
+  # because Windows tries a closed port again for a while.
+  local answer i
+  for i in $(seq 60); do
+    answer=$(cli getblockcount)
+    case $answer in [0-9]*) return ;; esac
+    sleep 1
+  done
+  echo "FAIL  the node does not start: $answer"
+  cat "$D/out.$1"
+  exit 1
 }
 stop() { cli stop > /dev/null; wait; }
 later() { T=$((T + 600)); cli setmocktime $T > /dev/null; }
