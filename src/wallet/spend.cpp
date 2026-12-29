@@ -38,7 +38,7 @@ static constexpr size_t OUTPUT_GROUP_MAX_ENTRIES{100};
 
 /** Whether the descriptor represents, directly or not, a witness program. */
 static bool IsSegwit(const Descriptor& desc) {
-    if (const auto typ = desc.GetOutputType()) return *typ != OutputType::LEGACY;
+    if (const auto typ = desc.GetOutputType()) return *typ != OutputType::LEGACY && *typ != OutputType::PQ_LEGACY;
     return false;
 }
 
@@ -245,8 +245,11 @@ static OutputType GetOutputType(TxoutType type, bool is_from_p2sh)
 {
     switch (type) {
         case TxoutType::WITNESS_V1_TAPROOT:
-        case TxoutType::WITNESS_V2_P2MR:
             return OutputType::BECH32M;
+        case TxoutType::WITNESS_V2_P2MR:
+            return OutputType::PQ_SEGWIT;
+        case TxoutType::PQKEYHASH:
+            return OutputType::PQ_LEGACY;
         case TxoutType::WITNESS_V0_KEYHASH:
         case TxoutType::WITNESS_V0_SCRIPTHASH:
             if (is_from_p2sh) return OutputType::P2SH_SEGWIT;
@@ -985,12 +988,70 @@ void RaiseTimeToInputs(const CWallet& wallet, CMutableTransaction& tx)
     }
 }
 
+/** Sets everything that depends on the script of the change output. The fee rates have to be known already. */
+static void SetChangeScript(const CWallet& wallet, const CScript& script_change, int64_t current_time, CoinSelectionParams& coin_selection_params)
+{
+    CTxOut change_prototype_txout(0, script_change);
+    coin_selection_params.change_output_size = GetSerializeSize(change_prototype_txout);
+
+    // Get size of spending the change output
+    int change_spend_size = CalculateMaximumSignedInputSize(change_prototype_txout, &wallet, /*coin_control=*/nullptr);
+    // If the wallet doesn't know how to sign change output, assume p2sh-p2wpkh
+    // as lower-bound to allow BnB to do it's thing
+    if (change_spend_size == -1) {
+        coin_selection_params.change_spend_size = DUMMY_NESTED_P2WPKH_INPUT_SIZE;
+    } else {
+        coin_selection_params.change_spend_size = change_spend_size;
+    }
+
+    // Calculate the cost of change
+    // Cost of change is the cost of creating the change output + cost of spending the change output in the future.
+    // For creating the change output now, we use the effective feerate.
+    // For spending the change output in the future, we use the discard feerate for now.
+    // So cost of change = (change output size * effective feerate) + (size of spending change output * discard feerate)
+    coin_selection_params.m_change_fee = std::max(GetMinFee(coin_selection_params.change_output_size, current_time), coin_selection_params.m_effective_feerate.GetFee(coin_selection_params.change_output_size));
+    coin_selection_params.m_cost_of_change = std::max(GetMinFee(coin_selection_params.change_spend_size, current_time), coin_selection_params.m_discard_feerate.GetFee(coin_selection_params.change_spend_size)) + coin_selection_params.m_change_fee;
+
+    // The smallest change amount should be:
+    // 1. at least equal to dust threshold
+    // 2. at least 1 sat greater than fees to spend it at m_discard_feerate
+    const auto dust = GetDustThreshold(change_prototype_txout, coin_selection_params.m_discard_feerate);
+    const auto change_spend_fee = coin_selection_params.m_discard_feerate.GetFee(coin_selection_params.change_spend_size);
+    coin_selection_params.min_viable_change = std::max(change_spend_fee + 1, dust);
+}
+
+/** The Q address of a script, or nothing */
+static std::optional<CTxDestination> GetPQDestination(const CScript& script)
+{
+    CTxDestination dest;
+    if (!ExtractDestination(script, dest)) return std::nullopt;
+    const auto type{OutputTypeFromDestination(dest)};
+    return type && IsPQOutputType(*type) ? std::optional{dest} : std::nullopt;
+}
+
+/** The Q address of this wallet with the largest of the coins to spend, or nothing if there are only others */
+static std::optional<CTxDestination> FindPQInput(const CWallet& wallet, const SelectionResult& selection) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
+{
+    std::optional<CTxDestination> found;
+    CAmount largest{-1};
+    for (const auto& coin : selection.GetInputSet()) {
+        if (coin->txout.nValue <= largest || !wallet.IsMine(coin->txout)) continue;
+        if (const auto dest{GetPQDestination(coin->txout.scriptPubKey)}) {
+            found = dest;
+            largest = coin->txout.nValue;
+        }
+    }
+    return found;
+}
+
+/** @param[in] change_dest  where the change should go if nothing speaks against it and coin_control does not say it */
 static util::Result<CreatedTransactionResult> CreateTransactionInternal(
         CWallet& wallet,
         const std::vector<CRecipient>& vecSend,
         std::optional<unsigned int> change_pos,
         const CCoinControl& coin_control,
-        bool sign) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
+        bool sign,
+        const CTxDestination& change_dest = CNoDestination{}) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
 {
     AssertLockHeld(wallet.cs_wallet);
 
@@ -1039,6 +1100,8 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     // coin control: send change to custom address
     if (!std::get_if<CNoDestination>(&coin_control.destChange)) {
         scriptChange = GetScriptForDestination(coin_control.destChange);
+    } else if (IsValidDestination(change_dest)) {
+        scriptChange = GetScriptForDestination(change_dest);
     } else { // no coin control: send change to newly generated address
         // Note: We use a new key here to keep it from being obvious which side is the change.
         //  The drawback is that by not reusing a previous key, the change may be lost if a
@@ -1062,18 +1125,6 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
         // change keypool ran out, but change is required.
         CHECK_NONFATAL(IsValidDestination(dest) != scriptChange.empty());
     }
-    CTxOut change_prototype_txout(0, scriptChange);
-    coin_selection_params.change_output_size = GetSerializeSize(change_prototype_txout);
-
-    // Get size of spending the change output
-    int change_spend_size = CalculateMaximumSignedInputSize(change_prototype_txout, &wallet, /*coin_control=*/nullptr);
-    // If the wallet doesn't know how to sign change output, assume p2sh-p2wpkh
-    // as lower-bound to allow BnB to do it's thing
-    if (change_spend_size == -1) {
-        coin_selection_params.change_spend_size = DUMMY_NESTED_P2WPKH_INPUT_SIZE;
-    } else {
-        coin_selection_params.change_spend_size = change_spend_size;
-    }
 
     // Get current time
     int64_t current_time = GetAdjustedTimeSeconds();
@@ -1089,22 +1140,9 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
         return util::Error{strprintf(_("Fee rate (%s) is lower than the minimum fee rate setting (%s)"), coin_control.m_feerate->ToString(FeeEstimateMode::SAT_VB), coin_selection_params.m_effective_feerate.ToString(FeeEstimateMode::SAT_VB))};
     }
 
-    // Calculate the cost of change
-    // Cost of change is the cost of creating the change output + cost of spending the change output in the future.
-    // For creating the change output now, we use the effective feerate.
-    // For spending the change output in the future, we use the discard feerate for now.
-    // So cost of change = (change output size * effective feerate) + (size of spending change output * discard feerate)
-    coin_selection_params.m_change_fee = std::max(GetMinFee(coin_selection_params.change_output_size, current_time), coin_selection_params.m_effective_feerate.GetFee(coin_selection_params.change_output_size));
-    coin_selection_params.m_cost_of_change = std::max(GetMinFee(coin_selection_params.change_spend_size, current_time), coin_selection_params.m_discard_feerate.GetFee(coin_selection_params.change_spend_size)) + coin_selection_params.m_change_fee;
+    SetChangeScript(wallet, scriptChange, current_time, coin_selection_params);
 
     coin_selection_params.m_min_change_target = GenerateChangeTarget(std::floor(recipients_sum / vecSend.size()), coin_selection_params.m_change_fee, rng_fast);
-
-    // The smallest change amount should be:
-    // 1. at least equal to dust threshold
-    // 2. at least 1 sat greater than fees to spend it at m_discard_feerate
-    const auto dust = GetDustThreshold(change_prototype_txout, coin_selection_params.m_discard_feerate);
-    const auto change_spend_fee = coin_selection_params.m_discard_feerate.GetFee(coin_selection_params.change_spend_size);
-    coin_selection_params.min_viable_change = std::max(change_spend_fee + 1, dust);
 
     // Include the fees for things that aren't inputs, excluding the change output
     const CAmount not_input_fees = std::max(coin_selection_params.m_subtract_fee_outputs ? 0 : GetMinFee(coin_selection_params.tx_noinputs_size, current_time), coin_selection_params.m_effective_feerate.GetFee(coin_selection_params.m_subtract_fee_outputs ? 0 : coin_selection_params.tx_noinputs_size));
@@ -1145,6 +1183,20 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
            result.GetTarget(),
            result.GetWaste(),
            result.GetSelectedValue());
+
+    // A quantum computer could take the change of coins on Q addresses if it went to another kind of address.
+    // So it goes to a new Q address, or back to where it came from in wallets without Q addresses for change.
+    // Unless the user decided otherwise.
+    std::optional<ReserveDestination> pq_reservedest;
+    if (std::holds_alternative<CNoDestination>(coin_control.destChange) && !coin_control.m_change_type && !wallet.m_default_change_type && !GetPQDestination(scriptChange)) {
+        if (const auto pq_input{FindPQInput(wallet, result)}) {
+            scriptChange = GetScriptForDestination(*pq_input);
+            pq_reservedest.emplace(&wallet, *OutputTypeFromDestination(*pq_input));
+            if (const auto op_dest{pq_reservedest->GetReservedDestination(true)}) scriptChange = GetScriptForDestination(*op_dest);
+            reservedest.ReturnDestination();
+            SetChangeScript(wallet, scriptChange, current_time, coin_selection_params);
+        }
+    }
 
     // vouts to the payees
     for (const auto& recipient : vecSend)
@@ -1355,6 +1407,7 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     // Before we return success, we assume any change key will be used to prevent
     // accidental reuse.
     reservedest.KeepDestination();
+    if (pq_reservedest && change_pos) pq_reservedest->KeepDestination();
 
     wallet.WalletLogPrintf("Fee Calculation: Fee:%d Bytes:%u Needed:%d\n", current_fee, nBytes, fee_needed);
     return CreatedTransactionResult(tx, current_fee, change_pos);
@@ -1392,11 +1445,12 @@ util::Result<CreatedTransactionResult> CreateTransaction(
         tmp_cc.m_avoid_partial_spends = true;
 
         // Reuse the change destination from the first creation attempt to avoid skipping BIP44 indexes
+        CTxDestination change_dest;
         if (txr_ungrouped.change_pos) {
-            ExtractDestination(txr_ungrouped.tx->vout[*txr_ungrouped.change_pos].scriptPubKey, tmp_cc.destChange);
+            ExtractDestination(txr_ungrouped.tx->vout[*txr_ungrouped.change_pos].scriptPubKey, change_dest);
         }
 
-        auto txr_grouped = CreateTransactionInternal(wallet, vecSend, change_pos, tmp_cc, sign);
+        auto txr_grouped = CreateTransactionInternal(wallet, vecSend, change_pos, tmp_cc, sign, change_dest);
         // if fee of this alternative one is within the range of the max fee, we use this one
         const bool use_aps{txr_grouped.has_value() ? (txr_grouped->fee <= txr_ungrouped.fee + wallet.m_max_aps_fee) : false};
         TRACE5(coin_selection, aps_create_tx_internal,

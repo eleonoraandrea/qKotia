@@ -163,14 +163,8 @@ public:
         LOCK(m_wallet->cs_wallet);
         return m_wallet->GetNewDestination(type, label);
     }
-    util::Result<CTxDestination> getNewPQDestination(const std::string& label, OutputType type) override { return m_wallet->GetNewPQDestination(label, type); }
-    bool canHavePQAddresses() override { return m_wallet->IsLegacy() && !m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
-    bool hasMnemonic() override
-    {
-        LOCK(m_wallet->cs_wallet);
-        const LegacyScriptPubKeyMan* spk_man{m_wallet->GetLegacyScriptPubKeyMan()};
-        return spk_man && spk_man->HaveMnemonic();
-    }
+    bool canHavePQAddresses() override { return m_wallet->GetScriptPubKeyMan(OutputType::PQ_LEGACY, /*internal=*/false) && !m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
+    bool hasMnemonic() override { return m_wallet->HaveMnemonic(); }
     bool getPubKey(const CScript& script, const CKeyID& address, CPubKey& pub_key) override
     {
         std::unique_ptr<SigningProvider> provider = m_wallet->GetSolvingProvider(script);
@@ -650,6 +644,7 @@ public:
         DatabaseStatus status;
         ReadDatabaseArgs(*m_context.args, options);
         options.require_create = true;
+        options.create_flags = WALLET_FLAG_DESCRIPTORS;
         options.create_passphrase = passphrase;
         options.create_mnemonic = entropy;
         options.restore_mnemonic = restore;

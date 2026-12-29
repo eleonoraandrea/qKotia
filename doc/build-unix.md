@@ -52,11 +52,11 @@ Now, you can either build from self-compiled [depends](#dependencies) or install
 
 OpenSSL 3.5 or later is required for Q addresses (ML-DSA-44).
 
-SQLite is required for the descriptor wallet:
+SQLite is required for the descriptor wallet, which every wallet with 12 words is:
 
     sudo apt install libsqlite3-dev
 
-Berkeley DB is only required for the legacy wallet, which is the wallet with Q addresses. The distributed executables use
+Berkeley DB is only required for the legacy wallet, the wallet of all older versions. The distributed executables use
 Berkeley DB 5.3, and so do Ubuntu and Debian:
 
     sudo apt install libdb5.3++-dev
@@ -113,11 +113,11 @@ Now, you can either build from self-compiled [depends](#dependencies) or install
 
     sudo dnf install libevent-devel boost-devel openssl-devel
 
-SQLite is required for the descriptor wallet:
+SQLite is required for the descriptor wallet, which every wallet with 12 words is:
 
     sudo dnf install sqlite-devel
 
-Berkeley DB is only required for the legacy wallet, which is the wallet with Q addresses. The distributed executables use
+Berkeley DB is only required for the legacy wallet, the wallet of all older versions. The distributed executables use
 Berkeley DB 5.3, and so does Fedora:
 
     sudo dnf install libdb-devel libdb-cxx-devel

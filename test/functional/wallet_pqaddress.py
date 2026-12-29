@@ -2,7 +2,10 @@
 # Copyright (c) 2026 The Kotia developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Receive and spend coins of Q addresses, which are protected by an ML-DSA-44 signature."""
+"""Receive and spend coins of Q addresses, which are protected by an ML-DSA-44 signature.
+
+There are two kinds of wallets with Q addresses. In legacy wallets, every address has a random key of its
+own. In descriptor wallets with words, the keys come from the words (see also wallet_mnemonic.py)."""
 
 from decimal import Decimal
 import subprocess
@@ -33,15 +36,16 @@ KEY_PARTS = [520, 520, 272]
 SIGNATURE_PARTS = [520, 520, 520, 520, 340]
 # Outpoint, length of the scriptSig, scriptSig (each piece with an opcode and two bytes of length), sequence
 INPUT_SIZE = 36 + 3 + sum(KEY_PARTS) + sum(SIGNATURE_PARTS) + 8 * 3 + 4
-# An output that pays to a normal address
+# An output that pays to a normal address, and one that pays to a Q address
 OUTPUT_SIZE = 34
+Q_OUTPUT_SIZE = 31
 FEE_PER_BYTE = Decimal("0.0000001")
 PASSPHRASE = "a passphrase"
 
 
-def transaction_size(inputs, outputs):
+def transaction_size(inputs, outputs, q_outputs=0):
     """Version, time, number of inputs, inputs, number of outputs, outputs, locktime"""
-    return 4 + 4 + 1 + inputs * INPUT_SIZE + 1 + outputs * OUTPUT_SIZE + 4
+    return 4 + 4 + 1 + inputs * INPUT_SIZE + 1 + outputs * OUTPUT_SIZE + q_outputs * Q_OUTPUT_SIZE + 4
 
 
 def flip_bit(tx, part):
@@ -52,8 +56,7 @@ def flip_bit(tx, part):
 
 class WalletPQAddressTest(BitcoinTestFramework):
     def add_options(self, parser):
-        # Only the legacy wallet can have Q addresses
-        self.add_wallet_options(parser, descriptors=False)
+        self.add_wallet_options(parser)
 
     def set_test_params(self):
         self.num_nodes = 2
@@ -79,19 +82,34 @@ class WalletPQAddressTest(BitcoinTestFramework):
         assert_equal((coin["address"], coin["amount"]), (address, amount))
         return {"txid": txid, "vout": coin["vout"]}
 
+    def check_change(self, address, coin_address):
+        """The change of a coin on a Q address goes to a new Q address, or back to the same one in wallets without words"""
+        assert_equal(base58_to_byte(address)[1], Q_ADDRESS_BYTE)
+        if not self.words:
+            assert_equal(address, coin_address)
+            return
+        info = self.wallet.getaddressinfo(address)
+        assert_equal((info["ismine"], info["ischange"], info["hdkeypath"]), (True, True, f"m/204h/1h/0h/1h/{self.change_index}h"))
+        self.change_index += 1
+
     def run_test(self):
         self.funder, self.node = self.nodes
-        self.node.createwallet(wallet_name="q")
+        self.words = self.options.descriptors
+        self.node.createwallet(wallet_name="q", mnemonic=self.words)
         self.wallet = self.node.get_wallet_rpc("q")
         self.addresses = []
+        self.change_index = 0
         self.test_address()
         self.test_receive_and_spend()
+        self.test_change()
         self.test_signatures()
         self.test_psbt()
         self.test_many_coins()
         self.test_watch_only()
         self.test_encryption_and_backup()
-        self.test_no_migration()
+        if not self.words:
+            self.test_no_migration()
+        self.test_default_type()
         self.test_other_wallets()
 
     def test_address(self):
@@ -104,6 +122,7 @@ class WalletPQAddressTest(BitcoinTestFramework):
         info = self.wallet.getaddressinfo(self.address)
         assert_equal((info["ismine"], info["solvable"], info["iswatchonly"], info["ischange"]), (True, True, False, False))
         assert_equal((info["scriptPubKey"], info["labels"]), (script, ["savings"]))
+        assert_equal(info.get("hdkeypath"), "m/204h/1h/0h/0h/0h" if self.words else None)
         self.descriptor = info["desc"]
         pubkey = bytes.fromhex(self.descriptor[len("pqkh("):self.descriptor.index(")")])
         assert_equal((len(pubkey), hash160(pubkey)), (sum(KEY_PARTS), payload))
@@ -119,13 +138,22 @@ class WalletPQAddressTest(BitcoinTestFramework):
         assert_equal((info["type"], info["address"], info["asm"]), ("pqkeyhash", self.address, f"{payload.hex()} OP_NOP4"))
         assert "p2sh" not in info
         assert self.new_address() != self.address
+        # The other command for new addresses can make them, too
+        address = self.wallet.getnewaddress("", "q-legacy")
+        assert_equal((base58_to_byte(address)[1], self.wallet.getaddressinfo(address)["ismine"]), (Q_ADDRESS_BYTE, True))
+        self.addresses.append(address)
 
         self.log.info("What a Q key can not be used for")
-        assert_raises_rpc_error(-3, "use backupwallet", self.wallet.dumpprivkey, self.address)
-        assert_raises_rpc_error(-4, "use backupwallet", self.wallet.dumpwallet, self.node.datadir_path / "dump.txt")
         assert_raises_rpc_error(-3, "Address does not refer to key", self.wallet.signmessage, self.address, "message")
         assert_raises_rpc_error(-3, "Address does not refer to key", self.node.verifymessage, self.address, "", "message")
-        assert_raises_rpc_error(-5, "does not refer to a key", self.wallet.addmultisigaddress, 1, [self.address])
+        key = self.funder.getaddressinfo(self.funder.getnewaddress())["pubkey"]
+        assert_raises_rpc_error(-5, "createmultisig cannot create Q multisig addresses", self.node.createmultisig, 1, [key], "q-legacy")
+        if not self.words:
+            assert_raises_rpc_error(-3, "use backupwallet", self.wallet.dumpprivkey, self.address)
+            assert_raises_rpc_error(-4, "use backupwallet", self.wallet.dumpwallet, self.node.datadir_path / "dump.txt")
+            assert_raises_rpc_error(-5, "does not refer to a key", self.wallet.addmultisigaddress, 1, [self.address])
+            assert_raises_rpc_error(-5, "Q multisig addresses cannot be created", self.wallet.addmultisigaddress, 1, [key], "", "q-legacy")
+            assert_raises_rpc_error(-12, "No q-legacy addresses available", self.wallet.getrawchangeaddress, "q-legacy")
 
     def test_receive_and_spend(self):
         self.log.info("Receive coins and spend them")
@@ -138,12 +166,15 @@ class WalletPQAddressTest(BitcoinTestFramework):
         txid = self.wallet.sendtoaddress(self.funder.getnewaddress(), 10)
         tx = self.node.getrawtransaction(txid, True)
         assert_equal([len(part) for part in CScript(bytes.fromhex(tx["vin"][0]["scriptSig"]["hex"]))], KEY_PARTS + SIGNATURE_PARTS)
-        assert_equal((tx["size"], tx["vsize"]), (transaction_size(1, 2),) * 2)
+        assert_equal((tx["size"], tx["vsize"]), (transaction_size(1, 1, q_outputs=1),) * 2)
         # The wallet knows the size before it signs, so the fee is exact
         fee = tx["size"] * FEE_PER_BYTE
         assert_equal(self.wallet.gettransaction(txid)["fee"], -fee)
         self.confirm()
         assert_equal(self.wallet.getbalance(), 90 - fee)
+        coin, = self.wallet.listunspent()
+        assert_equal(coin["amount"], 90 - fee)
+        self.check_change(coin["address"], self.address)
 
         self.log.info("Pay from one Q address to another and empty the wallet")
         other = self.new_address()
@@ -154,6 +185,42 @@ class WalletPQAddressTest(BitcoinTestFramework):
         self.wallet.sendall([self.funder.getnewaddress()])
         self.confirm()
         assert_equal(self.wallet.getbalance(), 0)
+
+    def spend(self, coins, amount, **options):
+        """Pay with exactly these coins and return the address of the change, or nothing"""
+        receiver = self.funder.getnewaddress()
+        txid = self.wallet.send({receiver: amount}, inputs=coins, add_inputs=False, **options)["txid"]
+        self.confirm()
+        tx = self.node.getrawtransaction(txid, True)
+        assert_equal(len(tx["vin"]), len(coins))
+        # The signature of a normal coin can be one byte shorter than expected
+        assert -self.wallet.gettransaction(txid)["fee"] / FEE_PER_BYTE - tx["size"] in (0, 1)
+        change = [out["scriptPubKey"]["address"] for out in tx["vout"] if out["scriptPubKey"]["address"] != receiver]
+        assert len(change) <= 1
+        return change[0] if change else None
+
+    def test_change(self):
+        self.log.info("Coins of Q addresses stay on Q addresses, whatever they are spent with")
+        normal = self.wallet.getnewaddress(address_type="legacy")
+        other = self.new_address()
+        self.check_change(self.spend([self.receive(self.address, 3), self.receive(normal, 20)], 22), self.address)
+        # The address of the largest coin
+        self.check_change(self.spend([self.receive(self.address, 3), self.receive(other, 4)], 5), other)
+        self.check_change(self.spend([self.receive(other, 3), self.receive(self.address, 4)], 5), self.address)
+
+        self.log.info("Change of other coins does not, and neither does it if the user says so")
+        coins = [self.receive(self.address, 3) for _ in range(3)]
+        for address in (self.spend([self.receive(normal, 5)], 1), self.spend([coins[0]], 1, change_type="legacy")):
+            assert_equal(base58_to_byte(address)[1], 66)
+            assert_equal(self.wallet.getaddressinfo(address)["ischange"], True)
+        assert_equal(self.spend([coins[1]], 1, change_address=normal), normal)
+
+        self.log.info("No Q address is used up if there is no change")
+        assert_equal(self.spend([coins[2]], 3, subtract_fee_from_outputs=[0]), None)
+        if self.words:
+            self.check_change(self.wallet.getrawchangeaddress("q-legacy"), None)
+        self.wallet.sendall([self.funder.getnewaddress()])
+        self.confirm()
 
     def submit(self, tx):
         """Put a transaction into a block and return the answer of the node"""
@@ -225,7 +292,8 @@ class WalletPQAddressTest(BitcoinTestFramework):
         self.log.info("Sign a PSBT")
         coin = self.receive(self.address, 30)
         psbt = self.wallet.walletcreatefundedpsbt([coin], {self.funder.getnewaddress(): 20})
-        assert_equal(psbt["fee"], transaction_size(1, 2) * FEE_PER_BYTE)
+        assert_equal(psbt["fee"], transaction_size(1, 1, q_outputs=1) * FEE_PER_BYTE)
+        self.check_change(self.node.decodepsbt(psbt["psbt"])["tx"]["vout"][psbt["changepos"]]["scriptPubKey"]["address"], self.address)
         assert_equal(self.funder.walletprocesspsbt(psbt["psbt"])["complete"], False)
         signed = self.wallet.walletprocesspsbt(psbt["psbt"])
         assert_equal(signed["complete"], True)
@@ -242,59 +310,86 @@ class WalletPQAddressTest(BitcoinTestFramework):
         assert_raises_rpc_error(-6, "The inputs size exceeds the maximum weight", self.wallet.sendtoaddress, self.funder.getnewaddress(), 26)
         txid = self.wallet.sendtoaddress(self.funder.getnewaddress(), 25)
         tx = self.node.getrawtransaction(txid, True)
-        assert_equal((len(tx["vin"]), tx["size"]), (26, transaction_size(26, 2)))
+        assert_equal((len(tx["vin"]), tx["size"]), (26, transaction_size(26, 1, q_outputs=1)))
         assert_equal(self.wallet.gettransaction(txid)["fee"], -tx["size"] * FEE_PER_BYTE)
+        change, = [out["scriptPubKey"]["address"] for out in tx["vout"] if out["scriptPubKey"]["type"] == "pqkeyhash"]
+        if self.words:
+            self.check_change(change, None)
+        else:
+            assert change in self.addresses[-30:]
         self.confirm()
         assert_equal(self.wallet.gettransaction(txid)["confirmations"], 1)
+        self.wallet.sendall([self.funder.getnewaddress()])
+        self.confirm()
 
     def test_watch_only(self):
         self.log.info("Watch a Q address without its key")
         self.receive(self.address, 7)
         self.node.createwallet(wallet_name="watch", disable_private_keys=True)
         watch = self.node.get_wallet_rpc("watch")
-        watch.importaddress(self.address)
-        assert_equal(watch.getbalances()["watchonly"]["trusted"], 7)
+        if self.words:
+            assert_equal(watch.importdescriptors([{"desc": self.descriptor, "timestamp": "now"}]), [{"success": True}])
+            balance = watch.getbalances()["mine"]["trusted"]
+            expected = (True, False, True)
+            error = "This wallet can not have Q addresses"
+        else:
+            watch.importaddress(self.address)
+            balance = watch.getbalances()["watchonly"]["trusted"]
+            expected = (False, True, False)
+            error = "Private keys are disabled"
+        assert_equal(balance, 7)
         info = watch.getaddressinfo(self.address)
-        assert_equal((info["ismine"], info["iswatchonly"], info["solvable"]), (False, True, False))
-        assert_raises_rpc_error(-4, "Private keys are disabled", watch.getnewpqaddress)
+        assert_equal((info["ismine"], info["iswatchonly"], info["solvable"]), expected)
+        assert_raises_rpc_error(-4, error, watch.getnewpqaddress)
         assert_equal(self.node.scantxoutset("start", [self.descriptor])["total_amount"], 7)
         watch.unloadwallet()
 
-    def seeds(self, *, encrypted):
-        """Unload the wallet, read the seeds of the Q keys from its file, load it again"""
+    def secrets(self, *, encrypted):
+        """Unload the wallet, read the secrets of the Q keys from its file, load it again"""
         self.wallet.unloadwallet()
         files = {}
-        # The wallet tool can read the file with Berkeley DB or on its own
-        for option in ([], ["-withinternalbdb"]):
+        # The wallet tool can read a file of Berkeley DB with it or on its own
+        for option in ([], ["-withinternalbdb"])[:1 if self.words else 2]:
             dump = self.node.datadir_path / "records.txt"
             dump.unlink(missing_ok=True)
             subprocess.run([self.options.bitcoinwallet, f"-datadir={self.node.datadir_path}", f"-chain={self.chain}",
                             "-wallet=q", f"-dumpfile={dump}", *option, "dump"], check=True, capture_output=True)
             files[len(option)] = sorted(dump.read_text().splitlines()[2:-1])
-        assert_equal(files[0], files[1])
+        assert_equal(files[0], files.get(1, files[0]))
         self.node.loadwallet("q")
-        name = b"pqcKey" if encrypted else b"pqkey"
-        start = bytes([len(name)]) + name
-        return [bytes.fromhex(value)[1:33] for key, value in (line.split(",") for line in files[0]) if bytes.fromhex(key).startswith(start)]
+        # The names of the records, and the size of a secret in clear text
+        if self.words:
+            records = {b"cmnemonic": 0, b"pqchainckey": 0} if encrypted else {b"mnemonic": 16, b"pqchainkey": 64}
+        else:
+            records = {b"pqcKey": 0} if encrypted else {b"pqkey": 32}
+        return [bytes.fromhex(value)[1:1 + size] for name, size in records.items() for key, value in (line.split(",") for line in files[0])
+                if bytes.fromhex(key).startswith(bytes([len(name)]) + name)]
 
     def test_encryption_and_backup(self):
-        self.log.info("A backup has all Q addresses that existed then")
+        self.log.info("A backup has all Q addresses that existed then. The words have all later ones, too")
         backup = self.node.datadir_path / "q.bak"
         self.wallet.backupwallet(backup)
         later = self.new_address()
 
         self.log.info("Q keys in an encrypted wallet")
-        seeds = self.seeds(encrypted=False)
-        assert_equal(len(set(seeds)), len(self.addresses))
+        # The words and four chains of Q addresses, or a key for each address
+        expected = 5 if self.words else len(self.addresses)
+        secrets = self.secrets(encrypted=False)
+        assert_equal(len(set(secrets)), expected)
+        assert all(len(secret) >= 16 for secret in secrets)
         self.wallet.encryptwallet(PASSPHRASE)
-        assert_equal(self.seeds(encrypted=False), [])
-        assert_equal(len(self.seeds(encrypted=True)), len(self.addresses))
+        assert_equal(self.secrets(encrypted=False), [])
+        assert_equal(len(self.secrets(encrypted=True)), expected)
         # Not one of them is left in clear text
         for file in (self.node.chain_path / "q").rglob("*"):
             if file.is_file():
                 content = file.read_bytes()
-                assert not any(seed in content for seed in seeds), file
-        assert_raises_rpc_error(-13, "Please enter the wallet passphrase", self.wallet.getnewpqaddress)
+                assert not any(secret[:32] in content for secret in secrets), file
+        if self.words:
+            # Some addresses are prepared
+            self.receive(self.new_address(), 1)
+        else:
+            assert_raises_rpc_error(-13, "Please enter the wallet passphrase", self.wallet.getnewpqaddress)
         assert_raises_rpc_error(-13, "Please enter the wallet passphrase", self.wallet.sendtoaddress, self.address, 1)
         assert_raises_rpc_error(-14, "The wallet passphrase entered was incorrect", self.wallet.walletpassphrase, "wrong", 60)
         self.wallet.walletpassphrase(PASSPHRASE, 600)
@@ -318,7 +413,7 @@ class WalletPQAddressTest(BitcoinTestFramework):
         self.log.info("Restore the backup")
         self.node.restorewallet("copy", backup)
         copy = self.node.get_wallet_rpc("copy")
-        assert_equal([copy.getaddressinfo(address)["ismine"] for address in (self.address, later, encrypted)], [True, False, False])
+        assert_equal([copy.getaddressinfo(address)["ismine"] for address in (self.address, later, encrypted)], [True, self.words, self.words])
         coin = [coin for coin in copy.listunspent() if coin["address"] == self.address][0]
         raw = self.node.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], {later: coin["amount"] - Decimal("0.01")})
         self.node.sendrawtransaction(copy.signrawtransactionwithwallet(raw)["hex"])
@@ -339,11 +434,34 @@ class WalletPQAddressTest(BitcoinTestFramework):
         assert_equal((self.wallet.getwalletinfo()["descriptors"], self.wallet.getbalance()), (False, self.balance))
         assert_equal(sorted(folder.iterdir()), files)
 
+    def test_default_type(self):
+        self.log.info("Every new address can be a Q address, and the change of all coins can go to one if the wallet has Q addresses for change")
+        self.restart_node(1, extra_args=["-addresstype=q-legacy"])
+        self.connect_nodes(0, 1)
+        self.node.loadwallet("q")
+        self.wallet = self.node.get_wallet_rpc("q")
+        if not self.words:
+            assert_raises_rpc_error(-12, "Unlock the wallet to create a Q address", self.wallet.getnewaddress)
+        self.wallet.walletpassphrase(PASSPHRASE, 600)
+        assert_equal(base58_to_byte(self.wallet.getnewaddress())[1], Q_ADDRESS_BYTE)
+        change = self.spend([self.receive(self.wallet.getnewaddress(address_type="legacy"), 5)], 1)
+        self.balance += 4 - Decimal(self.wallet.listtransactions(count=1)[0]["fee"]).copy_abs()
+        if self.words:
+            self.check_change(change, None)
+        else:
+            assert_equal(base58_to_byte(change)[1], 66)
+        assert_equal(self.wallet.getbalance(), self.balance)
+        self.restart_node(1)
+        self.connect_nodes(0, 1)
+        self.node.loadwallet("q")
+        self.wallet = self.node.get_wallet_rpc("q")
+
     def test_other_wallets(self):
-        self.log.info("Descriptor wallets have no Q addresses")
+        self.log.info("Descriptor wallets have Q addresses only if they have words")
         self.node.createwallet(wallet_name="descriptors", descriptors=True)
         descriptors = self.node.get_wallet_rpc("descriptors")
-        assert_raises_rpc_error(-4, "Error: Q addresses need a legacy wallet", descriptors.getnewpqaddress)
+        assert_raises_rpc_error(-4, "This wallet can not have Q addresses", descriptors.getnewpqaddress)
+        assert_raises_rpc_error(-12, "No q-legacy addresses available", descriptors.getnewaddress, "", "q-legacy")
         # But they can pay to one
         self.funder.sendtoaddress(descriptors.getnewaddress(), 5)
         self.confirm()

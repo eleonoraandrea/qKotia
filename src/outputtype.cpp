@@ -21,6 +21,8 @@ static const std::string OUTPUT_TYPE_STRING_P2SH_SEGWIT = "p2sh-segwit";
 static const std::string OUTPUT_TYPE_STRING_BECH32 = "bech32";
 static const std::string OUTPUT_TYPE_STRING_BECH32M = "bech32m";
 static const std::string OUTPUT_TYPE_STRING_UNKNOWN = "unknown";
+static const std::string OUTPUT_TYPE_STRING_PQ_LEGACY = "q-legacy";
+static const std::string OUTPUT_TYPE_STRING_PQ_SEGWIT = "q-segwit";
 
 std::optional<OutputType> ParseOutputType(const std::string& type)
 {
@@ -32,6 +34,10 @@ std::optional<OutputType> ParseOutputType(const std::string& type)
         return OutputType::BECH32;
     } else if (type == OUTPUT_TYPE_STRING_BECH32M) {
         return OutputType::BECH32M;
+    } else if (type == OUTPUT_TYPE_STRING_PQ_LEGACY) {
+        return OutputType::PQ_LEGACY;
+    } else if (type == OUTPUT_TYPE_STRING_PQ_SEGWIT) {
+        return OutputType::PQ_SEGWIT;
     }
     return std::nullopt;
 }
@@ -39,9 +45,11 @@ std::optional<OutputType> ParseOutputType(const std::string& type)
 bool IsOutputTypeAvailable(OutputType type)
 {
     switch (type) {
-    case OutputType::LEGACY: return true;
+    case OutputType::LEGACY:
+    case OutputType::PQ_LEGACY: return true;
     case OutputType::P2SH_SEGWIT:
-    case OutputType::BECH32: return Params().GetConsensus().HasSegwit();
+    case OutputType::BECH32:
+    case OutputType::PQ_SEGWIT: return Params().GetConsensus().HasSegwit();
     case OutputType::BECH32M: return Params().GetConsensus().HasTaproot();
     case OutputType::UNKNOWN: return false;
     } // no default case, so the compiler can warn about missing cases
@@ -56,6 +64,8 @@ const std::string& FormatOutputType(OutputType type)
     case OutputType::BECH32: return OUTPUT_TYPE_STRING_BECH32;
     case OutputType::BECH32M: return OUTPUT_TYPE_STRING_BECH32M;
     case OutputType::UNKNOWN: return OUTPUT_TYPE_STRING_UNKNOWN;
+    case OutputType::PQ_LEGACY: return OUTPUT_TYPE_STRING_PQ_LEGACY;
+    case OutputType::PQ_SEGWIT: return OUTPUT_TYPE_STRING_PQ_SEGWIT;
     } // no default case, so the compiler can warn about missing cases
     assert(false);
 }
@@ -76,7 +86,9 @@ CTxDestination GetDestinationForKey(const CPubKey& key, OutputType type)
         }
     }
     case OutputType::BECH32M:
-    case OutputType::UNKNOWN: {} // This function should never be used with BECH32M or UNKNOWN, so let it assert
+    case OutputType::PQ_LEGACY:
+    case OutputType::PQ_SEGWIT:
+    case OutputType::UNKNOWN: {} // This function should never be used with BECH32M, a Q address or UNKNOWN, so let it assert
     } // no default case, so the compiler can warn about missing cases
     assert(false);
 }
@@ -116,7 +128,9 @@ CTxDestination AddAndGetDestinationForScript(FlatSigningProvider& keystore, cons
         }
     }
     case OutputType::BECH32M:
-    case OutputType::UNKNOWN: {} // This function should not be used for BECH32M or UNKNOWN, so let it assert
+    case OutputType::PQ_LEGACY:
+    case OutputType::PQ_SEGWIT:
+    case OutputType::UNKNOWN: {} // This function should not be used for BECH32M, a Q address or UNKNOWN, so let it assert
     } // no default case, so the compiler can warn about missing cases
     assert(false);
 }
@@ -130,8 +144,13 @@ std::optional<OutputType> OutputTypeFromDestination(const CTxDestination& dest) 
         std::holds_alternative<WitnessV0ScriptHash>(dest)) {
         return OutputType::BECH32;
     }
+    if (std::holds_alternative<PQKeyHash>(dest)) {
+        return OutputType::PQ_LEGACY;
+    }
+    if (std::holds_alternative<WitnessV2P2MR>(dest)) {
+        return OutputType::PQ_SEGWIT;
+    }
     if (std::holds_alternative<WitnessV1Taproot>(dest) ||
-        std::holds_alternative<WitnessV2P2MR>(dest) ||
         std::holds_alternative<WitnessUnknown>(dest)) {
         return OutputType::BECH32M;
     }

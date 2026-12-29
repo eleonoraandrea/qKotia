@@ -6,7 +6,10 @@
 #ifndef BITCOIN_WALLET_WALLETDB_H
 #define BITCOIN_WALLET_WALLETDB_H
 
+#include <outputtype.h>
+#include <script/keyorigin.h>
 #include <script/sign.h>
+#include <wallet/crypter.h>
 #include <wallet/db.h>
 #include <wallet/mnemonic.h>
 #include <wallet/walletutil.h>
@@ -82,9 +85,12 @@ extern const std::string OLD_KEY;
 extern const std::string ORDERPOSNEXT;
 extern const std::string POOL;
 extern const std::string MNEMONIC;
-extern const std::string MNEMONIC_CHAIN;
 extern const std::string MNEMONIC_CRYPTED;
-extern const std::string MNEMONIC_PQ;
+extern const std::string MNEMONIC_STATE;
+extern const std::string PQ_CHAIN;
+extern const std::string PQ_CHAIN_CRYPTED_KEY;
+extern const std::string PQ_CHAIN_KEY;
+extern const std::string PQ_CHAIN_PUBKEY;
 extern const std::string PQ_CRYPTED_KEY;
 extern const std::string PQ_KEY;
 extern const std::string PURPOSE;
@@ -140,28 +146,43 @@ public:
     }
 };
 
-/** State of a wallet whose keys are derived from words (see wallet/mnemonic.h) */
-class CMnemonicChain
+/** What the wallet file says about its words (see wallet/mnemonic.h), without the words */
+class MnemonicState
 {
 public:
-    static constexpr int CURRENT_VERSION{1};
-    //! Creation time of a restored wallet: the whole block chain has to be scanned
-    static constexpr int64_t TIME_RESTORED{1};
+    static constexpr uint8_t CURRENT_VERSION{1};
 
-    int nVersion{CURRENT_VERSION};
-    CKeyID masterKeyID;           //!< hash160 of the root public key
-    int64_t nCreateTime{0};
-    uint32_t nExternalCounter{0}; //!< next key of the receiving chain to derive
-    uint32_t nInternalCounter{0}; //!< next key of the change chain to derive
-    uint32_t nPQNext{0};          //!< first Q key that has not been handed out
-    bool fRescan{false};          //!< a scan is still to be done, or missed keys because the wallet was locked
+    uint8_t version{CURRENT_VERSION};
+    CKeyID master_key_id;    //!< hash160 of the root public key
+    bool restored{false};    //!< the words may have been used before this wallet was made
+    bool scan_needed{false}; //!< the whole block chain has to be scanned: not done yet, or payments may have been missed
 
-    SERIALIZE_METHODS(CMnemonicChain, obj)
+    SERIALIZE_METHODS(MnemonicState, obj) { READWRITE(obj.version, obj.master_key_id, obj.restored, obj.scan_needed); }
+};
+
+/** A chain of Q addresses of a descriptor wallet, see PQScriptPubKeyMan. Nothing in here is secret. */
+class PQKeyChain
+{
+public:
+    static constexpr uint8_t CURRENT_VERSION{1};
+
+    uint8_t version{CURRENT_VERSION};
+    OutputType type{OutputType::PQ_LEGACY};
+    bool internal{false};
+    CKeyID key_id;           //!< hash160 of the secp256k1 public key of the node that all keys of the chain come from
+    KeyOriginInfo origin;    //!< path to this node
+    int64_t creation_time{0};
+    uint32_t next_index{0};  //!< first address that was not handed out yet
+
+    SERIALIZE_METHODS(PQKeyChain, obj)
     {
-        READWRITE(obj.nVersion, obj.masterKeyID, obj.nCreateTime, obj.nExternalCounter, obj.nInternalCounter, obj.nPQNext, obj.fRescan);
+        uint8_t type_number{static_cast<uint8_t>(obj.type)};
+        READWRITE(obj.version, type_number, obj.internal, obj.key_id, obj.origin, obj.creation_time, obj.next_index);
+        SER_READ(obj, obj.type = static_cast<OutputType>(type_number));
     }
 
-    bool IsRestored() const { return nCreateTime == TIME_RESTORED; }
+    //! The same for the same chain in every wallet
+    uint256 GetID() const;
 };
 
 class CKeyMetadata
@@ -316,10 +337,14 @@ public:
     //! write the hdchain model (external chain child index counter)
     bool WriteHDChain(const CHDChain& chain);
 
-    bool WriteMnemonic(const CKeyID& id, const mnemonic::SecureBytes& entropy);
-    bool WriteCryptedMnemonic(const CKeyID& id, const std::vector<unsigned char>& crypted_entropy);
-    bool WriteMnemonicChain(const CMnemonicChain& chain);
-    bool WriteMnemonicPQKey(uint32_t index, const CPQKeyID& id);
+    bool WriteMnemonic(const mnemonic::SecureBytes& entropy);
+    bool WriteCryptedMnemonic(const std::vector<unsigned char>& crypted_entropy);
+    bool WriteMnemonicState(const MnemonicState& state);
+
+    bool WritePQChain(const uint256& id, const PQKeyChain& chain);
+    bool WritePQChainKey(const uint256& id, const CKeyingMaterial& secret);
+    bool WriteCryptedPQChainKey(const uint256& id, const std::vector<unsigned char>& crypted_secret);
+    bool WritePQChainPubKey(const uint256& id, uint32_t index, const std::vector<unsigned char>& pubkey);
 
     //! Delete records of the given types
     bool EraseRecords(const std::unordered_set<std::string>& types);
@@ -359,8 +384,6 @@ bool LoadPQKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::st
 bool LoadCryptedPQKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
 bool LoadEncryptionKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
 bool LoadHDChain(CWallet* pwallet, DataStream& ssValue, std::string& strErr);
-//! Loads one of the records of a wallet with words, type is one of DBKeys::MNEMONIC*
-bool LoadMnemonicRecord(CWallet* pwallet, const std::string& type, DataStream& ssKey, DataStream& ssValue, std::string& strErr);
 } // namespace wallet
 
 #endif // BITCOIN_WALLET_WALLETDB_H

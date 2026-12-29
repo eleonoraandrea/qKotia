@@ -146,7 +146,7 @@ class WalletStakingTest(BitcoinTestFramework):
     def test_addresses(self):
         self.q_address = self.staker.getnewpqaddress("stake")
         self.q_script = self.staker.getaddressinfo(self.q_address)["scriptPubKey"]
-        self.segwit_address = self.staker.getnewpqaddress("stake", "bech32m")
+        self.segwit_address = self.staker.getnewpqaddress("stake", "q-segwit")
         self.segwit_script = self.staker.getaddressinfo(self.segwit_address)["scriptPubKey"]
         self.mine(MATURITY + 1)
         for _ in range(12):

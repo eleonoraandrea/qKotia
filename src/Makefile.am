@@ -359,6 +359,7 @@ BITCOIN_CORE_H = \
   wallet/load.h \
   wallet/mnemonic.h \
   wallet/mnemonic_english.h \
+  wallet/pqscriptpubkeyman.h \
   wallet/migrate.h \
   wallet/receive.h \
   wallet/rpc/staking.h \
@@ -523,6 +524,7 @@ libbitcoin_wallet_a_SOURCES = \
   wallet/interfaces.cpp \
   wallet/load.cpp \
   wallet/mnemonic.cpp \
+  wallet/pqscriptpubkeyman.cpp \
   wallet/migrate.cpp \
   wallet/receive.cpp \
   wallet/rpc/addresses.cpp \

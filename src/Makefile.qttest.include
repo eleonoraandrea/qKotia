@@ -14,6 +14,7 @@ TEST_QT_MOC_CPP = \
 if ENABLE_WALLET
 TEST_QT_MOC_CPP += \
   qt/test/moc_addressbooktests.cpp \
+  qt/test/moc_walletsetuptests.cpp \
   qt/test/moc_wallettests.cpp
 endif # ENABLE_WALLET
 
@@ -24,6 +25,7 @@ TEST_QT_H = \
   qt/test/rpcnestedtests.h \
   qt/test/uritests.h \
   qt/test/util.h \
+  qt/test/walletsetuptests.h \
   qt/test/wallettests.h
 
 qt_test_test_kotia_qt_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BITCOIN_QT_INCLUDES) \
@@ -41,6 +43,7 @@ qt_test_test_kotia_qt_SOURCES = \
 if ENABLE_WALLET
 qt_test_test_kotia_qt_SOURCES += \
   qt/test/addressbooktests.cpp \
+  qt/test/walletsetuptests.cpp \
   qt/test/wallettests.cpp \
   wallet/test/wallet_test_fixture.cpp
 endif # ENABLE_WALLET

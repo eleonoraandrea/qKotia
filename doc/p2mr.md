@@ -181,12 +181,15 @@ An output below 0.0003081 KOT is dust: to spend it would cost more.
 
 ## Wallet and commands
 
-- `getnewpqaddress "label" "bech32m"` gives an address with one ML-DSA-44 key, the *Receive* page has it as *Quantum Q
+- `getnewpqaddress "label" "q-segwit"` gives an address with one ML-DSA-44 key, the *Receive* page has it as *Quantum Q
   (SegWit)*. Without the second argument it is a Q address.
-- Every ML-DSA-44 key of a wallet has both addresses. The wallet finds coins on both of them, also after it was restored
-  from its 12 words, and one backup covers both.
-- The descriptor of such an address is `mr(pqk(<public key in hex>))`, see [descriptors.md](descriptors.md). A wallet can
-  not import it.
+- In a wallet with 12 words, both types of addresses have keys of their own: `m/204'/10'/0'/0'/i'` those that start with Q
+  and `m/360'/10'/0'/0'/i'` these (with `1'` instead of `10'` on test chains, and `1'` instead of the last `0'` for change).
+  The private key of the last step is the 32-byte seed of ML-DSA-44. All steps are hardened, because an ECDSA public key
+  that others know would tell a quantum computer all keys below it.
+- In a legacy wallet, every ML-DSA-44 key has both addresses, and the wallet finds coins on both of them.
+- The descriptor of such an address is `mr(pqk(<public key in hex>))`, see [descriptors.md](descriptors.md). A
+  descriptor wallet without private keys can watch the address with it.
 - Trees with more than one script and scripts with more than one key are valid, but the wallet neither makes nor signs
   them yet.
 

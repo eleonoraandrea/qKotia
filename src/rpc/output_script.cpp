@@ -136,6 +136,8 @@ static RPCHelpMan createmultisig()
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[2].get_str()));
                 } else if (parsed.value() == OutputType::BECH32M) {
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "createmultisig cannot create bech32m multisig addresses");
+                } else if (IsPQOutputType(*parsed)) {
+                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "createmultisig cannot create Q multisig addresses");
                 }
                 output_type = parsed.value();
                 EnsureOutputTypeAvailable(output_type);

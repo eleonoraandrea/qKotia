@@ -783,8 +783,6 @@ public:
 /** Whether the rules of the chain protect the coins of this address */
 bool IsDestinationAvailable(const CTxDestination& dest)
 {
-    // It comes with SegWit, the other Bech32m addresses are those of Taproot
-    if (std::holds_alternative<WitnessV2P2MR>(dest)) return IsOutputTypeAvailable(OutputType::BECH32);
     const auto type{OutputTypeFromDestination(dest)};
     return !type || IsOutputTypeAvailable(*type);
 }
@@ -918,6 +916,7 @@ protected:
     }
 public:
     explicit PQKHDescriptor(std::vector<unsigned char> pubkey) : DescriptorImpl({}, "pqkh"), m_pubkey(std::move(pubkey)) {}
+    std::optional<OutputType> GetOutputType() const override { return OutputType::PQ_LEGACY; }
     bool IsSingleType() const final { return true; }
     bool ToPrivateString(const SigningProvider& arg, std::string& out) const final { return false; }
 
@@ -948,9 +947,7 @@ protected:
     }
 public:
     explicit MRDescriptor(std::vector<unsigned char> pubkey) : DescriptorImpl({}, "mr"), m_pubkey(std::move(pubkey)) {}
-    std::optional<OutputType> GetOutputType() const override { return OutputType::BECH32M; }
-    // The other Bech32m addresses are those of Taproot
-    bool IsAvailable() const override { return IsOutputTypeAvailable(OutputType::BECH32); }
+    std::optional<OutputType> GetOutputType() const override { return OutputType::PQ_SEGWIT; }
     bool IsSingleType() const final { return true; }
     bool ToPrivateString(const SigningProvider& arg, std::string& out) const final { return false; }
 

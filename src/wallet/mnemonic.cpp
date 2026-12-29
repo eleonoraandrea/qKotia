@@ -13,16 +13,12 @@
 #include <wallet/mnemonic_english.h>
 
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 
 namespace wallet::mnemonic {
 
 static constexpr unsigned int HARDENED = 0x80000000;
-
-static bool IsEntropySize(size_t size)
-{
-    return size == 16 || size == 20 || size == 24 || size == 28 || size == 32;
-}
 
 const char* GetWord(unsigned int index)
 {
@@ -44,7 +40,7 @@ int FindWord(const std::string& word)
 bool EntropyToWords(const SecureBytes& entropy, SecureString& words)
 {
     words.clear();
-    if (!IsEntropySize(entropy.size()))
+    if (entropy.size() != ENTROPY_SIZE)
         return false;
 
     unsigned char hash[CSHA256::OUTPUT_SIZE];
@@ -55,9 +51,8 @@ bool EntropyToWords(const SecureBytes& entropy, SecureString& words)
     bits.push_back(hash[0]);
     memory_cleanse(hash, sizeof(hash));
 
-    const unsigned int nWords = entropy.size() * 3 / 4;
-    words.reserve(nWords * 9);
-    for (unsigned int i = 0; i < nWords; i++) {
+    words.reserve(NUM_WORDS * 9);
+    for (unsigned int i = 0; i < NUM_WORDS; i++) {
         unsigned int index = 0;
         for (unsigned int bit = i * 11; bit < (i + 1) * 11; bit++)
             index = (index << 1) | ((bits[bit / 8] >> (7 - bit % 8)) & 1);
@@ -92,31 +87,29 @@ bool WordsToEntropy(const SecureString& words, SecureBytes& entropy, bilingual_s
         }
     }
 
-    const size_t nWords = indexes.size();
-    if (nWords != 12 && nWords != 15 && nWords != 18 && nWords != 21 && nWords != 24) {
-        error = strprintf(_("%u words entered. A wallet has 12, 15, 18, 21 or 24 words."), nWords);
+    if (indexes.size() != NUM_WORDS) {
+        error = strprintf(_("%u words entered. A wallet has %u words."), indexes.size(), NUM_WORDS);
         return false;
     }
 
-    const unsigned int nChecksumBits = nWords / 3;
-    const unsigned int nEntropySize = nWords * 4 / 3;
-    SecureBytes bits(nEntropySize + 1, 0);
-    for (unsigned int bit = 0; bit < nWords * 11; bit++) {
+    // Four bits of the last byte are the checksum.
+    SecureBytes bits(ENTROPY_SIZE + 1, 0);
+    for (unsigned int bit = 0; bit < NUM_WORDS * 11; bit++) {
         if ((indexes[bit / 11] >> (10 - bit % 11)) & 1)
             bits[bit / 8] |= 1 << (7 - bit % 8);
     }
     std::fill(indexes.begin(), indexes.end(), 0);
 
     unsigned char hash[CSHA256::OUTPUT_SIZE];
-    CSHA256().Write(bits.data(), nEntropySize).Finalize(hash);
-    const bool fChecksum = bits[nEntropySize] >> (8 - nChecksumBits) == hash[0] >> (8 - nChecksumBits);
+    CSHA256().Write(bits.data(), ENTROPY_SIZE).Finalize(hash);
+    const bool fChecksum = bits[ENTROPY_SIZE] >> 4 == hash[0] >> 4;
     memory_cleanse(hash, sizeof(hash));
     if (!fChecksum) {
         error = _("These words do not belong together. Check every word and the order.");
         return false;
     }
 
-    entropy.assign(bits.begin(), bits.begin() + nEntropySize);
+    entropy.assign(bits.begin(), bits.begin() + ENTROPY_SIZE);
     return true;
 }
 
@@ -147,38 +140,50 @@ bool GetMasterKey(const SecureBytes& entropy, CExtKey& masterKey)
     return masterKey.key.IsValid();
 }
 
-static bool DeriveHardened(const CExtKey& parent, const std::vector<unsigned int>& path, CExtKey& result)
+unsigned int GetPurpose(OutputType type)
 {
-    CExtKey key = parent;
-    for (unsigned int i = 0; i < path.size(); i++) {
+    switch (type) {
+    case OutputType::LEGACY: return 44;
+    case OutputType::P2SH_SEGWIT: return 49;
+    case OutputType::BECH32: return 84;
+    case OutputType::BECH32M: return 86;
+    case OutputType::PQ_LEGACY: return 204;
+    case OutputType::PQ_SEGWIT: return 360;
+    case OutputType::UNKNOWN: return 0;
+    } // no default case, so the compiler can warn about missing cases
+    assert(false);
+}
+
+static bool DeriveHardened(const CExtKey& masterKey, const std::vector<unsigned int>& path, CExtKey& result, KeyOriginInfo& origin)
+{
+    origin.clear();
+    const CKeyID id = masterKey.key.GetPubKey().GetID();
+    std::copy(id.begin(), id.begin() + sizeof(origin.fingerprint), origin.fingerprint);
+    result = masterKey;
+    for (const unsigned int step : path) {
         CExtKey child;
-        if (path[i] >= HARDENED || !key.Derive(child, path[i] | HARDENED))
-            return false;
-        key = child;
+        if (!result.Derive(child, step | HARDENED)) return false;
+        result = child;
+        origin.path.push_back(step | HARDENED);
     }
-    result = key;
     return true;
 }
 
-bool DeriveAccountKey(const CExtKey& masterKey, unsigned int nCoinType, CExtKey& accountKey)
+bool DeriveAccountKey(const CExtKey& masterKey, OutputType type, unsigned int nCoinType, CExtKey& accountKey, KeyOriginInfo& origin)
 {
-    return DeriveHardened(masterKey, {44, nCoinType, 0}, accountKey);
+    return GetPurpose(type) != 0 && !IsPQOutputType(type) && DeriveHardened(masterKey, {GetPurpose(type), nCoinType, 0}, accountKey, origin);
 }
 
-bool DeriveBIP85Hex(const CExtKey& masterKey, unsigned int nBytes, unsigned int index, SecureBytes& result)
+bool DerivePQChainKey(const CExtKey& masterKey, OutputType type, unsigned int nCoinType, bool internal, CExtKey& chainKey, KeyOriginInfo& origin)
 {
-    result.clear();
-    if (nBytes < 16 || nBytes > 64)
-        return false;
+    return IsPQOutputType(type) && DeriveHardened(masterKey, {GetPurpose(type), nCoinType, 0, internal}, chainKey, origin);
+}
+
+bool DerivePQKey(const CExtKey& chainKey, unsigned int index, CPQKey& key)
+{
     CExtKey child;
-    if (!DeriveHardened(masterKey, {83696968, 128169, nBytes, index}, child))
-        return false;
-
-    static const char* const DOMAIN = "bip-entropy-from-k";
-    result.resize(CHMAC_SHA512::OUTPUT_SIZE);
-    CHMAC_SHA512((const unsigned char*)DOMAIN, strlen(DOMAIN)).Write(UCharCast(child.key.begin()), child.key.size()).Finalize(result.data());
-    result.resize(nBytes);
-    return true;
+    return index < HARDENED && chainKey.Derive(child, index | HARDENED) &&
+           key.SetSeed(UCharCast(child.key.begin()), child.key.size());
 }
 
 } // namespace wallet::mnemonic

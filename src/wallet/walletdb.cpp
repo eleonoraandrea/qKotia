@@ -22,6 +22,7 @@
 #include <wallet/bdb.h>
 #endif
 #include <wallet/migrate.h>
+#include <wallet/pqscriptpubkeyman.h>
 #ifdef USE_SQLITE
 #include <wallet/sqlite.h>
 #endif
@@ -54,9 +55,12 @@ const std::string OLD_KEY{"wkey"};
 const std::string ORDERPOSNEXT{"orderposnext"};
 const std::string POOL{"pool"};
 const std::string MNEMONIC{"mnemonic"};
-const std::string MNEMONIC_CHAIN{"mnemonicchain"};
 const std::string MNEMONIC_CRYPTED{"cmnemonic"};
-const std::string MNEMONIC_PQ{"mnemonicpq"};
+const std::string MNEMONIC_STATE{"mnemonicstate"};
+const std::string PQ_CHAIN{"pqchain"};
+const std::string PQ_CHAIN_CRYPTED_KEY{"pqchainckey"};
+const std::string PQ_CHAIN_KEY{"pqchainkey"};
+const std::string PQ_CHAIN_PUBKEY{"pqchainpubkey"};
 const std::string PQ_CRYPTED_KEY{"pqcKey"};
 const std::string PQ_KEY{"pqkey"};
 const std::string PURPOSE{"purpose"};
@@ -70,7 +74,7 @@ const std::string WALLETDESCRIPTORCKEY{"walletdescriptorckey"};
 const std::string WALLETDESCRIPTORKEY{"walletdescriptorkey"};
 const std::string WATCHMETA{"watchmeta"};
 const std::string WATCHS{"watchs"};
-const std::unordered_set<std::string> LEGACY_TYPES{CRYPTED_KEY, CSCRIPT, DEFAULTKEY, HDCHAIN, KEYMETA, KEY, MNEMONIC, MNEMONIC_CHAIN, MNEMONIC_CRYPTED, MNEMONIC_PQ, OLD_KEY, POOL, PQ_CRYPTED_KEY, PQ_KEY, WATCHMETA, WATCHS};
+const std::unordered_set<std::string> LEGACY_TYPES{CRYPTED_KEY, CSCRIPT, DEFAULTKEY, HDCHAIN, KEYMETA, KEY, OLD_KEY, POOL, PQ_CRYPTED_KEY, PQ_KEY, WATCHMETA, WATCHS};
 } // namespace DBKeys
 
 //
@@ -489,48 +493,6 @@ bool LoadCryptedPQKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, 
     return true;
 }
 
-bool LoadMnemonicRecord(CWallet* pwallet, const std::string& type, DataStream& ssKey, DataStream& ssValue, std::string& strErr)
-{
-    LOCK(pwallet->cs_wallet);
-    try {
-        LegacyDataSPKM& spk_man{*Assert(pwallet->GetOrCreateLegacyDataSPKM())};
-        if (type == DBKeys::MNEMONIC_CHAIN) {
-            CMnemonicChain chain;
-            ssValue >> chain;
-            spk_man.LoadMnemonicChain(chain);
-        } else if (type == DBKeys::MNEMONIC_PQ) {
-            uint32_t index;
-            ssKey >> index;
-            CPQKeyID id;
-            ssValue >> id;
-            spk_man.LoadMnemonicPQKey(index, id);
-        } else {
-            CKeyID id;
-            ssKey >> id;
-            bool loaded;
-            if (type == DBKeys::MNEMONIC) {
-                mnemonic::SecureBytes entropy;
-                ssValue >> entropy;
-                loaded = spk_man.LoadMnemonic(id, entropy);
-            } else {
-                std::vector<unsigned char> crypted_entropy;
-                ssValue >> crypted_entropy;
-                loaded = spk_man.LoadCryptedMnemonic(id, crypted_entropy);
-            }
-            if (!loaded) {
-                strErr = "Error reading wallet database: the words of the wallet are corrupt";
-                return false;
-            }
-        }
-    } catch (const std::exception& e) {
-        if (strErr.empty()) {
-            strErr = e.what();
-        }
-        return false;
-    }
-    return true;
-}
-
 bool LoadEncryptionKey(CWallet* pwallet, DataStream& ssKey, DataStream& ssValue, std::string& strErr)
 {
     LOCK(pwallet->cs_wallet);
@@ -713,20 +675,6 @@ static DBErrors LoadLegacyWalletRecords(CWallet* pwallet, DatabaseBatch& batch, 
     });
     result = std::max(result, pqckey_res.m_result);
 
-    // Load the words and what belongs to them
-    for (const std::string& type : {DBKeys::MNEMONIC_CHAIN, DBKeys::MNEMONIC, DBKeys::MNEMONIC_CRYPTED, DBKeys::MNEMONIC_PQ}) {
-        LoadResult mnemonic_res = LoadRecords(pwallet, batch, type,
-            [&type] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& err) {
-            return LoadMnemonicRecord(pwallet, type, key, value, err) ? DBErrors::LOAD_OK : DBErrors::CORRUPT;
-        });
-        result = std::max(result, mnemonic_res.m_result);
-    }
-    const LegacyDataSPKM* const mnemonic_spkm{pwallet->GetLegacyDataSPKM()};
-    if (mnemonic_spkm && !mnemonic_spkm->IsMnemonicConsistent()) {
-        pwallet->WalletLogPrintf("Error reading wallet database: the words of the wallet do not match its other data\n");
-        result = DBErrors::CORRUPT;
-    }
-
     // Load scripts
     LoadResult script_res = LoadRecords(pwallet, batch, DBKeys::CSCRIPT,
         [] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& strErr) {
@@ -752,17 +700,12 @@ static DBErrors LoadLegacyWalletRecords(CWallet* pwallet, DatabaseBatch& batch, 
     // Load keymeta
     std::map<uint160, CHDChain> hd_chains;
     LoadResult keymeta_res = LoadRecords(pwallet, batch, DBKeys::KEYMETA,
-        [&hd_chains, mnemonic_spkm] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& strErr) {
+        [&hd_chains] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& strErr) {
         CPubKey vchPubKey;
         key >> vchPubKey;
         CKeyMetadata keyMeta;
         value >> keyMeta;
         pwallet->GetOrCreateLegacyDataSPKM()->LoadKeyMetadata(vchPubKey.GetID(), keyMeta);
-
-        // Keys that come from the words belong to no HD seed
-        if (mnemonic_spkm && mnemonic_spkm->HaveMnemonic() && keyMeta.hd_seed_id == mnemonic_spkm->GetMnemonicChain().masterKeyID) {
-            return DBErrors::LOAD_OK;
-        }
 
         // Extract some CHDChain info from this metadata if it has any
         if (keyMeta.nVersion >= CKeyMetadata::VERSION_WITH_HDDATA && !keyMeta.hd_seed_id.IsNull() && keyMeta.hdKeypath.size() > 0) {
@@ -917,20 +860,27 @@ static DBErrors LoadLegacyWalletRecords(CWallet* pwallet, DatabaseBatch& batch, 
                key_res.m_records, ckey_res.m_records, keymeta_res.m_records, key_res.m_records + ckey_res.m_records);
         pwallet->WalletLogPrintf("Keys of Q addresses: %u plaintext, %u encrypted\n", pqkey_res.m_records, pqckey_res.m_records);
 
-        // nTimeFirstKey is only reliable if all keys have metadata. The keys of Q addresses have none,
-        // but those from the words are as old as the wallet.
+        // nTimeFirstKey is only reliable if all keys have metadata. The keys of Q addresses have none.
         if (auto spk_man = pwallet->GetLegacyScriptPubKeyMan()) {
-            LOCK(spk_man->cs_KeyStore);
             if (key_res.m_records + ckey_res.m_records + watch_script_res.m_records != keymeta_res.m_records + watch_meta_res.m_records ||
-                pqkey_res.m_records + pqckey_res.m_records != static_cast<int>(spk_man->GetMnemonicPQKeyCount())) {
+                pqkey_res.m_records + pqckey_res.m_records > 0) {
+                LOCK(spk_man->cs_KeyStore);
                 spk_man->UpdateTimeFirstKey(1);
-            } else if (spk_man->HaveMnemonic()) {
-                spk_man->UpdateTimeFirstKey(std::max<int64_t>(1, spk_man->GetMnemonicChain().nCreateTime));
             }
         }
     }
 
     return result;
+}
+
+uint256 PQKeyChain::GetID() const
+{
+    return (HashWriter{} << std::string{"Q addresses"} << static_cast<uint8_t>(type) << internal << key_id << origin).GetHash();
+}
+
+static uint256 PQPubKeyChecksum(const uint256& chain_id, uint32_t index, const std::vector<unsigned char>& pubkey)
+{
+    return (HashWriter{} << chain_id << index << pubkey).GetHash();
 }
 
 template<typename... Args>
@@ -1110,6 +1060,103 @@ static DBErrors LoadDescriptorWalletRecords(CWallet* pwallet, DatabaseBatch& bat
     }
 
     return desc_res.m_result;
+}
+
+//! The words of a wallet, before its keys: they say how many addresses have to be kept ready
+static DBErrors LoadMnemonicRecords(CWallet* pwallet, DatabaseBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(pwallet->cs_wallet)
+{
+    AssertLockHeld(pwallet->cs_wallet);
+
+    std::optional<MnemonicState> state;
+    mnemonic::SecureBytes entropy;
+    std::vector<unsigned char> crypted_entropy;
+    DBErrors result{DBErrors::LOAD_OK};
+    for (const std::string& type : {DBKeys::MNEMONIC_STATE, DBKeys::MNEMONIC, DBKeys::MNEMONIC_CRYPTED}) {
+        LoadResult mnemonic_res = LoadRecords(pwallet, batch, type,
+            [&] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& err) {
+            if (type == DBKeys::MNEMONIC_STATE) {
+                value >> state.emplace();
+            } else if (type == DBKeys::MNEMONIC) {
+                value >> entropy;
+            } else {
+                value >> crypted_entropy;
+            }
+            return DBErrors::LOAD_OK;
+        });
+        result = std::max(result, mnemonic_res.m_result);
+    }
+    if (!state && entropy.empty() && crypted_entropy.empty() && !pwallet->HaveMnemonic()) return result;
+    if (!state || !pwallet->LoadMnemonic(*state, entropy, crypted_entropy)) {
+        // The keys are stored on their own, so the coins can still be moved to another wallet
+        pwallet->WalletLogPrintf("Error reading wallet database: the words of the wallet are corrupt\n");
+        result = std::max(result, DBErrors::NONCRITICAL_ERROR);
+    }
+    return result;
+}
+
+static DBErrors LoadPQChainRecords(CWallet* pwallet, DatabaseBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(pwallet->cs_wallet)
+{
+    AssertLockHeld(pwallet->cs_wallet);
+
+    int num_pubkeys{0};
+    LoadResult chain_res = LoadRecords(pwallet, batch, DBKeys::PQ_CHAIN,
+        [&batch, &num_pubkeys] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& strErr) {
+        uint256 id;
+        key >> id;
+        PQKeyChain chain;
+        value >> chain;
+        if (chain.version != PQKeyChain::CURRENT_VERSION || !IsPQOutputType(chain.type) || chain.GetID() != id) {
+            strErr = "Error reading wallet database: unknown chain of Q addresses";
+            return DBErrors::CORRUPT;
+        }
+        PQScriptPubKeyMan& spkm{pwallet->LoadPQScriptPubKeyMan(chain)};
+
+        // The secret that the keys come from, encrypted or not
+        DataStream prefix = PrefixStream(DBKeys::PQ_CHAIN_KEY, id);
+        LoadResult key_res = LoadRecords(pwallet, batch, DBKeys::PQ_CHAIN_KEY, prefix,
+            [&spkm] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& strErr) {
+            CKeyingMaterial secret;
+            value >> secret;
+            return spkm.LoadSecret(secret) ? DBErrors::LOAD_OK : DBErrors::CORRUPT;
+        });
+        prefix = PrefixStream(DBKeys::PQ_CHAIN_CRYPTED_KEY, id);
+        LoadResult ckey_res = LoadRecords(pwallet, batch, DBKeys::PQ_CHAIN_CRYPTED_KEY, prefix,
+            [&spkm] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& strErr) {
+            std::vector<unsigned char> crypted_secret;
+            value >> crypted_secret;
+            return spkm.LoadCryptedSecret(crypted_secret) ? DBErrors::LOAD_OK : DBErrors::CORRUPT;
+        });
+        if (key_res.m_records + ckey_res.m_records != 1 || std::max(key_res.m_result, ckey_res.m_result) != DBErrors::LOAD_OK) {
+            strErr = "Error reading wallet database: the secret of a chain of Q addresses is missing or corrupt";
+            return DBErrors::CORRUPT;
+        }
+
+        std::map<uint32_t, std::vector<unsigned char>> pubkeys;
+        prefix = PrefixStream(DBKeys::PQ_CHAIN_PUBKEY, id);
+        LoadResult pubkey_res = LoadRecords(pwallet, batch, DBKeys::PQ_CHAIN_PUBKEY, prefix,
+            [&pubkeys] (CWallet* pwallet, DataStream& key, DataStream& value, std::string& strErr) {
+            uint256 id;
+            uint32_t index;
+            key >> id >> index;
+            std::vector<unsigned char> pubkey;
+            uint256 checksum;
+            value >> pubkey >> checksum;
+            // Coins sent to an address with a damaged key would be lost. Without this record, the address is made again.
+            if (pubkey.size() != MLDSA44_PUBLIC_KEY_SIZE || checksum != PQPubKeyChecksum(id, index, pubkey)) {
+                strErr = "Error reading wallet database: a Q address is corrupt";
+                return DBErrors::NONCRITICAL_ERROR;
+            }
+            pubkeys.emplace(index, std::move(pubkey));
+            return DBErrors::LOAD_OK;
+        });
+        num_pubkeys += pubkeys.size();
+        spkm.LoadPubKeys(std::move(pubkeys));
+        return pubkey_res.m_result;
+    });
+    if (chain_res.m_result <= DBErrors::NONCRITICAL_ERROR && chain_res.m_records > 0) {
+        pwallet->WalletLogPrintf("Chains of Q addresses: %u, with %u addresses\n", chain_res.m_records, num_pubkeys);
+    }
+    return chain_res.m_result;
 }
 
 static DBErrors LoadAddressBookRecords(CWallet* pwallet, DatabaseBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(pwallet->cs_wallet)
@@ -1353,12 +1400,18 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
         // Load legacy wallet keys
         result = std::max(LoadLegacyWalletRecords(pwallet, *m_batch, last_client), result);
 
+        // Load the words
+        result = std::max(LoadMnemonicRecords(pwallet, *m_batch), result);
+
         // Load descriptors
         result = std::max(LoadDescriptorWalletRecords(pwallet, *m_batch, last_client), result);
         // Early return if there are unknown descriptors. Later loading of ACTIVEINTERNALSPK and ACTIVEEXTERNALEXPK
         // may reference the unknown descriptor's ID which can result in a misleading corruption error
         // when in reality the wallet is simply too new.
         if (result == DBErrors::UNKNOWN_DESCRIPTOR) return result;
+
+        // Load the chains of Q addresses
+        result = std::max(LoadPQChainRecords(pwallet, *m_batch), result);
 
         // Load address book
         result = std::max(LoadAddressBookRecords(pwallet, *m_batch), result);
@@ -1494,25 +1547,40 @@ bool WalletBatch::WriteHDChain(const CHDChain& chain)
     return WriteIC(DBKeys::HDCHAIN, chain);
 }
 
-bool WalletBatch::WriteMnemonic(const CKeyID& id, const mnemonic::SecureBytes& entropy)
+bool WalletBatch::WriteMnemonic(const mnemonic::SecureBytes& entropy)
 {
-    return WriteIC(std::make_pair(DBKeys::MNEMONIC, id), entropy, false);
+    return WriteIC(DBKeys::MNEMONIC, entropy, false);
 }
 
-bool WalletBatch::WriteCryptedMnemonic(const CKeyID& id, const std::vector<unsigned char>& crypted_entropy)
+bool WalletBatch::WriteCryptedMnemonic(const std::vector<unsigned char>& crypted_entropy)
 {
-    return WriteIC(std::make_pair(DBKeys::MNEMONIC_CRYPTED, id), crypted_entropy, false) &&
-           EraseIC(std::make_pair(DBKeys::MNEMONIC, id));
+    return WriteIC(DBKeys::MNEMONIC_CRYPTED, crypted_entropy, false) && EraseIC(DBKeys::MNEMONIC);
 }
 
-bool WalletBatch::WriteMnemonicChain(const CMnemonicChain& chain)
+bool WalletBatch::WriteMnemonicState(const MnemonicState& state)
 {
-    return WriteIC(DBKeys::MNEMONIC_CHAIN, chain);
+    return WriteIC(DBKeys::MNEMONIC_STATE, state);
 }
 
-bool WalletBatch::WriteMnemonicPQKey(uint32_t index, const CPQKeyID& id)
+bool WalletBatch::WritePQChain(const uint256& id, const PQKeyChain& chain)
 {
-    return WriteIC(std::make_pair(DBKeys::MNEMONIC_PQ, index), id);
+    return WriteIC(std::make_pair(DBKeys::PQ_CHAIN, id), chain);
+}
+
+bool WalletBatch::WritePQChainKey(const uint256& id, const CKeyingMaterial& secret)
+{
+    return WriteIC(std::make_pair(DBKeys::PQ_CHAIN_KEY, id), secret, false);
+}
+
+bool WalletBatch::WriteCryptedPQChainKey(const uint256& id, const std::vector<unsigned char>& crypted_secret)
+{
+    return WriteIC(std::make_pair(DBKeys::PQ_CHAIN_CRYPTED_KEY, id), crypted_secret, false) &&
+           EraseIC(std::make_pair(DBKeys::PQ_CHAIN_KEY, id));
+}
+
+bool WalletBatch::WritePQChainPubKey(const uint256& id, uint32_t index, const std::vector<unsigned char>& pubkey)
+{
+    return WriteIC(std::make_pair(std::make_pair(DBKeys::PQ_CHAIN_PUBKEY, id), index), std::make_pair(pubkey, PQPubKeyChecksum(id, index, pubkey)));
 }
 
 bool WalletBatch::WriteWalletFlags(const uint64_t flags)

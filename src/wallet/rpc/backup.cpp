@@ -22,6 +22,7 @@
 #include <util/time.h>
 #include <util/translation.h>
 #include <wallet/mnemonic.h>
+#include <wallet/pqscriptpubkeyman.h>
 #include <wallet/rpc/util.h>
 #include <wallet/wallet.h>
 
@@ -81,7 +82,8 @@ static bool GetWalletAddressesForKey(const LegacyScriptPubKeyMan* spk_man, const
         }
     }
     if (!fLabelFound) {
-        strAddr = EncodeDestination(GetDestinationForKey(key.GetPubKey(), wallet.m_default_address_type));
+        const OutputType type{wallet.m_default_address_type};
+        strAddr = EncodeDestination(GetDestinationForKey(key.GetPubKey(), IsPQOutputType(type) ? OutputType::LEGACY : type));
     }
     return fLabelFound;
 }
@@ -600,8 +602,7 @@ RPCHelpMan dumpmnemonic()
 
     LOCK(pwallet->cs_wallet);
 
-    const LegacyScriptPubKeyMan* spk_man = pwallet->GetLegacyScriptPubKeyMan();
-    if (!spk_man || !spk_man->HaveMnemonic()) {
+    if (!pwallet->HaveMnemonic()) {
         throw JSONRPCError(RPC_WALLET_ERROR, "This wallet was created without words; use backupwallet for a backup");
     }
 
@@ -612,7 +613,7 @@ RPCHelpMan dumpmnemonic()
 
     mnemonic::SecureBytes entropy;
     SecureString words;
-    if (!spk_man->GetMnemonic(entropy) || !mnemonic::EntropyToWords(entropy, words)) {
+    if (!pwallet->GetMnemonic(entropy) || !mnemonic::EntropyToWords(entropy, words)) {
         throw JSONRPCError(RPC_WALLET_ERROR, "The words could not be read");
     }
     return std::string(words.begin(), words.end());
@@ -659,7 +660,7 @@ RPCHelpMan dumpwallet()
     EnsureWalletIsUnlocked(wallet);
 
     // Do not create a partial backup without a word
-    if (spk_man.HavePQAddress()) {
+    if (!spk_man.GetPQKeys().empty()) {
         throw JSONRPCError(RPC_WALLET_ERROR, "dumpwallet does not include Q keys; use backupwallet for a complete backup");
     }
 
@@ -1434,6 +1435,11 @@ static UniValue ProcessDescriptorImport(CWallet& wallet, const UniValue& data, c
 
         EnsureDescriptorAvailable(*parsed_desc);
 
+        if (wallet.HaveMnemonic()) {
+            if (active) throw JSONRPCError(RPC_INVALID_PARAMETER, "New addresses of this wallet have to come from its words. No other descriptor can be set to active");
+            warnings.push_back("The words of this wallet do not restore this descriptor. Make a new backup with backupwallet");
+        }
+
         // Active descriptors must be ranged
         if (active && !parsed_desc->IsRange()) {
             throw JSONRPCError(RPC_INVALID_PARAMETER, "Active descriptors must be ranged");
@@ -1493,6 +1499,9 @@ static UniValue ProcessDescriptorImport(CWallet& wallet, const UniValue& data, c
         // Check if the wallet already contains the descriptor
         auto existing_spk_manager = wallet.GetDescriptorScriptPubKeyMan(w_desc);
         if (existing_spk_manager) {
+            if (wallet.HaveMnemonic() && wallet.IsActiveScriptPubKeyMan(*existing_spk_manager)) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "This descriptor comes from the words of this wallet, it can not be changed");
+            }
             if (!existing_spk_manager->CanUpdateToWalletDescriptor(w_desc, error)) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, error);
             }
@@ -1687,7 +1696,8 @@ RPCHelpMan listdescriptors()
 {
     return RPCHelpMan{
         "listdescriptors",
-        "\nList descriptors imported into a descriptor-enabled wallet.\n",
+        "\nList descriptors imported into a descriptor-enabled wallet.\n"
+        "The Q addresses of a wallet with words are not included, only the words restore them (see dumpmnemonic).\n",
         {
             {"private", RPCArg::Type::BOOL, RPCArg::Default{false}, "Show private descriptors."}
         },
@@ -1741,6 +1751,7 @@ RPCHelpMan listdescriptors()
 
     std::vector<WalletDescInfo> wallet_descriptors;
     for (const auto& spk_man : wallet->GetAllScriptPubKeyMans()) {
+        if (dynamic_cast<PQScriptPubKeyMan*>(spk_man)) continue; // has no descriptor
         const auto desc_spk_man = dynamic_cast<DescriptorScriptPubKeyMan*>(spk_man);
         if (!desc_spk_man) {
             throw JSONRPCError(RPC_WALLET_ERROR, "Unexpected ScriptPubKey manager type.");

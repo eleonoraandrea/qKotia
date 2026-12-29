@@ -712,7 +712,7 @@ BOOST_AUTO_TEST_CASE(descriptor)
     BOOST_CHECK(!desc->IsRange());
     BOOST_CHECK(desc->IsSolvable());
     BOOST_CHECK(desc->IsAvailable());
-    BOOST_CHECK(desc->GetOutputType() == OutputType::BECH32M);
+    BOOST_CHECK(desc->GetOutputType() == OutputType::PQ_SEGWIT);
     BOOST_CHECK_EQUAL(*desc->MaxSatisfactionWeight(true), P2MR_MLDSA44_WITNESS_SIZE - 1);
     std::vector<CScript> scripts;
     BOOST_REQUIRE(desc->Expand(0, keys, scripts, provider));

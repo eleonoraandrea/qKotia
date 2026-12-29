@@ -306,7 +306,7 @@ void CreateWalletActivity::createWallet()
         flags |= WALLET_FLAG_BLANK_WALLET;
     }
     if (m_create_wallet_dialog->isExternalSignerChecked()) {
-        // Q addresses need a legacy wallet, external signers a descriptor wallet.
+        // External signers need a descriptor wallet. The other wallets without words are legacy wallets, so that they can have Q addresses.
         flags |= WALLET_FLAG_EXTERNAL_SIGNER | WALLET_FLAG_DESCRIPTORS;
     }
 

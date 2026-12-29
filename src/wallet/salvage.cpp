@@ -198,8 +198,6 @@ bool RecoverDatabaseFile(const ArgsManager& args, const fs::path& file_path, bil
             fReadOK = LoadPQKey(&dummyWallet, ssKey, ssValue, strErr);
         } else if (strType == DBKeys::PQ_CRYPTED_KEY) {
             fReadOK = LoadCryptedPQKey(&dummyWallet, ssKey, ssValue, strErr);
-        } else if (strType == DBKeys::MNEMONIC || strType == DBKeys::MNEMONIC_CRYPTED || strType == DBKeys::MNEMONIC_CHAIN || strType == DBKeys::MNEMONIC_PQ) {
-            fReadOK = LoadMnemonicRecord(&dummyWallet, strType, ssKey, ssValue, strErr);
         } else if (strType == DBKeys::MASTER_KEY) {
             fReadOK = LoadEncryptionKey(&dummyWallet, ssKey, ssValue, strErr);
         } else if (strType == DBKeys::HDCHAIN) {

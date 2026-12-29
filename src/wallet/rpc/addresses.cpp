@@ -26,7 +26,7 @@ RPCHelpMan getnewaddress()
                 "so payments received with the address will be associated with 'label'.\n",
                 {
                     {"label", RPCArg::Type::STR, RPCArg::Default{""}, "The label name for the address to be linked to. It can also be set to the empty string \"\" to represent the default label. The label does not need to exist, it will be created if there is no label by the given name."},
-                    {"address_type", RPCArg::Type::STR, RPCArg::DefaultHint{"set by -addresstype"}, "The address type to use. Options are \"legacy\", \"p2sh-segwit\", \"bech32\", and \"bech32m\"."},
+                    {"address_type", RPCArg::Type::STR, RPCArg::DefaultHint{"set by -addresstype"}, "The address type to use. Options are \"legacy\", \"p2sh-segwit\", \"bech32\", \"bech32m\", and for Q addresses \"q-legacy\" and \"q-segwit\" (see getnewpqaddress)."},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "address", "The new kotia address"
@@ -75,11 +75,12 @@ RPCHelpMan getnewpqaddress()
 {
     return RPCHelpMan{"getnewpqaddress",
                 "\nReturns a new Q address. Its coins are protected by an ML-DSA-44 signature instead of an ECDSA signature.\n"
-                "The key is part of the wallet file and of no dump: make a new backup with backupwallet afterwards.\n",
+                "If the wallet has words, they restore the address. Otherwise its key is only in the wallet file and in no dump:\n"
+                "make a new backup with backupwallet afterwards.\n",
                 {
                     {"label", RPCArg::Type::STR, RPCArg::Default{""}, "The label name for the address to be linked to, as in getnewaddress."},
-                    {"address_type", RPCArg::Type::STR, RPCArg::Default{"legacy"}, "The address type to use. Options are \"legacy\" for an address that starts with Q, which every Kotia wallet knows, and\n"
-                                                                                  "\"bech32m\" for a SegWit address, which needs about a quarter of the space when its coins are spent. The latter is not in use on every chain."},
+                    {"address_type", RPCArg::Type::STR, RPCArg::Default{"q-legacy"}, "The address type to use. Options are \"q-legacy\" for an address that starts with Q, which every Kotia wallet knows, and\n"
+                                                                                    "\"q-segwit\" for a SegWit address, which needs about a quarter of the space when its coins are spent. The latter is not in use on every chain."},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "address", "The new Q address"
@@ -96,18 +97,22 @@ RPCHelpMan getnewpqaddress()
     LOCK(pwallet->cs_wallet);
 
     const std::string label{LabelFromValue(request.params[0])};
-    OutputType output_type{OutputType::LEGACY};
+    OutputType output_type{OutputType::PQ_LEGACY};
     if (!request.params[1].isNull()) {
         const auto parsed{ParseOutputType(request.params[1].get_str())};
-        if (parsed != OutputType::LEGACY && parsed != OutputType::BECH32M) {
+        if (!parsed || !IsPQOutputType(*parsed)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[1].get_str()));
         }
+        EnsureOutputTypeAvailable(*parsed);
         output_type = *parsed;
-        if (output_type == OutputType::BECH32M) EnsureOutputTypeAvailable(OutputType::BECH32); // Any SegWit will do, it is not a Taproot address
     }
-    EnsureWalletIsUnlocked(*pwallet);
+    if (!pwallet->GetScriptPubKeyMan(output_type, /*internal=*/false)) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "This wallet can not have Q addresses. Descriptor wallets need words for them, see createwallet");
+    }
+    // In a wallet with words, some addresses are prepared
+    if (!pwallet->HaveMnemonic()) EnsureWalletIsUnlocked(*pwallet);
 
-    auto op_dest = pwallet->GetNewPQDestination(label, output_type);
+    auto op_dest = pwallet->GetNewDestination(output_type, label);
     if (!op_dest) {
         throw JSONRPCError(RPC_WALLET_ERROR, util::ErrorString(op_dest).original);
     }
@@ -122,7 +127,7 @@ RPCHelpMan getrawchangeaddress()
                 "\nReturns a new Kotia address, for receiving change.\n"
                 "This is for use with raw transactions, NOT normal use.\n",
                 {
-                    {"address_type", RPCArg::Type::STR, RPCArg::DefaultHint{"set by -changetype"}, "The address type to use. Options are \"legacy\", \"p2sh-segwit\", \"bech32\", and \"bech32m\"."},
+                    {"address_type", RPCArg::Type::STR, RPCArg::DefaultHint{"set by -changetype"}, "The address type to use. Options are \"legacy\", \"p2sh-segwit\", \"bech32\", \"bech32m\", and in wallets with words \"q-legacy\" and \"q-segwit\"."},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "address", "The address"
@@ -328,13 +333,15 @@ RPCHelpMan addmultisigaddress()
         }
     }
 
-    OutputType output_type = pwallet->m_default_address_type;
+    OutputType output_type = IsPQOutputType(pwallet->m_default_address_type) ? OutputType::LEGACY : pwallet->m_default_address_type;
     if (!request.params[3].isNull()) {
         std::optional<OutputType> parsed = ParseOutputType(request.params[3].get_str());
         if (!parsed) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[3].get_str()));
         } else if (parsed.value() == OutputType::BECH32M) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Bech32m multisig addresses cannot be created with legacy wallets");
+        } else if (IsPQOutputType(*parsed)) {
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Q multisig addresses cannot be created");
         }
         EnsureOutputTypeAvailable(*parsed);
         output_type = parsed.value();
@@ -719,7 +726,7 @@ RPCHelpMan getaddressinfo()
             if (meta->has_key_origin) {
                 // In legacy wallets hdkeypath has always used an apostrophe for
                 // hardened derivation. Perhaps some external tool depends on that.
-                ret.pushKV("hdkeypath", WriteHDKeypath(meta->key_origin.path, /*apostrophe=*/!desc_spk_man));
+                ret.pushKV("hdkeypath", WriteHDKeypath(meta->key_origin.path, /*apostrophe=*/!pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)));
                 ret.pushKV("hdseedid", meta->hd_seed_id.GetHex());
                 ret.pushKV("hdmasterfingerprint", HexStr(meta->key_origin.fingerprint));
             }

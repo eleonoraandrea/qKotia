@@ -20,14 +20,26 @@ enum class OutputType {
     BECH32,
     BECH32M,
     UNKNOWN,
+    // Kotia: addresses of ML-DSA-44 keys. The numbers are part of wallet files.
+    PQ_LEGACY = 100, //!< Q...
+    PQ_SEGWIT = 101, //!< Pay to the Merkle root of a tree with only this key (P2MR)
 };
 
+/** The types of addresses for ECDSA and Schnorr keys */
 static constexpr auto OUTPUT_TYPES = std::array{
     OutputType::LEGACY,
     OutputType::P2SH_SEGWIT,
     OutputType::BECH32,
     OutputType::BECH32M,
 };
+
+/** The types of Q addresses */
+static constexpr auto PQ_OUTPUT_TYPES = std::array{
+    OutputType::PQ_LEGACY,
+    OutputType::PQ_SEGWIT,
+};
+
+constexpr bool IsPQOutputType(OutputType type) { return type == OutputType::PQ_LEGACY || type == OutputType::PQ_SEGWIT; }
 
 std::optional<OutputType> ParseOutputType(const std::string& str);
 /** Whether the rules of the chain protect the coins of addresses of this type */

@@ -343,7 +343,7 @@ void AddressTableModel::updateEntry(const QString &address,
     priv->updateEntry(address, label, isMine, purpose, status);
 }
 
-QString AddressTableModel::addRow(const QString &type, const QString &label, const QString &address, const OutputType address_type, bool pq_address)
+QString AddressTableModel::addRow(const QString &type, const QString &label, const QString &address, const OutputType address_type)
 {
     std::string strLabel = label.toStdString();
     std::string strAddress = address.toStdString();
@@ -373,10 +373,7 @@ QString AddressTableModel::addRow(const QString &type, const QString &label, con
     else if(type == Receive)
     {
         // Generate a new address to associate with given label
-        const auto new_destination = [&] {
-            return pq_address ? walletModel->wallet().getNewPQDestination(strLabel, address_type) : walletModel->wallet().getNewDestination(address_type, strLabel);
-        };
-        if (auto dest{new_destination()}) {
+        if (auto dest{walletModel->wallet().getNewDestination(address_type, strLabel)}) {
             strAddress = EncodeDestination(*dest);
         } else {
             WalletModel::UnlockContext ctx(walletModel->requestUnlock());
@@ -385,7 +382,7 @@ QString AddressTableModel::addRow(const QString &type, const QString &label, con
                 editStatus = WALLET_UNLOCK_FAILURE;
                 return QString();
             }
-            if (auto dest_retry{new_destination()}) {
+            if (auto dest_retry{walletModel->wallet().getNewDestination(address_type, strLabel)}) {
                 strAddress = EncodeDestination(*dest_retry);
             } else {
                 editStatus = KEY_GENERATION_FAILURE;

@@ -1069,7 +1069,7 @@ BOOST_FIXTURE_TEST_CASE(staking_supported_scripts_and_weight, TestChain100Setup)
     const CKey p2pk_key{GenerateRandomKey()}, p2sh_key{GenerateRandomKey()};
     {
         LOCK(wallet->cs_wallet);
-        auto spk_man{Assert(wallet->GetOrCreateLegacyScriptPubKeyMan())}; // the only wallets with Q addresses
+        auto spk_man{Assert(wallet->GetOrCreateLegacyScriptPubKeyMan())}; // has random keys for Q addresses
         BOOST_REQUIRE(spk_man->SetupGeneration(true));
         LOCK(spk_man->cs_KeyStore);
         BOOST_REQUIRE(spk_man->AddKeyPubKey(p2pk_key, p2pk_key.GetPubKey()));
@@ -1078,7 +1078,7 @@ BOOST_FIXTURE_TEST_CASE(staking_supported_scripts_and_weight, TestChain100Setup)
         dest_p2sh = ScriptHash(GetScriptForRawPubKey(p2sh_key.GetPubKey()));
         BOOST_REQUIRE(wallet->IsMine(dest_p2sh));
         dest_p2pkh = *Assert(wallet->GetNewDestination(OutputType::LEGACY, ""));
-        dest_pq = *Assert(wallet->GetNewPQDestination(""));
+        dest_pq = *Assert(wallet->GetNewDestination(OutputType::PQ_LEGACY, ""));
     }
 
     BOOST_CHECK(!IsStakingSupportedScript(GetScriptForDestination(dest_p2sh)));
@@ -1208,9 +1208,9 @@ BOOST_FIXTURE_TEST_CASE(signkey_shared_lookup_and_stale_cleanup, TestingSetup)
 {
     CWallet wallet(m_node.chain.get(), "", CreateMockableWalletDatabase());
     LOCK(wallet.cs_wallet);
-    BOOST_REQUIRE(Assert(wallet.GetOrCreateLegacyScriptPubKeyMan())->SetupGeneration(true)); // the only wallets with Q addresses
+    BOOST_REQUIRE(Assert(wallet.GetOrCreateLegacyScriptPubKeyMan())->SetupGeneration(true)); // has random keys for Q addresses
 
-    const CTxDestination stale_dest = *Assert(wallet.GetNewPQDestination("SignKey"));
+    const CTxDestination stale_dest = *Assert(wallet.GetNewDestination(OutputType::PQ_LEGACY, "SignKey"));
     wallet.SetAddressBook(stale_dest, "SignKey", AddressPurpose::SIGNKEY);
 
     auto res1 = GetOrCreateSignKey(wallet);

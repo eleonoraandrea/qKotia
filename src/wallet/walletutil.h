@@ -27,8 +27,6 @@ enum WalletFeature
 
     FEATURE_PRE_SPLIT_KEYPOOL = 169900, // Upgraded to HD SPLIT and can have a pre-split keypool
 
-    FEATURE_MNEMONIC = 2002800, // All keys are derived from words after BIP39/BIP44
-
     FEATURE_KOTIA_3 = 3000000, // Not for the 2.0 versions, which would store the seed of a wallet with HD chain split incompletely
 
     FEATURE_LATEST = FEATURE_KOTIA_3
@@ -79,6 +77,11 @@ enum WalletFlags : uint64_t {
 
     //! Indicates that the wallet needs an external signer
     WALLET_FLAG_EXTERNAL_SIGNER = (1ULL << 35),
+
+    //! Kotia: all keys of this descriptor wallet come from words, among them those of its Q addresses.
+    //! Programs that do not know this must not open the wallet: they would overlook coins, and leave
+    //! the words in clear text when they encrypt it.
+    WALLET_FLAG_MNEMONIC = (1ULL << 48),
 };
 
 //! Get the path of the wallet directory.
@@ -120,6 +123,9 @@ public:
 };
 
 WalletDescriptor GenerateWalletDescriptor(const CExtPubKey& master_key, const OutputType& output_type, bool internal);
+/** For the same addresses, but with the key of the account, which is at the path given by origin. This descriptor does not contain the
+ *  public key of the root. With that one, a quantum computer could derive all keys of a wallet with words, even those of its Q addresses. */
+WalletDescriptor GenerateAccountDescriptor(const CExtPubKey& account_key, const KeyOriginInfo& origin, OutputType output_type, bool internal, int64_t creation_time);
 } // namespace wallet
 
 #endif // BITCOIN_WALLET_WALLETUTIL_H

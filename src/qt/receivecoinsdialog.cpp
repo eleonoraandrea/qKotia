@@ -23,10 +23,6 @@
 #include <QSettings>
 #include <QTextDocument>
 
-//! Entries of the address type list that are not an OutputType
-static constexpr int PQ_ADDRESS{-1};
-static constexpr int PQ_SEGWIT_ADDRESS{-2};
-
 ReceiveCoinsDialog::ReceiveCoinsDialog(const PlatformStyle *_platformStyle, QWidget *parent) :
     QDialog(parent, GUIUtil::dialog_flags),
     ui(new Ui::ReceiveCoinsDialog),
@@ -103,11 +99,9 @@ void ReceiveCoinsDialog::setModel(WalletModel *_model)
             const QString tooltip{model->wallet().hasMnemonic() ?
                 tr("A post-quantum address protected by ML-DSA-44. Your words restore it. Spending its coins takes more space than spending classic ones.") :
                 tr("A post-quantum address protected by ML-DSA-44. Back up the wallet file after creating it. Spending its coins takes more space than spending classic ones.")};
-            ui->addressType->addItem(tr("Quantum Q (Q...)"), PQ_ADDRESS);
-            ui->addressType->setItemData(ui->addressType->count() - 1, tooltip, Qt::ToolTipRole);
-            if (IsOutputTypeAvailable(OutputType::BECH32)) {
-                ui->addressType->addItem(tr("Quantum Q (SegWit)"), PQ_SEGWIT_ADDRESS);
-                ui->addressType->setItemData(ui->addressType->count() - 1, QString(tooltip + " " + tr("This form needs about a quarter of the space of the other one, but older wallets do not know it.")), Qt::ToolTipRole);
+            add_address_type(OutputType::PQ_LEGACY, tr("Quantum Q (Q...)"), tooltip);
+            if (IsOutputTypeAvailable(OutputType::PQ_SEGWIT)) {
+                add_address_type(OutputType::PQ_SEGWIT, tr("Quantum Q (SegWit)"), tooltip + " " + tr("This form needs about a quarter of the space of the other one, but older wallets do not know it."));
             }
         }
         if (IsOutputTypeAvailable(OutputType::BECH32)) {
@@ -168,12 +162,8 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
     QString address;
     QString label = ui->reqLabel->text();
     /* Generate new receiving address */
-    const int selected{ui->addressType->currentData().toInt()};
-    const bool pq_address{selected == PQ_ADDRESS || selected == PQ_SEGWIT_ADDRESS};
-    const OutputType address_type = selected == PQ_ADDRESS        ? OutputType::LEGACY :
-                                    selected == PQ_SEGWIT_ADDRESS ? OutputType::BECH32M :
-                                                                    (OutputType)selected;
-    address = model->getAddressTableModel()->addRow(AddressTableModel::Receive, label, "", address_type, pq_address);
+    const OutputType address_type = (OutputType)ui->addressType->currentData().toInt();
+    address = model->getAddressTableModel()->addRow(AddressTableModel::Receive, label, "", address_type);
 
     switch(model->getAddressTableModel()->getEditStatus())
     {
@@ -198,7 +188,7 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
         break;
     case AddressTableModel::EditStatus::KEY_GENERATION_FAILURE:
         QMessageBox::critical(this, windowTitle(),
-            tr("Could not generate new %1 address").arg(pq_address ? QStringLiteral("Q") : QString::fromStdString(FormatOutputType(address_type))),
+            tr("Could not generate new %1 address").arg(QString::fromStdString(FormatOutputType(address_type))),
             QMessageBox::Ok, QMessageBox::Ok);
         break;
     // These aren't valid return values for our action

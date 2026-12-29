@@ -2,6 +2,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <config/bitcoin-config.h> // IWYU pragma: keep
+
 #include <qt/walletsetupdialog.h>
 
 #include <qt/guiutil.h>
@@ -27,7 +29,7 @@
 
 namespace mnemonic = wallet::mnemonic;
 
-static constexpr int NUM_WORDS{mnemonic::NEW_ENTROPY_SIZE * 3 / 4};
+static constexpr int NUM_WORDS{mnemonic::NUM_WORDS};
 static constexpr int NUM_CHECKED_WORDS{3};
 
 static QLabel* NewErrorLabel()
@@ -62,14 +64,21 @@ WalletSetupDialog::WalletSetupDialog(const QStringList& used_names, QWidget* par
     layout->addLayout(name_layout);
     layout->addWidget(m_name_error = NewErrorLabel());
     connect(m_name, &QLineEdit::textChanged, this, &WalletSetupDialog::updateButtons);
+    // The wallets with words need another database than the others. The program may have been built with only one of them.
+#ifdef USE_SQLITE
     addChoice(layout, CreateWithWords, tr("Create with 12 words"),
               tr("Write down 12 words. They restore this wallet on any computer, even if this one is lost. "
                  "Anyone who has the words can take your coins. Labels are not restored."));
+#endif
+#ifdef USE_BDB
     addChoice(layout, CreateWithFile, tr("Create with wallet file (classic)"),
               tr("Your keys exist only in the wallet file. Without a backup of this file, your coins are lost. "
                  "Make a new backup after encrypting the wallet and after creating a Q address."));
+#endif
+#ifdef USE_SQLITE
     addChoice(layout, RestoreFromWords, tr("Restore from 12 words"),
               tr("Enter your words. The program scans the block chain for your coins. This can take a while."));
+#endif
     layout->addStretch();
 
     layout = addPage(tr("Your 12 words"), tr("Write these words down on paper, in this order. Do not take a photo of them and do not store them on a computer."));
@@ -116,7 +125,7 @@ WalletSetupDialog::WalletSetupDialog(const QStringList& used_names, QWidget* par
     layout->addWidget(m_check_error = NewErrorLabel());
     layout->addStretch();
 
-    layout = addPage(tr("Restore from 12 words"), tr("Enter your words in the right order, separated by spaces. Wallets with 15, 18, 21 or 24 words can be restored as well."));
+    layout = addPage(tr("Restore from 12 words"), tr("Enter your 12 words in the right order, separated by spaces."));
     m_restore_edit = new QPlainTextEdit();
     m_restore_edit->setTabChangesFocus(true);
     m_restore_edit->setInputMethodHints(Qt::ImhNoAutoUppercase | Qt::ImhNoPredictiveText | Qt::ImhSensitiveData);
@@ -124,7 +133,7 @@ WalletSetupDialog::WalletSetupDialog(const QStringList& used_names, QWidget* par
     connect(m_restore_edit, &QPlainTextEdit::textChanged, this, &WalletSetupDialog::updateButtons);
     layout->addWidget(m_restore_edit);
     layout->addWidget(m_restore_error = NewErrorLabel());
-    auto* note = new QLabel(tr("The program looks for coins of classic addresses and of Q addresses. Labels, imported keys and multisig addresses are not part of the words."));
+    auto* note = new QLabel(tr("The program looks for the coins of all kinds of addresses, also of Q addresses. Labels, imported keys and multisig addresses are not part of the words."));
     note->setWordWrap(true);
     layout->addWidget(note);
     layout->addStretch();
@@ -268,7 +277,7 @@ void WalletSetupDialog::updateButtons()
 
 void WalletSetupDialog::newWords()
 {
-    m_entropy.resize(mnemonic::NEW_ENTROPY_SIZE);
+    m_entropy.resize(mnemonic::ENTROPY_SIZE);
     GetStrongRandBytes(m_entropy);
 
     SecureString words;

@@ -31,9 +31,11 @@
 #include <util/ui_change_type.h>
 #include <wallet/crypter.h>
 #include <wallet/db.h>
+#include <wallet/mnemonic.h>
 #include <wallet/scriptpubkeyman.h>
 #include <wallet/transaction.h>
 #include <wallet/types.h>
+#include <wallet/walletdb.h>
 #include <wallet/walletutil.h>
 
 #include <atomic>
@@ -70,6 +72,7 @@ class Wallet;
 }
 namespace wallet {
 class CWallet;
+class PQScriptPubKeyMan;
 class WalletBatch;
 enum class DBErrors : int;
 } // namespace wallet
@@ -144,6 +147,12 @@ static const CAmount DEFAULT_RESERVE_BALANCE = 0;
 
 class CCoinControl;
 
+//! Wallets with words keep unused addresses ready, so that payments to addresses which this
+//! wallet file has not handed out itself are recognized. This many unused ones in a row are
+//! the least (BIP44 gap limit), and in a wallet restored from its words there are more.
+static constexpr int64_t MNEMONIC_GAP_LIMIT{20};
+static constexpr int64_t MNEMONIC_RESTORE_LOOKAHEAD{1000};
+
 //! Default for -addresstype
 constexpr OutputType DEFAULT_ADDRESS_TYPE{OutputType::LEGACY};
 
@@ -154,7 +163,8 @@ static constexpr uint64_t KNOWN_WALLET_FLAGS =
     |   WALLET_FLAG_LAST_HARDENED_XPUB_CACHED
     |   WALLET_FLAG_DISABLE_PRIVATE_KEYS
     |   WALLET_FLAG_DESCRIPTORS
-    |   WALLET_FLAG_EXTERNAL_SIGNER;
+    |   WALLET_FLAG_EXTERNAL_SIGNER
+    |   WALLET_FLAG_MNEMONIC;
 
 static constexpr uint64_t MUTABLE_WALLET_FLAGS =
         WALLET_FLAG_AVOID_REUSE;
@@ -166,7 +176,8 @@ static const std::map<std::string,WalletFlags> WALLET_FLAG_MAP{
     {"last_hardened_xpub_cached", WALLET_FLAG_LAST_HARDENED_XPUB_CACHED},
     {"disable_private_keys", WALLET_FLAG_DISABLE_PRIVATE_KEYS},
     {"descriptor_wallet", WALLET_FLAG_DESCRIPTORS},
-    {"external_signer", WALLET_FLAG_EXTERNAL_SIGNER}
+    {"external_signer", WALLET_FLAG_EXTERNAL_SIGNER},
+    {"mnemonic", WALLET_FLAG_MNEMONIC}
 };
 
 /** A wrapper to reserve an address from a wallet
@@ -423,6 +434,15 @@ private:
 
     // Same as 'AddActiveScriptPubKeyMan' but designed for use within a batch transaction context
     void AddActiveScriptPubKeyManWithDb(WalletBatch& batch, uint256 id, OutputType type, bool internal);
+
+    // Wallets with words (see wallet/mnemonic.h): the words, in one of the two, and what is known about them
+    mnemonic::SecureBytes m_mnemonic GUARDED_BY(cs_wallet);
+    std::vector<unsigned char> m_crypted_mnemonic GUARDED_BY(cs_wallet);
+    MnemonicState m_mnemonic_state GUARDED_BY(cs_wallet);
+    //! True if so few Q addresses are ready that a payment to a later one could be missed. New ones need an unlocked wallet.
+    bool PQAddressesLow() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    int64_t GetPQKeypoolSize() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    void SetMnemonicScanNeeded(bool needed) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
 
     //! Cache of descriptor ScriptPubKeys used for IsMine. Maps ScriptPubKey to set of spkms
     std::unordered_map<CScript, std::vector<ScriptPubKeyMan*>, SaltedSipHasher> m_cached_spks;
@@ -789,8 +809,6 @@ public:
     void MarkDestinationsDirty(const std::set<CTxDestination>& destinations) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
 
     util::Result<CTxDestination> GetNewDestination(const OutputType type, const std::string label);
-    //! A new Q address, or the SegWit address of a new Q key (OutputType::BECH32M). Only legacy wallets can hold its key.
-    util::Result<CTxDestination> GetNewPQDestination(const std::string& label, OutputType type = OutputType::LEGACY);
     util::Result<CTxDestination> GetNewChangeDestination(const OutputType type);
 
     isminetype IsMine(const CTxDestination& dest) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
@@ -953,8 +971,20 @@ public:
         LogPrintf(("%s " + std::string{fmt}).c_str(), GetDisplayName(), parameters...);
     };
 
-    /** Looks for the coins of a wallet restored from words in the whole block chain. The wallet has to be unlocked. */
+    //! Whether words can restore this wallet, see wallet/mnemonic.h
+    bool HaveMnemonic() const { return IsWalletFlagSet(WALLET_FLAG_MNEMONIC); }
+    //! The words as BIP39 entropy. The wallet has to be unlocked.
+    bool GetMnemonic(mnemonic::SecureBytes& entropy) const;
+    /**
+     * Makes all keys of this new, blank descriptor wallet from words. If they were used before,
+     * the block chain has to be scanned afterwards, see ScanForMnemonic().
+     */
+    bool SetupMnemonic(const mnemonic::SecureBytes& entropy, bool restored);
+    bool LoadMnemonic(const MnemonicState& state, const mnemonic::SecureBytes& entropy, const std::vector<unsigned char>& crypted_entropy);
+    /** Looks for the coins of a wallet restored from words in the whole block chain. The wallet should be unlocked. */
     bool ScanForMnemonic();
+    //! What is known about the words, for example whether this scan is still to be done
+    MnemonicState GetMnemonicState() const;
 
     /** Upgrade the wallet */
     bool UpgradeWallet(int version, bilingual_str& error);
@@ -1021,6 +1051,9 @@ public:
     //! Instantiate a descriptor ScriptPubKeyMan from the WalletDescriptor and load it
     DescriptorScriptPubKeyMan& LoadDescriptorScriptPubKeyMan(uint256 id, WalletDescriptor& desc);
 
+    //! The same for a chain of Q addresses
+    PQScriptPubKeyMan& LoadPQScriptPubKeyMan(const PQKeyChain& chain) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+
     //! Adds the active ScriptPubKeyMan for the specified type and internal. Writes it to the wallet file
     //! @param[in] id The unique id for the ScriptPubKeyMan
     //! @param[in] type The OutputType this ScriptPubKeyMan provides addresses for
@@ -1041,6 +1074,7 @@ public:
 
     //! Create new DescriptorScriptPubKeyMan and add it to the wallet
     DescriptorScriptPubKeyMan& SetupDescriptorScriptPubKeyMan(WalletBatch& batch, const CExtKey& master_key, const OutputType& output_type, bool internal) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    DescriptorScriptPubKeyMan& SetupDescriptorScriptPubKeyMan(WalletBatch& batch, const WalletDescriptor& descriptor, const CKey& key, const OutputType& output_type, bool internal) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     //! Create new DescriptorScriptPubKeyMans and add them to the wallet
     void SetupDescriptorScriptPubKeyMans(const CExtKey& master_key) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     void SetupDescriptorScriptPubKeyMans() EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);

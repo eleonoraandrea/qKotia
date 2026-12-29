@@ -6,6 +6,9 @@
 #define BITCOIN_WALLET_MNEMONIC_H
 
 #include <key.h>
+#include <outputtype.h>
+#include <pqkey.h>
+#include <script/keyorigin.h>
 #include <support/allocators/secure.h>
 
 #include <string>
@@ -16,23 +19,27 @@ struct bilingual_str;
 /**
  * Wallets that can be restored from a list of words.
  *
- * Words     BIP39, English word list, no extra passphrase. New wallets use
- *           12 words; 12, 15, 18, 21 and 24 words can be restored.
- * Classic   BIP44: m/44'/<coin type>'/0'/<0 = receive, 1 = change>/<index>.
- * keys      Same path as Electrum-Kotia uses for BIP39 words.
- * Q keys    BIP85, application HEX with 32 bytes:
- *           m/83696968'/128169'/32'/<index>'. The 32 bytes are the ML-DSA-44
- *           seed. The branch is separate from m/44' on purpose: whoever knows
- *           the extended public key of the account and can break elliptic
- *           curve keys obtains the account's private key and with it every key
- *           below it. A hardened branch below the root is not affected.
+ * Words     BIP39, English word list, 12 words, no extra passphrase.
+ * Keys      m/<purpose>'/<coin type>'/0'/<0 = receive, 1 = change>/<index>
+ *           The purpose is 44 for K..., 49 for SegWit inside of a script hash,
+ *           84 for SegWit and 86 for Taproot (BIP44, BIP49, BIP84, BIP86).
+ * Q keys    m/<purpose>'/<coin type>'/0'/<0 or 1>'/<index>'
+ *           The purpose is 204 for Q... (ML-DSA is FIPS 204) and 360 for the
+ *           SegWit form (P2MR is BIP 360). The 32 bytes of the private key at the
+ *           end of the path are the seed of the ML-DSA-44 key.
+ *
+ * All steps to a Q key are hardened: with the public key and the chain code of a
+ * node, a quantum computer finds its private key and with it everything below.
+ * For the same reason the public keys of these nodes, and the one of the root,
+ * are never shown and never stored in clear text.
  */
 namespace wallet::mnemonic {
 
 using SecureBytes = std::vector<unsigned char, secure_allocator<unsigned char>>;
 
 static constexpr unsigned int WORD_COUNT = 2048;
-static constexpr unsigned int NEW_ENTROPY_SIZE = 16; //!< 12 words
+static constexpr unsigned int NUM_WORDS = 12;
+static constexpr unsigned int ENTROPY_SIZE = NUM_WORDS * 4 / 3;
 static constexpr unsigned int SEED_SIZE = 64;
 
 /** Word of the English list, 0 <= index < WORD_COUNT. */
@@ -41,7 +48,7 @@ const char* GetWord(unsigned int index);
 /** Position of a word in the list, or -1. The word has to be lower case. */
 int FindWord(const std::string& word);
 
-/** Entropy of 16, 20, 24, 28 or 32 bytes to words separated by one space. */
+/** ENTROPY_SIZE bytes to words separated by one space. */
 bool EntropyToWords(const SecureBytes& entropy, SecureString& words);
 
 /**
@@ -56,11 +63,17 @@ void WordsToSeed(const SecureString& words, SecureBytes& seed);
 /** BIP32 root key of the words that belong to this entropy. */
 bool GetMasterKey(const SecureBytes& entropy, CExtKey& masterKey);
 
-/** m/44'/<coin type>'/0' */
-bool DeriveAccountKey(const CExtKey& masterKey, unsigned int nCoinType, CExtKey& accountKey);
+/** The first number in the path of the addresses of this type, or 0 if words give no such addresses. */
+unsigned int GetPurpose(OutputType type);
 
-/** BIP85 application HEX: m/83696968'/128169'/<nBytes>'/<index>', 16 to 64 bytes. */
-bool DeriveBIP85Hex(const CExtKey& masterKey, unsigned int nBytes, unsigned int index, SecureBytes& result);
+/** m/<purpose of the type>'/<coin type>'/0' */
+bool DeriveAccountKey(const CExtKey& masterKey, OutputType type, unsigned int nCoinType, CExtKey& accountKey, KeyOriginInfo& origin);
+
+/** m/<purpose of the type>'/<coin type>'/0'/<internal>', the parent of the keys of Q addresses. */
+bool DerivePQChainKey(const CExtKey& masterKey, OutputType type, unsigned int nCoinType, bool internal, CExtKey& chainKey, KeyOriginInfo& origin);
+
+/** The ML-DSA-44 key <index>' below the parent. */
+bool DerivePQKey(const CExtKey& chainKey, unsigned int index, CPQKey& key);
 
 } // namespace wallet::mnemonic
 

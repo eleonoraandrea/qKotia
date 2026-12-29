@@ -252,6 +252,11 @@ public:
     /** Returns a set of all the scriptPubKeys that this ScriptPubKeyMan watches */
     virtual std::unordered_set<CScript, SaltedSipHasher> GetScriptPubKeys() const { return {}; };
 
+    /** The same for the scriptPubKeys from this index on, for ScriptPubKeyMans that derive a range of them */
+    virtual std::unordered_set<CScript, SaltedSipHasher> GetScriptPubKeys(int32_t minimum_index) const { return {}; }
+    /** The end of this range */
+    virtual int32_t GetEndRange() const { return 0; }
+
     /** Prepends the wallet name in logging output to ease debugging in multi-wallet use cases */
     template <typename... Params>
     void WalletLogPrintf(const char* fmt, Params... parameters) const
@@ -268,14 +273,6 @@ public:
     /** Birth time changed */
     boost::signals2::signal<void (const ScriptPubKeyMan* spkm, int64_t new_birth_time)> NotifyFirstKeyTimeChanged;
 };
-
-//! Wallets with words keep unused keys ready, so that payments to addresses
-//! which this wallet file has not handed out itself are recognized. With fewer
-//! keys than this a scan may have missed payments (BIP44 gap limit).
-static constexpr unsigned int MNEMONIC_GAP_LIMIT{20};
-static constexpr unsigned int MNEMONIC_MIN_LOOKAHEAD{2 * MNEMONIC_GAP_LIMIT}; //!< also for Q keys
-static constexpr unsigned int MNEMONIC_RESTORE_LOOKAHEAD{1000};
-static constexpr unsigned int MNEMONIC_PQ_RESTORE_LOOKAHEAD{100};
 
 /** OutputTypes supported by the LegacyScriptPubKeyMan */
 static const std::unordered_set<OutputType> LEGACY_OUTPUT_TYPES {
@@ -307,14 +304,6 @@ protected:
     WatchOnlySet setWatchOnly GUARDED_BY(cs_KeyStore);
     WatchKeyMap mapWatchKeys GUARDED_BY(cs_KeyStore);
 
-    // Wallets with words (see wallet/mnemonic.h): the entropy of the words, in one of the two
-    mnemonic::SecureBytes m_mnemonic GUARDED_BY(cs_KeyStore);
-    std::vector<unsigned char> m_crypted_mnemonic GUARDED_BY(cs_KeyStore);
-    CKeyID m_mnemonic_id GUARDED_BY(cs_KeyStore); //!< hash160 of the root public key
-    CMnemonicChain m_mnemonic_chain GUARDED_BY(cs_KeyStore);
-    //! Q keys derived so far, by index. Those from nPQNext on are not handed out yet.
-    std::vector<CPQKeyID> m_mnemonic_pq_keys GUARDED_BY(cs_KeyStore);
-
     /* the HD chain data model (external chain counters) */
     CHDChain m_hd_chain;
     std::unordered_map<CKeyID, CHDChain, SaltedSipHasher> m_inactive_hd_chains;
@@ -338,6 +327,7 @@ public:
 
     // ScriptPubKeyMan overrides
     bool CheckDecryptionKey(const CKeyingMaterial& master_key) override;
+    using ScriptPubKeyMan::GetScriptPubKeys;
     std::unordered_set<CScript, SaltedSipHasher> GetScriptPubKeys() const override;
     std::unique_ptr<SigningProvider> GetSolvingProvider(const CScript& script) const override;
     uint256 GetID() const override { return uint256::ONE; }
@@ -352,14 +342,6 @@ public:
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
     bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
-
-    bool HaveMnemonic() const;
-    //! The entropy of the words. The wallet has to be unlocked.
-    bool GetMnemonic(mnemonic::SecureBytes& entropy) const;
-    CMnemonicChain GetMnemonicChain() const;
-    size_t GetMnemonicPQKeyCount() const;
-    //! Whether the words belong to the chain and to the derived keys that were loaded with them
-    bool IsMnemonicConsistent() const;
 
     //! Whether the key of this Q address is in the wallet, also when it is locked
     bool HavePQKey(const CPQKeyID& keyid) const;
@@ -389,11 +371,6 @@ public:
     bool LoadPQKey(const CPQKey& key, const std::vector<unsigned char>& pubkey);
     //! Adds the encrypted key of a Q address to the store, without saving it to disk (used by LoadWallet)
     bool LoadCryptedPQKey(const std::vector<unsigned char>& pubkey, const std::vector<unsigned char>& crypted_seed);
-    //! Loads the words of the wallet and what was derived from them (used by LoadWallet)
-    bool LoadMnemonic(const CKeyID& id, const mnemonic::SecureBytes& entropy);
-    bool LoadCryptedMnemonic(const CKeyID& id, const std::vector<unsigned char>& crypted_entropy);
-    void LoadMnemonicChain(const CMnemonicChain& chain);
-    void LoadMnemonicPQKey(uint32_t index, const CPQKeyID& id);
     //! Adds a CScript to the store
     bool LoadCScript(const CScript& redeemScript);
     //! Load a HD chain model (used by LoadWallet)
@@ -499,31 +476,13 @@ private:
     bool TopUpInactiveHDChain(const CKeyID seed_id, int64_t index, bool internal);
 
     bool TopUpChain(WalletBatch& batch, CHDChain& chain, unsigned int size);
-
-    //! TopUp() of a wallet with words
-    bool TopUpMnemonic(unsigned int size);
-    //! True if so few keys are ready that a payment to a later one could be missed.
-    bool MnemonicKeysLow() const EXCLUSIVE_LOCKS_REQUIRED(cs_KeyStore);
 public:
     LegacyScriptPubKeyMan(WalletStorage& storage, int64_t keypool_size) : LegacyDataSPKM(storage), m_keypool_size(keypool_size) {}
 
     util::Result<CTxDestination> GetNewDestination(const OutputType type) override;
 
-    //! A new Q address, or the SegWit address of a new Q key (OutputType::BECH32M)
-    util::Result<CTxDestination> GetNewPQDestination(OutputType type = OutputType::LEGACY);
-    //! True if a Q address was handed out or used. The prepared keys of a wallet with words do not count.
-    bool HavePQAddress() const;
-
-    /**
-     * Derives all keys of this new, empty wallet from words. A restored wallet needs
-     * a scan of the whole block chain afterwards, see MnemonicScanDone().
-     */
-    bool SetMnemonic(const mnemonic::SecureBytes& entropy, bool restored);
-    //! Whether the whole block chain has to be scanned: not done yet, or payments may have been missed while the wallet was locked
-    bool MnemonicScanNeeded() const;
-    //! Whether such a scan would find everything. If not, the wallet has to be unlocked first.
-    bool MnemonicScanPossible() const;
-    void MnemonicScanDone();
+    //! A Q address with a new random key
+    util::Result<CTxDestination> GetNewPQDestination(OutputType type);
 
     bool Encrypt(const CKeyingMaterial& master_key, WalletBatch* batch) override;
 
@@ -729,6 +688,8 @@ public:
 
     //! Setup descriptors based on the given CExtkey
     bool SetupDescriptorGeneration(WalletBatch& batch, const CExtKey& master_key, OutputType addr_type, bool internal);
+    //! Setup the given descriptor, whose only key is the given one
+    bool SetupDescriptorGeneration(WalletBatch& batch, const WalletDescriptor& descriptor, const CKey& key);
 
     bool HavePrivateKeys() const override;
     bool HasPrivKey(const CKeyID& keyid) const EXCLUSIVE_LOCKS_REQUIRED(cs_desc_man);
@@ -767,8 +728,8 @@ public:
 
     WalletDescriptor GetWalletDescriptor() const EXCLUSIVE_LOCKS_REQUIRED(cs_desc_man);
     std::unordered_set<CScript, SaltedSipHasher> GetScriptPubKeys() const override;
-    std::unordered_set<CScript, SaltedSipHasher> GetScriptPubKeys(int32_t minimum_index) const;
-    int32_t GetEndRange() const;
+    std::unordered_set<CScript, SaltedSipHasher> GetScriptPubKeys(int32_t minimum_index) const override;
+    int32_t GetEndRange() const override;
 
     [[nodiscard]] bool GetDescriptorString(std::string& out, const bool priv) const;
 

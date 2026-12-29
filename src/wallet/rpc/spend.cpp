@@ -222,7 +222,6 @@ RPCHelpMan burn()
         throw JSONRPCError(RPC_WALLET_INSUFFICIENT_FUNDS, "Insufficient funds");
 
     CCoinControl coin_control;
-    coin_control.m_change_type = pwallet->m_default_address_type;
     mapValue_t mapValue;
 
     CTxDestination dest;
@@ -280,7 +279,6 @@ RPCHelpMan burnwallet()
     EnsureWalletIsUnlocked(*pwallet);
 
     CCoinControl coin_control;
-    coin_control.m_change_type = pwallet->m_default_address_type;
     mapValue_t mapValue;
 
     const auto bal = GetBalance(*pwallet);

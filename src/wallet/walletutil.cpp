@@ -8,6 +8,9 @@
 #include <common/args.h>
 #include <key_io.h>
 #include <logging.h>
+#include <tinyformat.h>
+#include <util/bip32.h>
+#include <util/strencodings.h>
 
 namespace wallet {
 fs::path GetWalletDir()
@@ -39,7 +42,7 @@ bool IsFeatureSupported(int wallet_version, int feature_version)
 
 WalletFeature GetClosestWalletFeature(int version)
 {
-    static constexpr std::array wallet_features{FEATURE_LATEST, FEATURE_MNEMONIC, FEATURE_PRE_SPLIT_KEYPOOL, FEATURE_NO_DEFAULT_KEY, FEATURE_HD_SPLIT, FEATURE_HD, FEATURE_COMPRPUBKEY, FEATURE_WALLETCRYPT, FEATURE_BASE};
+    static constexpr std::array wallet_features{FEATURE_LATEST, FEATURE_PRE_SPLIT_KEYPOOL, FEATURE_NO_DEFAULT_KEY, FEATURE_HD_SPLIT, FEATURE_HD, FEATURE_COMPRPUBKEY, FEATURE_WALLETCRYPT, FEATURE_BASE};
     for (const WalletFeature& wf : wallet_features) {
         if (version >= wf) return wf;
     }
@@ -73,8 +76,10 @@ WalletDescriptor GenerateWalletDescriptor(const CExtPubKey& master_key, const Ou
         desc_prefix = "tr(" + xpub + "/86h";
         break;
     }
+    case OutputType::PQ_LEGACY:
+    case OutputType::PQ_SEGWIT:
     case OutputType::UNKNOWN: {
-        // We should never have a DescriptorScriptPubKeyMan for an UNKNOWN OutputType,
+        // We should never have a DescriptorScriptPubKeyMan for a Q address or an UNKNOWN OutputType,
         // so if we get to this point something is wrong
         assert(false);
     }
@@ -98,6 +103,27 @@ WalletDescriptor GenerateWalletDescriptor(const CExtPubKey& master_key, const Ou
     std::unique_ptr<Descriptor> desc = Parse(desc_str, keys, error, false);
     WalletDescriptor w_desc(std::move(desc), creation_time, 0, 0, 0);
     return w_desc;
+}
+
+WalletDescriptor GenerateAccountDescriptor(const CExtPubKey& account_key, const KeyOriginInfo& origin, OutputType output_type, bool internal, int64_t creation_time)
+{
+    const std::string key{strprintf("[%s%s]%s/%d", HexStr(origin.fingerprint), FormatHDKeypath(origin.path), EncodeExtPubKey(account_key), internal) + "/*"};
+    std::string desc_str;
+    switch (output_type) {
+    case OutputType::LEGACY: desc_str = "pkh(" + key + ")"; break;
+    case OutputType::P2SH_SEGWIT: desc_str = "sh(wpkh(" + key + "))"; break;
+    case OutputType::BECH32: desc_str = "wpkh(" + key + ")"; break;
+    case OutputType::BECH32M: desc_str = "tr(" + key + ")"; break;
+    case OutputType::PQ_LEGACY:
+    case OutputType::PQ_SEGWIT:
+    case OutputType::UNKNOWN: assert(false); // no such descriptors
+    } // no default case, so the compiler can warn about missing cases
+
+    FlatSigningProvider keys;
+    std::string error;
+    std::unique_ptr<Descriptor> desc{Parse(desc_str, keys, error, /*require_checksum=*/false)};
+    assert(desc);
+    return WalletDescriptor(std::move(desc), creation_time, 0, 0, 0);
 }
 
 } // namespace wallet

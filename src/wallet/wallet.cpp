@@ -67,6 +67,8 @@
 #include <wallet/crypter.h>
 #include <wallet/db.h>
 #include <wallet/external_signer_scriptpubkeyman.h>
+#include <wallet/mnemonic.h>
+#include <wallet/pqscriptpubkeyman.h>
 #include <wallet/scriptpubkeyman.h>
 #include <wallet/transaction.h>
 #include <wallet/types.h>
@@ -317,12 +319,10 @@ public:
 
         // create initial filter with scripts from all ScriptPubKeyMans
         for (auto spkm : m_wallet.GetAllScriptPubKeyMans()) {
-            auto desc_spkm{dynamic_cast<DescriptorScriptPubKeyMan*>(spkm)};
-            assert(desc_spkm != nullptr);
-            AddScriptPubKeys(desc_spkm);
+            AddScriptPubKeys(spkm);
             // save each range descriptor's end for possible future filter updates
-            if (desc_spkm->IsHDEnabled()) {
-                m_last_range_ends.emplace(desc_spkm->GetID(), desc_spkm->GetEndRange());
+            if (spkm->IsHDEnabled()) {
+                m_last_range_ends.emplace(spkm->GetID(), spkm->GetEndRange());
             }
         }
     }
@@ -330,13 +330,13 @@ public:
     void UpdateIfNeeded()
     {
         // repopulate filter with new scripts if top-up has happened since last iteration
-        for (const auto& [desc_spkm_id, last_range_end] : m_last_range_ends) {
-            auto desc_spkm{dynamic_cast<DescriptorScriptPubKeyMan*>(m_wallet.GetScriptPubKeyMan(desc_spkm_id))};
-            assert(desc_spkm != nullptr);
-            int32_t current_range_end{desc_spkm->GetEndRange()};
+        for (const auto& [spkm_id, last_range_end] : m_last_range_ends) {
+            const ScriptPubKeyMan* spkm{m_wallet.GetScriptPubKeyMan(spkm_id)};
+            assert(spkm != nullptr);
+            int32_t current_range_end{spkm->GetEndRange()};
             if (current_range_end > last_range_end) {
-                AddScriptPubKeys(desc_spkm, last_range_end);
-                m_last_range_ends.at(desc_spkm->GetID()) = current_range_end;
+                AddScriptPubKeys(spkm, last_range_end);
+                m_last_range_ends.at(spkm_id) = current_range_end;
             }
         }
     }
@@ -357,9 +357,9 @@ private:
     std::map<uint256, int32_t> m_last_range_ends;
     GCSFilter::ElementSet m_filter_set;
 
-    void AddScriptPubKeys(const DescriptorScriptPubKeyMan* desc_spkm, int32_t last_range_end = 0)
+    void AddScriptPubKeys(const ScriptPubKeyMan* spkm, int32_t last_range_end = 0)
     {
-        for (const auto& script_pub_key : desc_spkm->GetScriptPubKeys(last_range_end)) {
+        for (const auto& script_pub_key : spkm->GetScriptPubKeys(last_range_end)) {
             m_filter_set.emplace(script_pub_key.begin(), script_pub_key.end());
         }
     }
@@ -395,8 +395,8 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
     bool create_blank = (wallet_creation_flags & WALLET_FLAG_BLANK_WALLET);
 
     const bool use_mnemonic{!options.create_mnemonic.empty()};
-    if (use_mnemonic && (wallet_creation_flags & (WALLET_FLAG_DESCRIPTORS | WALLET_FLAG_DISABLE_PRIVATE_KEYS | WALLET_FLAG_BLANK_WALLET))) {
-        error = Untranslated("Only a legacy wallet with private keys can have words, and it can not be blank");
+    if (use_mnemonic && (!(wallet_creation_flags & WALLET_FLAG_DESCRIPTORS) || (wallet_creation_flags & (WALLET_FLAG_DISABLE_PRIVATE_KEYS | WALLET_FLAG_BLANK_WALLET)))) {
+        error = Untranslated("Only a descriptor wallet with private keys can have words, and it can not be blank");
         status = DatabaseStatus::FAILED_CREATE;
         return nullptr;
     }
@@ -445,8 +445,7 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
     }
 
     const auto set_mnemonic{[&] {
-        LegacyScriptPubKeyMan* spk_man{wallet->GetLegacyScriptPubKeyMan()};
-        if (spk_man && spk_man->SetMnemonic(options.create_mnemonic, options.restore_mnemonic)) return true;
+        if (wallet->SetupMnemonic(options.create_mnemonic, options.restore_mnemonic)) return true;
         error = Untranslated("Error: The words could not be stored in the wallet");
         status = DatabaseStatus::FAILED_CREATE;
         return false;
@@ -623,8 +622,7 @@ void CWallet::UpgradeDescriptorCache()
     }
 
     for (ScriptPubKeyMan* spkm : GetAllScriptPubKeyMans()) {
-        DescriptorScriptPubKeyMan* desc_spkm = dynamic_cast<DescriptorScriptPubKeyMan*>(spkm);
-        desc_spkm->UpgradeDescriptorCache();
+        if (auto desc_spkm{dynamic_cast<DescriptorScriptPubKeyMan*>(spkm)}) desc_spkm->UpgradeDescriptorCache();
     }
     SetWalletFlag(WALLET_FLAG_LAST_HARDENED_XPUB_CACHED);
 }
@@ -647,6 +645,13 @@ bool CWallet::Unlock(const SecureString& strWalletPassphrase, std::optional<bool
                 UpgradeKeyMetadata();
                 // Now that we've unlocked, upgrade the descriptor cache
                 UpgradeDescriptorCache();
+                // Now that we've unlocked, new Q addresses can be made
+                for (const bool internal : {false, true}) {
+                    for (const OutputType type : PQ_OUTPUT_TYPES) {
+                        ScriptPubKeyMan* spk_man{HaveMnemonic() ? GetScriptPubKeyMan(type, internal) : nullptr};
+                        if (spk_man) spk_man->TopUp();
+                    }
+                }
                 return true;
             }
         }
@@ -860,6 +865,11 @@ void CWallet::AddToSpends(const CWalletTx& wtx, WalletBatch* batch)
         AddToSpends(txin.prevout, wtx.GetHash(), batch);
 }
 
+static uint256 MnemonicIV(const MnemonicState& state)
+{
+    return Hash(state.master_key_id);
+}
+
 bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
 {
     if (IsCrypted())
@@ -918,6 +928,19 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
             }
         }
 
+        if (!m_mnemonic.empty()) {
+            std::vector<unsigned char> crypted_entropy;
+            if (!EncryptSecret(_vMasterKey, m_mnemonic, MnemonicIV(m_mnemonic_state), crypted_entropy) || !encrypted_batch->WriteCryptedMnemonic(crypted_entropy)) {
+                encrypted_batch->TxnAbort();
+                delete encrypted_batch;
+                encrypted_batch = nullptr;
+                // As above
+                assert(false);
+            }
+            m_crypted_mnemonic = std::move(crypted_entropy);
+            mnemonic::SecureBytes{}.swap(m_mnemonic);
+        }
+
         // Encryption was introduced in version 0.4.0
         SetMinVersion(FEATURE_WALLETCRYPT, encrypted_batch);
 
@@ -935,8 +958,10 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         Lock();
         Unlock(strWalletPassphrase);
 
-        // If we are using descriptors, make new descriptors with a new seed
-        if (IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) && !IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
+        if (HaveMnemonic()) {
+            // The words stay valid, and with them all keys
+        } else if (IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) && !IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
+            // If we are using descriptors, make new descriptors with a new seed
             SetupDescriptorScriptPubKeyMans();
         } else if (auto spk_man = GetLegacyScriptPubKeyMan()) {
             // if we are using HD, replace the HD seed with a new one
@@ -1293,9 +1318,11 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, const SyncTxS
 
             // loop though all outputs
             std::optional<WalletBatch> batch; // One for all addresses, they can be thousands and every batch waits for the disk at its end
+            bool unknown_addresses{false};     // Whether this wallet file did not hand out one of the addresses itself
             for (const CTxOut& txout: tx.vout) {
                 for (const auto& spk_man : GetScriptPubKeyMans(txout.scriptPubKey)) {
                     for (auto &dest : spk_man->MarkUnusedAddresses(txout.scriptPubKey)) {
+                        unknown_addresses = true;
                         // If internal flag is not defined try to infer it from the ScriptPubKeyMan
                         if (!dest.internal.has_value()) {
                             dest.internal = IsInternalScriptPubKeyMan(spk_man);
@@ -1316,6 +1343,9 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, const SyncTxS
             }
 
             batch.reset();
+
+            // More of them may follow than there are Q addresses ready, and new ones can not be made now
+            if (unknown_addresses && IsLocked() && PQAddressesLow()) SetMnemonicScanNeeded(true);
 
             // Block disconnection override an abandoned tx as unconfirmed
             // which means user may have to call abandontransaction again
@@ -2368,6 +2398,11 @@ OutputType CWallet::TransactionChangeType(const std::optional<OutputType>& chang
         return OutputType::LEGACY;
     }
 
+    // Q addresses stay among themselves. The change of coins on Q addresses is not decided here, see CreateTransactionInternal().
+    if (IsPQOutputType(m_default_address_type)) {
+        return GetScriptPubKeyMan(m_default_address_type, /*internal=*/true) ? m_default_address_type : OutputType::LEGACY;
+    }
+
     bool any_tr{false};
     bool any_wpkh{false};
     bool any_sh{false};
@@ -2689,21 +2724,6 @@ util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, c
         SetAddressBook(*op_dest, label, AddressPurpose::RECEIVE);
     }
 
-    return op_dest;
-}
-
-util::Result<CTxDestination> CWallet::GetNewPQDestination(const std::string& label, OutputType type)
-{
-    LOCK(cs_wallet);
-    LegacyScriptPubKeyMan* spk_man = GetLegacyScriptPubKeyMan();
-    if (!spk_man) {
-        return util::Error{_("Error: Q addresses need a legacy wallet")};
-    }
-
-    auto op_dest = spk_man->GetNewPQDestination(type);
-    if (op_dest) {
-        SetAddressBook(*op_dest, label, AddressPurpose::RECEIVE);
-    }
     return op_dest;
 }
 
@@ -3337,14 +3357,9 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
     // Try to top up keypool. No-op if the wallet is locked.
     walletInstance->TopUpKeyPool();
 
-    LegacyScriptPubKeyMan* const mnemonic_spk_man{walletInstance->GetLegacyScriptPubKeyMan()};
-    bool mnemonic_scan{false};
-    if (mnemonic_spk_man && mnemonic_spk_man->HaveMnemonic()) {
-        // Salvaging a wallet drops the version of the file
-        walletInstance->SetMinVersion(FEATURE_MNEMONIC);
-        mnemonic_scan = chain && mnemonic_spk_man->MnemonicScanNeeded() && mnemonic_spk_man->MnemonicScanPossible();
-        rescan_required |= mnemonic_scan;
-    }
+    // A restored wallet has to look for its coins, and one with few Q addresses left may have missed some
+    const bool mnemonic_scan{WITH_LOCK(walletInstance->cs_wallet, return chain && walletInstance->m_mnemonic_state.scan_needed && !walletInstance->PQAddressesLow())};
+    rescan_required |= mnemonic_scan;
 
     // Cache the first key time
     std::optional<int64_t> time_first_key;
@@ -3358,9 +3373,9 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
         walletInstance->m_chain_notifications_handler.reset(); // Reset this pointer so that the wallet will actually be unloaded
         return nullptr;
     }
-    if (mnemonic_scan) mnemonic_spk_man->MnemonicScanDone();
-    if (mnemonic_spk_man && mnemonic_spk_man->MnemonicScanNeeded()) {
-        warnings.push_back(_("Almost all prepared addresses of this wallet are used. Unlock the wallet once and then load it again, so that no payment is missed."));
+    if (mnemonic_scan) WITH_LOCK(walletInstance->cs_wallet, walletInstance->SetMnemonicScanNeeded(walletInstance->PQAddressesLow()));
+    if (walletInstance->GetMnemonicState().scan_needed) {
+        warnings.push_back(_("Almost all prepared Q addresses of this wallet are used. Unlock the wallet once and then load it again, so that no payment is missed."));
     }
 
     {
@@ -3494,17 +3509,137 @@ const CAddressBookData* CWallet::FindAddressBookEntry(const CTxDestination& dest
     return &address_book_it->second;
 }
 
+bool CWallet::GetMnemonic(mnemonic::SecureBytes& entropy) const
+{
+    LOCK(cs_wallet);
+    if (m_crypted_mnemonic.empty()) {
+        entropy = m_mnemonic;
+    } else if (IsLocked() || !DecryptSecret(vMasterKey, m_crypted_mnemonic, MnemonicIV(m_mnemonic_state), entropy)) {
+        return false;
+    }
+    CExtKey master_key;
+    return mnemonic::GetMasterKey(entropy, master_key) && master_key.key.GetPubKey().GetID() == m_mnemonic_state.master_key_id;
+}
+
+bool CWallet::SetupMnemonic(const mnemonic::SecureBytes& entropy, bool restored)
+{
+    LOCK(cs_wallet);
+    CExtKey master_key;
+    if (!IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) || IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) || !m_spk_managers.empty() || IsLocked() ||
+        !mnemonic::GetMasterKey(entropy, master_key)) {
+        return false;
+    }
+
+    m_mnemonic_state.master_key_id = master_key.key.GetPubKey().GetID();
+    m_mnemonic_state.restored = restored;
+    m_mnemonic_state.scan_needed = restored;
+    m_keypool_size = std::max(m_keypool_size, restored ? MNEMONIC_RESTORE_LOOKAHEAD : MNEMONIC_GAP_LIMIT);
+    m_wallet_flags |= WALLET_FLAG_MNEMONIC;
+
+    try {
+        // All or nothing
+        WalletBatch batch(GetDatabase());
+        if (!batch.TxnBegin()) return false;
+
+        bool written{batch.WriteMnemonicState(m_mnemonic_state)};
+        if (IsCrypted()) {
+            written &= EncryptSecret(vMasterKey, entropy, MnemonicIV(m_mnemonic_state), m_crypted_mnemonic) && batch.WriteCryptedMnemonic(m_crypted_mnemonic);
+        } else {
+            m_mnemonic = entropy;
+            written &= batch.WriteMnemonic(entropy);
+        }
+
+        const unsigned int coin_type{Params().BIP44CoinType()};
+        // Nobody knows how old the coins of a restored wallet are
+        const int64_t creation_time{restored ? 1 : GetTime()};
+        for (const bool internal : {false, true}) {
+            // Addresses that are not in use on this chain yet belong to it: once they are, the wallet needs no passphrase to know its own.
+            for (const OutputType type : OUTPUT_TYPES) {
+                CExtKey account_key;
+                KeyOriginInfo origin;
+                written &= mnemonic::DeriveAccountKey(master_key, type, coin_type, account_key, origin);
+                if (!written) break;
+                SetupDescriptorScriptPubKeyMan(batch, GenerateAccountDescriptor(account_key.Neuter(), origin, type, internal, creation_time), account_key.key, type, internal);
+            }
+            for (const OutputType type : PQ_OUTPUT_TYPES) {
+                CExtKey chain_key;
+                PQKeyChain chain;
+                chain.type = type;
+                chain.internal = internal;
+                chain.creation_time = creation_time;
+                written &= mnemonic::DerivePQChainKey(master_key, type, coin_type, internal, chain_key, chain.origin);
+                if (!written) break;
+                chain.key_id = chain_key.key.GetPubKey().GetID();
+                written &= LoadPQScriptPubKeyMan(chain).Setup(batch, chain_key);
+                AddActiveScriptPubKeyManWithDb(batch, chain.GetID(), type, internal);
+            }
+        }
+        UnsetBlankWalletFlag(batch); // writes the other flags too
+        if (written && batch.TxnCommit()) return true;
+        batch.TxnAbort();
+    } catch (const std::exception& e) {
+        WalletLogPrintf("%s: %s\n", __func__, e.what());
+    }
+    return false;
+}
+
+bool CWallet::LoadMnemonic(const MnemonicState& state, const mnemonic::SecureBytes& entropy, const std::vector<unsigned char>& crypted_entropy)
+{
+    LOCK(cs_wallet);
+    m_mnemonic_state = state;
+    m_mnemonic = entropy;
+    m_crypted_mnemonic = crypted_entropy;
+    m_keypool_size = std::max(m_keypool_size, state.restored ? MNEMONIC_RESTORE_LOOKAHEAD : MNEMONIC_GAP_LIMIT);
+    if (!HaveMnemonic() || state.version != MnemonicState::CURRENT_VERSION || entropy.empty() == crypted_entropy.empty()) return false;
+    mnemonic::SecureBytes checked;
+    return !crypted_entropy.empty() || GetMnemonic(checked);
+}
+
+int64_t CWallet::GetPQKeypoolSize() const
+{
+    AssertLockHeld(cs_wallet);
+    return m_mnemonic_state.restored ? m_keypool_size : DEFAULT_PQ_KEYPOOL_SIZE;
+}
+
+bool CWallet::PQAddressesLow() const
+{
+    AssertLockHeld(cs_wallet);
+    if (!HaveMnemonic()) return false;
+    for (const bool internal : {false, true}) {
+        for (const OutputType type : PQ_OUTPUT_TYPES) {
+            const ScriptPubKeyMan* spk_man{GetScriptPubKeyMan(type, internal)};
+            if (spk_man && spk_man->GetKeyPoolSize() < MNEMONIC_GAP_LIMIT) return true;
+        }
+    }
+    return false;
+}
+
+MnemonicState CWallet::GetMnemonicState() const
+{
+    LOCK(cs_wallet);
+    return m_mnemonic_state;
+}
+
+void CWallet::SetMnemonicScanNeeded(bool needed)
+{
+    AssertLockHeld(cs_wallet);
+    if (m_mnemonic_state.scan_needed == needed) return;
+    m_mnemonic_state.scan_needed = needed;
+    WalletBatch(GetDatabase()).WriteMnemonicState(m_mnemonic_state);
+}
+
 bool CWallet::ScanForMnemonic()
 {
-    LegacyScriptPubKeyMan* spk_man{GetLegacyScriptPubKeyMan()};
     WalletRescanReserver reserver(*this);
-    if (!spk_man || !reserver.reserve(/*with_passphrase=*/true)) return false;
+    if (!HaveMnemonic() || !reserver.reserve(/*with_passphrase=*/true)) return false;
     const std::optional<uint256> genesis{WITH_LOCK(cs_wallet, return m_last_block_processed_height < 0 ? std::nullopt : std::optional{chain().getBlockHash(0)})};
     if (genesis && ScanForWalletTransactions(*genesis, /*start_height=*/0, /*max_height=*/{}, reserver, /*fUpdate=*/true, /*save_progress=*/false).status != ScanResult::SUCCESS) {
         return false;
     }
-    spk_man->MnemonicScanDone();
-    return !spk_man->MnemonicScanNeeded();
+    LOCK(cs_wallet);
+    // If the addresses ran out, payments may be missing
+    SetMnemonicScanNeeded(PQAddressesLow());
+    return !m_mnemonic_state.scan_needed;
 }
 
 bool CWallet::UpgradeWallet(int version, bilingual_str& error)
@@ -3680,11 +3815,8 @@ std::set<ScriptPubKeyMan*> CWallet::GetActiveScriptPubKeyMans() const
 {
     std::set<ScriptPubKeyMan*> spk_mans;
     for (bool internal : {false, true}) {
-        for (OutputType t : OUTPUT_TYPES) {
-            auto spk_man = GetScriptPubKeyMan(t, internal);
-            if (spk_man) {
-                spk_mans.insert(spk_man);
-            }
+        for (const auto& [_, spk_man] : internal ? m_internal_spk_managers : m_external_spk_managers) {
+            spk_mans.insert(spk_man);
         }
     }
     return spk_mans;
@@ -3712,6 +3844,9 @@ std::set<ScriptPubKeyMan*> CWallet::GetAllScriptPubKeyMans() const
 
 ScriptPubKeyMan* CWallet::GetScriptPubKeyMan(const OutputType& type, bool internal) const
 {
+    // Wallets with words are prepared for all types. Anyone could take the coins from an address whose type is not in use on this chain.
+    if (!IsOutputTypeAvailable(type)) return nullptr;
+
     const std::map<OutputType, ScriptPubKeyMan*>& spk_managers = internal ? m_internal_spk_managers : m_external_spk_managers;
     std::map<OutputType, ScriptPubKeyMan*>::const_iterator it = spk_managers.find(type);
     if (it == spk_managers.end()) {
@@ -3851,6 +3986,9 @@ void CWallet::SetupLegacyScriptPubKeyMan()
         m_internal_spk_managers[type] = spk_manager.get();
         m_external_spk_managers[type] = spk_manager.get();
     }
+    for (const OutputType type : PQ_OUTPUT_TYPES) {
+        if (IsOutputTypeAvailable(type)) m_external_spk_managers[type] = spk_manager.get();
+    }
     uint256 id = spk_manager->GetID();
     AddScriptPubKeyMan(id, std::move(spk_manager));
 }
@@ -3889,7 +4027,21 @@ DescriptorScriptPubKeyMan& CWallet::LoadDescriptorScriptPubKeyMan(uint256 id, Wa
     return *spk_manager;
 }
 
+PQScriptPubKeyMan& CWallet::LoadPQScriptPubKeyMan(const PQKeyChain& chain)
+{
+    AssertLockHeld(cs_wallet);
+    auto spk_manager{std::make_unique<PQScriptPubKeyMan>(*this, chain, GetPQKeypoolSize())};
+    PQScriptPubKeyMan& out{*spk_manager};
+    AddScriptPubKeyMan(out.GetID(), std::move(spk_manager));
+    return out;
+}
+
 DescriptorScriptPubKeyMan& CWallet::SetupDescriptorScriptPubKeyMan(WalletBatch& batch, const CExtKey& master_key, const OutputType& output_type, bool internal)
+{
+    return SetupDescriptorScriptPubKeyMan(batch, GenerateWalletDescriptor(master_key.Neuter(), output_type, internal), master_key.key, output_type, internal);
+}
+
+DescriptorScriptPubKeyMan& CWallet::SetupDescriptorScriptPubKeyMan(WalletBatch& batch, const WalletDescriptor& descriptor, const CKey& key, const OutputType& output_type, bool internal)
 {
     AssertLockHeld(cs_wallet);
     auto spk_manager = std::unique_ptr<DescriptorScriptPubKeyMan>(new DescriptorScriptPubKeyMan(*this, m_keypool_size));
@@ -3901,7 +4053,7 @@ DescriptorScriptPubKeyMan& CWallet::SetupDescriptorScriptPubKeyMan(WalletBatch& 
             throw std::runtime_error(std::string(__func__) + ": Could not encrypt new descriptors");
         }
     }
-    spk_manager->SetupDescriptorGeneration(batch, master_key, output_type, internal);
+    spk_manager->SetupDescriptorGeneration(batch, descriptor, key);
     DescriptorScriptPubKeyMan* out = spk_manager.get();
     uint256 id = spk_manager->GetID();
     AddScriptPubKeyMan(id, std::move(spk_manager));
@@ -4021,16 +4173,16 @@ void CWallet::LoadActiveScriptPubKeyMan(uint256 id, OutputType type, bool intern
 
 void CWallet::DeactivateScriptPubKeyMan(uint256 id, OutputType type, bool internal)
 {
-    auto spk_man = GetScriptPubKeyMan(type, internal);
-    if (spk_man != nullptr && spk_man->GetID() == id) {
+    auto& spk_mans = internal ? m_internal_spk_managers : m_external_spk_managers;
+    const auto it{spk_mans.find(type)};
+    if (it != spk_mans.end() && it->second->GetID() == id) {
         WalletLogPrintf("Deactivate spkMan: id = %s, type = %s, internal = %s\n", id.ToString(), FormatOutputType(type), internal ? "true" : "false");
         WalletBatch batch(GetDatabase());
         if (!batch.EraseActiveScriptPubKeyMan(static_cast<uint8_t>(type), internal)) {
             throw std::runtime_error(std::string(__func__) + ": erasing active ScriptPubKeyMan id failed");
         }
 
-        auto& spk_mans = internal ? m_internal_spk_managers : m_external_spk_managers;
-        spk_mans.erase(type);
+        spk_mans.erase(it);
     }
 
     NotifyCanGetAddressesChanged();
@@ -4066,6 +4218,10 @@ std::optional<bool> CWallet::IsInternalScriptPubKeyMan(ScriptPubKeyMan* spk_man)
         return std::nullopt;
     }
 
+    if (const auto pq_spk_man{dynamic_cast<PQScriptPubKeyMan*>(spk_man)}) {
+        return pq_spk_man->GetChain().internal;
+    }
+
     const auto desc_spk_man = dynamic_cast<DescriptorScriptPubKeyMan*>(spk_man);
     if (!desc_spk_man) {
         throw std::runtime_error(std::string(__func__) + ": unexpected ScriptPubKeyMan type.");
@@ -4075,7 +4231,8 @@ std::optional<bool> CWallet::IsInternalScriptPubKeyMan(ScriptPubKeyMan* spk_man)
     const auto& type = desc_spk_man->GetWalletDescriptor().descriptor->GetOutputType();
     assert(type.has_value());
 
-    return GetScriptPubKeyMan(*type, /* internal= */ true) == desc_spk_man;
+    const auto it{m_internal_spk_managers.find(*type)};
+    return it != m_internal_spk_managers.end() && it->second == desc_spk_man;
 }
 
 ScriptPubKeyMan* CWallet::AddWalletDescriptor(WalletDescriptor& desc, const FlatSigningProvider& signing_provider, const std::string& label, bool internal)
@@ -4571,13 +4728,10 @@ bool DoMigration(CWallet& wallet, WalletContext& context, bilingual_str& error, 
     return true;
 }
 
-/** Descriptor wallets can not hold words and the keys of Q addresses: they would be lost. */
+/** The keys of Q addresses in a legacy wallet are random. A descriptor wallet has no place for them, they would be lost. */
 static std::optional<bilingual_str> ReasonAgainstMigration(const CWallet& wallet)
 {
     const LegacyDataSPKM* spkm{wallet.GetLegacyDataSPKM()};
-    if (spkm && spkm->HaveMnemonic()) {
-        return _("Error: A descriptor wallet can not hold the words of this wallet, so the wallet stays as it is");
-    }
     if (spkm && !spkm->GetPQKeys().empty()) {
         return _("Error: This wallet has Q addresses. A descriptor wallet can not hold their keys, so the wallet stays as it is");
     }
@@ -4845,6 +4999,7 @@ std::set<CExtPubKey> CWallet::GetActiveHDPubKeys() const
 
     std::set<CExtPubKey> active_xpubs;
     for (const auto& spkm : GetActiveScriptPubKeyMans()) {
+        if (dynamic_cast<PQScriptPubKeyMan*>(spkm)) continue; // has no public key like that
         const DescriptorScriptPubKeyMan* desc_spkm = dynamic_cast<DescriptorScriptPubKeyMan*>(spkm);
         assert(desc_spkm);
         LOCK(desc_spkm->cs_desc_man);
@@ -4863,6 +5018,7 @@ std::optional<CKey> CWallet::GetKey(const CKeyID& keyid) const
     Assert(IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS));
 
     for (const auto& spkm : GetAllScriptPubKeyMans()) {
+        if (dynamic_cast<PQScriptPubKeyMan*>(spkm)) continue;
         const DescriptorScriptPubKeyMan* desc_spkm = dynamic_cast<DescriptorScriptPubKeyMan*>(spkm);
         assert(desc_spkm);
         LOCK(desc_spkm->cs_desc_man);

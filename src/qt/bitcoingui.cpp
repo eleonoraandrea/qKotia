@@ -1247,11 +1247,6 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
 void BitcoinGUI::createWallet()
 {
 #ifdef ENABLE_WALLET
-#ifndef USE_BDB
-    // Compiled without bdb support (required for wallets with words or Q addresses)
-    message(tr("Error creating wallet"), tr("Cannot create new wallet, the software was compiled without bdb support (required for wallets with words or Q addresses)"), CClientUIInterface::MSG_ERROR);
-    return;
-#endif // USE_BDB
     auto activity = new CreateWalletActivity(getWalletController(), this);
     connect(activity, &CreateWalletActivity::created, this, &BitcoinGUI::setCurrentWallet);
     connect(activity, &CreateWalletActivity::created, rpcConsole, &RPCConsole::setCurrentWallet);

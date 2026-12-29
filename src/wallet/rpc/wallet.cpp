@@ -13,6 +13,7 @@
 #include <util/translation.h>
 #include <wallet/context.h>
 #include <wallet/mnemonic.h>
+#include <wallet/pqscriptpubkeyman.h>
 #include <wallet/receive.h>
 #include <wallet/rpc/wallet.h>
 #include <wallet/rpc/util.h>
@@ -63,9 +64,9 @@ static RPCHelpMan getwalletinfo()
                         {RPCResult::Type::NUM, "keypoolsize_hd_internal", /*optional=*/true, "how many new keys are pre-generated for internal use (used for change outputs, only appears if the wallet is using this feature, otherwise external keys are used)"},
                         {RPCResult::Type::NUM_TIME, "unlocked_until", /*optional=*/true, "the " + UNIX_EPOCH_TIME + " until which the wallet is unlocked for transfers, or 0 if the wallet is locked (only present for passphrase-encrypted wallets)"},
                         {RPCResult::Type::STR_AMOUNT, "paytxfee", "the transaction fee configuration, set in " + CURRENCY_UNIT + "/kvB"},
-                        {RPCResult::Type::STR_HEX, "hdseedid", /*optional=*/true, "the Hash160 of the HD seed, or of the root key of the words (only present when HD is enabled)"},
+                        {RPCResult::Type::STR_HEX, "hdseedid", /*optional=*/true, "the Hash160 of the HD seed (only present when HD is enabled)"},
                         {RPCResult::Type::BOOL, "mnemonic", "whether words can restore this wallet, see dumpmnemonic"},
-                        {RPCResult::Type::BOOL, "mnemonic_scan_needed", /*optional=*/true, "true if payments may have been missed because the wallet was locked: unlock it once and then load it again (only present for wallets with words)"},
+                        {RPCResult::Type::BOOL, "mnemonic_scan_needed", /*optional=*/true, "true if the block chain still has to be scanned for payments, or if some may have been missed because the wallet was locked: unlock it once and then load it again (only present for wallets with words)"},
                         {RPCResult::Type::BOOL, "private_keys_enabled", "false if privatekeys are disabled for this wallet (enforced watch-only wallet)"},
                         {RPCResult::Type::BOOL, "unlocked_staking_only", /*optional=*/true, "true if wallet is unlocked for staking only"},
                         {RPCResult::Type::BOOL, "avoid_reuse", "whether this wallet tracks clean/dirty coins in terms of reuse"},
@@ -116,14 +117,14 @@ static RPCHelpMan getwalletinfo()
 
     LegacyScriptPubKeyMan* spk_man = pwallet->GetLegacyScriptPubKeyMan();
     if (spk_man) {
-        CKeyID seed_id = spk_man->HaveMnemonic() ? spk_man->GetMnemonicChain().masterKeyID : spk_man->GetHDChain().seed_id;
+        CKeyID seed_id = spk_man->GetHDChain().seed_id;
         if (!seed_id.IsNull()) {
             obj.pushKV("hdseedid", seed_id.GetHex());
         }
     }
-    obj.pushKV("mnemonic", spk_man && spk_man->HaveMnemonic());
-    if (spk_man && spk_man->HaveMnemonic()) {
-        obj.pushKV("mnemonic_scan_needed", spk_man->MnemonicScanNeeded());
+    obj.pushKV("mnemonic", pwallet->HaveMnemonic());
+    if (pwallet->HaveMnemonic()) {
+        obj.pushKV("mnemonic_scan_needed", pwallet->GetMnemonicState().scan_needed);
     }
 
     if (pwallet->CanSupportFeature(FEATURE_HD_SPLIT)) {
@@ -362,10 +363,10 @@ static RPCHelpMan createwallet()
             {"passphrase", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Encrypt the wallet with this passphrase."},
             {"avoid_reuse", RPCArg::Type::BOOL, RPCArg::Default{false}, "Keep track of coin reuse, and treat dirty and clean coins differently with privacy considerations in mind."},
             {"descriptors", RPCArg::Type::BOOL, RPCArg::Default{false}, "Create a native descriptor wallet. The wallet will use descriptors internally to handle address creation."
-                                                                        " Such a wallet can neither have Q addresses nor words."},
+                                                                        " Such a wallet has Q addresses only if it has words."},
             {"load_on_startup", RPCArg::Type::BOOL, RPCArg::Optional::OMITTED, "Save wallet name to persistent settings and load on startup. True to add wallet to startup list, false to remove, null to leave unchanged."},
             {"external_signer", RPCArg::Type::BOOL, RPCArg::Default{false}, "Use an external signer such as a hardware wallet. Requires -signer to be configured. Wallet creation will fail if keys cannot be fetched. Requires disable_private_keys and descriptors set to true."},
-            {"mnemonic", RPCArg::Type::BOOL, RPCArg::Default{false}, "Derive all keys from 12 new words, which can restore the wallet. Read them with dumpmnemonic and write them down: anyone who has them can take all coins."},
+            {"mnemonic", RPCArg::Type::BOOL, RPCArg::Default{false}, "Create a descriptor wallet whose keys, including those of its Q addresses, all come from 12 new words, which can restore it. Read them with dumpmnemonic and write them down: anyone who has them can take all coins."},
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "",
@@ -408,7 +409,10 @@ static RPCHelpMan createwallet()
     if (!request.params[4].isNull() && request.params[4].get_bool()) {
         flags |= WALLET_FLAG_AVOID_REUSE;
     }
-    if (self.Arg<bool>("descriptors")) {
+    if (self.Arg<bool>("mnemonic") && !request.params[5].isNull() && !request.params[5].get_bool()) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Only a descriptor wallet can have words");
+    }
+    if (self.Arg<bool>("descriptors") || self.Arg<bool>("mnemonic")) {
 #ifndef USE_SQLITE
         throw JSONRPCError(RPC_WALLET_ERROR, "Compiled without sqlite support (required for descriptor wallets)");
 #endif
@@ -435,7 +439,7 @@ static RPCHelpMan createwallet()
     options.create_flags = flags;
     options.create_passphrase = passphrase;
     if (self.Arg<bool>("mnemonic")) {
-        options.create_mnemonic.resize(mnemonic::NEW_ENTROPY_SIZE);
+        options.create_mnemonic.resize(mnemonic::ENTROPY_SIZE);
         GetStrongRandBytes(options.create_mnemonic);
     }
     bilingual_str error;
@@ -465,7 +469,7 @@ static RPCHelpMan restoremnemonic()
         "Use kotia-cli -stdin to keep the words out of the history of your shell.\n",
         {
             {"wallet_name", RPCArg::Type::STR, RPCArg::Optional::NO, "The name for the new wallet. If this is a path, the wallet will be created at the path location."},
-            {"words", RPCArg::Type::STR, RPCArg::Optional::NO, "The 12, 15, 18, 21 or 24 words, separated by spaces."},
+            {"words", RPCArg::Type::STR, RPCArg::Optional::NO, "The 12 words, separated by spaces."},
             {"passphrase", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Encrypt the wallet with this passphrase."},
             {"load_on_startup", RPCArg::Type::BOOL, RPCArg::Optional::OMITTED, "Save wallet name to persistent settings and load on startup. True to add wallet to startup list, false to remove, null to leave unchanged."},
         },
@@ -485,14 +489,15 @@ static RPCHelpMan restoremnemonic()
         },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
 {
-#ifndef USE_BDB
-    throw JSONRPCError(RPC_WALLET_ERROR, "Compiled without bdb support (required for wallets with words)");
+#ifndef USE_SQLITE
+    throw JSONRPCError(RPC_WALLET_ERROR, "Compiled without sqlite support (required for wallets with words)");
 #endif
     WalletContext& context = EnsureWalletContext(request.context);
     DatabaseOptions options;
     DatabaseStatus status;
     ReadDatabaseArgs(*context.args, options);
     options.require_create = true;
+    options.create_flags = WALLET_FLAG_DESCRIPTORS;
     options.restore_mnemonic = true;
     SecureString words;
     words = std::string_view{request.params[1].get_str()};
@@ -622,9 +627,6 @@ static RPCHelpMan sethdseed()
     // Do not do anything to non-HD wallets
     if (!pwallet->CanSupportFeature(FEATURE_HD)) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Cannot set an HD seed on a non-HD wallet. Use the upgradewallet RPC in order to upgrade a non-HD wallet to HD");
-    }
-    if (spk_man.HaveMnemonic()) {
-        throw JSONRPCError(RPC_WALLET_ERROR, "The keys of this wallet come from its words. It can not have another HD seed");
     }
 
     EnsureWalletIsUnlocked(*pwallet);
@@ -834,6 +836,7 @@ static RPCHelpMan migratewallet()
     return RPCHelpMan{"migratewallet",
         "\nMigrate the wallet to a descriptor wallet.\n"
         "A new wallet backup will need to be made.\n"
+        "The migrated wallet has no words and can not have Q addresses. A wallet that has Q addresses can not be migrated.\n"
         "\nThe migration process will create a backup of the wallet before migrating. This backup\n"
         "file will be named <wallet name>-<timestamp>.legacy.bak and can be found in the directory\n"
         "for this wallet. In the event of an incorrect migration, the backup can be restored using restorewallet."
@@ -901,7 +904,8 @@ RPCHelpMan gethdkeys()
 {
     return RPCHelpMan{
         "gethdkeys",
-        "\nList all BIP 32 HD keys in the wallet and which descriptors use them.\n",
+        "\nList all BIP 32 HD keys in the wallet and which descriptors use them.\n"
+        "The keys of the Q addresses of a wallet with words are not included, only the words restore them (see dumpmnemonic).\n",
         {
             {"options", RPCArg::Type::OBJ_NAMED_PARAMS, RPCArg::Optional::OMITTED, "", {
                 {"active_only", RPCArg::Type::BOOL, RPCArg::Default{false}, "Show the keys for only active descriptors"},
@@ -957,6 +961,7 @@ RPCHelpMan gethdkeys()
             std::map<CExtPubKey, std::set<std::tuple<std::string, bool, bool>>> wallet_xpubs;
             std::map<CExtPubKey, CExtKey> wallet_xprvs;
             for (auto* spkm : spkms) {
+                if (dynamic_cast<PQScriptPubKeyMan*>(spkm)) continue; // has no xpub to show
                 auto* desc_spkm{dynamic_cast<DescriptorScriptPubKeyMan*>(spkm)};
                 CHECK_NONFATAL(desc_spkm);
                 LOCK(desc_spkm->cs_desc_man);
@@ -1038,6 +1043,9 @@ static RPCHelpMan createwalletdescriptor()
             //  Make sure wallet is a descriptor wallet
             if (!pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
                 throw JSONRPCError(RPC_WALLET_ERROR, "createwalletdescriptor is not available for non-descriptor wallets");
+            }
+            if (pwallet->HaveMnemonic()) {
+                throw JSONRPCError(RPC_WALLET_ERROR, "This wallet already has the addresses of all types from its words");
             }
 
             std::optional<OutputType> output_type = ParseOutputType(request.params[0].get_str());

@@ -278,7 +278,7 @@ RPCHelpMan encryptwallet()
         throw JSONRPCError(RPC_WALLET_ENCRYPTION_FAILED, "Error: Failed to encrypt the wallet.");
     }
 
-    if (const LegacyScriptPubKeyMan* spk_man{pwallet->GetLegacyScriptPubKeyMan()}; spk_man && spk_man->HaveMnemonic()) {
+    if (pwallet->HaveMnemonic()) {
         return "wallet encrypted; The words of this wallet stay valid. Whoever has them does not need the passphrase.";
     }
     return "wallet encrypted; The keypool has been flushed and a new HD seed was generated. You need to make a new backup with the backupwallet RPC.";
