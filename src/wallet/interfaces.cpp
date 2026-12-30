@@ -555,6 +555,26 @@ public:
         m_wallet->m_staking_on_load = enabled;
     }
     bool isLegacy() override { return m_wallet->IsLegacy(); }
+    bool enableAutoMix(bool enable) override { return m_wallet->automix.Enable(*m_wallet, enable); }
+    std::function<AutoMix()> prepareAutoMix(CAmount cap, int rounds, CAmount amount) override
+    {
+        return [wallet = m_wallet, cap, rounds, amount] {
+            return wallet->automix.Run(*wallet, cap, rounds, amount);
+        };
+    }
+    util::Result<std::string> getNewStealthAddress(const std::string& label) override
+    {
+        LOCK(m_wallet->cs_wallet);
+        try {
+            return m_wallet->GenerateNewStealthAddress(label).Encode();
+        } catch (const std::runtime_error& error) {
+            return util::Error{Untranslated(error.what())};
+        }
+    }
+    util::Result<std::pair<std::string, std::string>> createPQMultisigAddress(int required, int total, const std::string& label) override
+    {
+        return m_wallet->GenerateNewPQMultisigAddress(required, total, label);
+    }
     std::unique_ptr<Handler> handleUnload(UnloadFn fn) override
     {
         return MakeSignalHandler(m_wallet->NotifyUnload.connect(fn));

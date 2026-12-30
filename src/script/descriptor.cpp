@@ -943,6 +943,7 @@ protected:
         const WitnessV2P2MR output{GetP2MRForKey(m_pubkey)};
         out.pq_pubkeys.emplace(id, m_pubkey);
         out.p2mr_keys.emplace(output, id);
+        out.p2mr_pubkeys.emplace(GetP2MRKeyHash(m_pubkey), m_pubkey);
         return Vector(GetScriptForDestination(output));
     }
 public:
@@ -958,6 +959,52 @@ public:
     }
 
     std::optional<int64_t> MaxSatisfactionElems() const override { return 3; }
+};
+
+/** A parsed mr(pqmulti_a(T,K1,...)) descriptor: an ML-DSA-44 multisig P2MR tree with one script. */
+class PQMultiMRDescriptor final : public DescriptorImpl
+{
+    const unsigned int m_threshold;
+    const std::vector<std::vector<unsigned char>> m_pubkeys;
+protected:
+    std::string ToStringExtra() const override
+    {
+        std::string out = "pqmulti_a(" + std::to_string(m_threshold);
+        for (const auto& pubkey : m_pubkeys) out += "," + HexStr(pubkey);
+        return out + ")";
+    }
+    std::vector<CScript> MakeScripts(const std::vector<CPubKey>&, Span<const CScript>, FlatSigningProvider& out) const override
+    {
+        const CScript script = GetP2MRMultiAScript(m_threshold, m_pubkeys);
+        if (script.empty()) return {};
+        const WitnessV2P2MR output{GetP2MRForScript(script)};
+        for (const auto& pubkey : m_pubkeys) {
+            out.pq_pubkeys.emplace(GetPQKeyID(pubkey), pubkey);
+            out.p2mr_pubkeys.emplace(GetP2MRKeyHash(pubkey), pubkey);
+        }
+        out.p2mr_scripts.emplace(output, script);
+        return Vector(GetScriptForDestination(output));
+    }
+public:
+    PQMultiMRDescriptor(unsigned int threshold, std::vector<std::vector<unsigned char>> pubkeys)
+        : DescriptorImpl({}, "mr"), m_threshold(threshold), m_pubkeys(std::move(pubkeys)) {}
+    std::optional<OutputType> GetOutputType() const override { return OutputType::PQ_SEGWIT; }
+    bool IsSingleType() const final { return true; }
+    bool ToPrivateString(const SigningProvider&, std::string&) const final { return false; }
+
+    std::optional<int64_t> ScriptSize() const override { return 1 + 1 + WITNESS_V2_P2MR_SIZE; }
+
+    std::optional<int64_t> MaxSatisfactionWeight(bool) const override
+    {
+        const CScript script = GetP2MRMultiAScript(m_threshold, m_pubkeys);
+        if (script.empty()) return {};
+        // One 3733-byte signature element for each required key, and an empty element for the others.
+        const int64_t sig_size = 3 + P2MR_MLDSA44_SIG_SIZE + 1;
+        return static_cast<int64_t>(m_threshold) * sig_size + static_cast<int64_t>(m_pubkeys.size() - m_threshold) +
+               GetSizeOfCompactSize(script.size()) + script.size() + 2;
+    }
+
+    std::optional<int64_t> MaxSatisfactionElems() const override { return m_pubkeys.size() + 2; }
 };
 
 /** A parsed wpkh(P) descriptor. */
@@ -1822,6 +1869,37 @@ std::unique_ptr<DescriptorImpl> ParseScript(uint32_t& key_exp_index, Span<const 
         return nullptr;
     }
     if (ctx == ParseScriptContext::TOP && Func("mr", expr)) {
+        if (Func("pqmulti_a", expr)) {
+            auto threshold_expr = Expr(expr);
+            uint32_t threshold;
+            if (!ParseUInt32(std::string(threshold_expr.begin(), threshold_expr.end()), &threshold)) {
+                error = "mr(pqmulti_a()): invalid threshold";
+                return nullptr;
+            }
+            std::vector<std::vector<unsigned char>> pubkeys;
+            while (expr.size()) {
+                if (!Const(",", expr)) {
+                    error = "mr(pqmulti_a()): expected ','";
+                    return nullptr;
+                }
+                auto arg = Expr(expr);
+                auto pubkey = TryParseHex<unsigned char>(std::string(arg.begin(), arg.end()));
+                if (!pubkey || pubkey->size() != MLDSA44_PUBLIC_KEY_SIZE) {
+                    error = "mr(pqmulti_a()): each argument must be an ML-DSA-44 public key in hex";
+                    return nullptr;
+                }
+                pubkeys.push_back(std::move(*pubkey));
+            }
+            if (pubkeys.size() < 2 || pubkeys.size() > 14) {
+                error = "mr(pqmulti_a()): must have between 2 and 14 keys";
+                return nullptr;
+            }
+            if (threshold < 1 || threshold > pubkeys.size()) {
+                error = "mr(pqmulti_a()): threshold must be between 1 and the number of keys";
+                return nullptr;
+            }
+            return std::make_unique<PQMultiMRDescriptor>(threshold, std::move(pubkeys));
+        }
         std::optional<std::vector<unsigned char>> pubkey;
         if (Func("pqk", expr)) pubkey = TryParseHex<unsigned char>(std::string(expr.begin(), expr.end()));
         if (!pubkey || pubkey->size() != MLDSA44_PUBLIC_KEY_SIZE) {
@@ -2034,9 +2112,26 @@ std::unique_ptr<DescriptorImpl> InferScript(const CScript& script, ParseScriptCo
         }
     }
     if (txntype == TxoutType::WITNESS_V2_P2MR && ctx == ParseScriptContext::TOP) {
+        const WitnessV2P2MR output{uint256{data[0]}};
+        CScript leaf_script;
+        if (provider.GetP2MRScript(output, leaf_script)) {
+            if (const auto match = MatchP2MRMultiA(leaf_script)) {
+                std::vector<std::vector<unsigned char>> pubkeys;
+                bool complete = true;
+                for (const uint256& hash : match->second) {
+                    std::vector<unsigned char> pubkey;
+                    if (!provider.GetP2MRPubKey(hash, pubkey)) {
+                        complete = false;
+                        break;
+                    }
+                    pubkeys.push_back(std::move(pubkey));
+                }
+                if (complete) return std::make_unique<PQMultiMRDescriptor>(match->first, std::move(pubkeys));
+            }
+        }
         CPQKeyID keyid;
         std::vector<unsigned char> pubkey;
-        if (provider.GetP2MRKeyID(WitnessV2P2MR{uint256{data[0]}}, keyid) && provider.GetPQPubKey(keyid, pubkey)) {
+        if (provider.GetP2MRKeyID(output, keyid) && provider.GetPQPubKey(keyid, pubkey)) {
             return std::make_unique<MRDescriptor>(std::move(pubkey));
         }
     }

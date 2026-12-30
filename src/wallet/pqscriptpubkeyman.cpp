@@ -289,6 +289,17 @@ std::unique_ptr<SigningProvider> PQScriptPubKeyMan::GetSolvingProvider(const CSc
     return GetSigningProvider(script, /*include_private=*/false);
 }
 
+bool PQScriptPubKeyMan::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const
+{
+    LOCK(cs_pq_man);
+    for (uint32_t index = 0; index < m_pubkeys.size(); ++index) {
+        if (GetPQKeyID(m_pubkeys[index]) != keyid) continue;
+        CExtKey chain_key;
+        return GetChainKey(chain_key) && mnemonic::DerivePQKey(chain_key, index, key);
+    }
+    return false;
+}
+
 bool PQScriptPubKeyMan::CanProvide(const CScript& script, SignatureData& sigdata)
 {
     return IsMine(script) != ISMINE_NO;

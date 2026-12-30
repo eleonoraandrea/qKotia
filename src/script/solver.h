@@ -8,7 +8,9 @@
 #ifndef BITCOIN_SCRIPT_SOLVER_H
 #define BITCOIN_SCRIPT_SOLVER_H
 
+#include <addresstype.h>
 #include <attributes.h>
+#include <pqkey.h>
 #include <script/script.h>
 
 #include <string>
@@ -68,5 +70,11 @@ std::optional<std::pair<int, std::vector<Span<const unsigned char>>>> MatchMulti
 
 /** Generate a multisig script. */
 CScript GetScriptForMultisig(int nRequired, const std::vector<CPubKey>& keys);
+
+/** A P2MR leaf script with ML-DSA-44 keys: key[0] OP_CHECKSIG key[1..] OP_CHECKSIGADD threshold OP_NUMEQUAL. */
+CScript GetP2MRMultiAScript(unsigned int threshold, const std::vector<std::vector<unsigned char>>& pubkeys);
+uint256 GetP2MRKeyHash(const std::vector<unsigned char>& pubkey);
+std::optional<std::pair<unsigned int, std::vector<uint256>>> MatchP2MRMultiA(const CScript& script);
+WitnessV2P2MR GetP2MRForScript(const CScript& script);
 
 #endif // BITCOIN_SCRIPT_SOLVER_H

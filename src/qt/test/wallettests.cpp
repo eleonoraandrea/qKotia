@@ -499,7 +499,8 @@ void TestAddressTypes(interfaces::Node& node, bool words)
         return texts;
     };
     QLabel* hint{dialog.findChild<QLabel*>("addressTypesHint")};
-    QCOMPARE(texts(), QStringList({"Classic (T...)", "Quantum Q (Q...)"}));
+    QCOMPARE(texts(), words ? QStringList({"Classic (T...)", "Quantum Q (Q...)"})
+                            : QStringList({"Classic (T...)", "Quantum Q (Q...)", "Stealth (reusable)"}));
     QCOMPARE(types->currentIndex(), 0);
     QCOMPARE(hint->text(), QString{"SegWit, Taproot and qkotrt1z... addresses can be used from block 102 on. Before it, anyone could take the coins."});
     QVERIFY(!hint->isHidden());
@@ -526,6 +527,7 @@ void TestAddressTypes(interfaces::Node& node, bool words)
     Q_EMIT mini_gui.walletModel->canGetAddressesChanged();
     QStringList expected{"Classic (T...)", "Quantum Q (Q...)", "Quantum Q (qkotrt1z...)", "SegWit (kotrt1q...)", "SegWit (T...)"};
     if (words) expected.append("Taproot (kotrt1p...)");
+    else expected.append("Stealth (reusable)");
     QCOMPARE(texts(), expected);
     QCOMPARE(types->currentIndex(), 1);
 
@@ -539,7 +541,7 @@ void TestAddressTypes(interfaces::Node& node, bool words)
         for (int row = 0; row <= i; ++row) {
             if (requests->entry(row).id == i + 1) address = requests->entry(row).recipient.address;
         }
-        const QString beginning{expected[i].section('(', 1).section("...", 0, 0)};
+        const QString beginning{expected[i].startsWith("Stealth") ? QString("9") : expected[i].section('(', 1).section("...", 0, 0)};
         QVERIFY2(address.startsWith(beginning), qPrintable(address));
     }
 }

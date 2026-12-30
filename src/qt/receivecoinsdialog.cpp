@@ -151,6 +151,10 @@ void ReceiveCoinsDialog::updateAddressTypes()
     if (model->wallet().canGetAddressType(OutputType::BECH32M)) {
         add_address_type(OutputType::BECH32M, tr("Taproot"), params.Bech32HRP() + "1p", tr("The public key is part of the address. Older wallets do not know it.") + no_protection);
     }
+    if (model->wallet().isLegacy() && !model->wallet().privateKeysDisabled()) {
+        ui->addressType->addItem(tr("Stealth (reusable)"), -1);
+        if (selected == -1) ui->addressType->setCurrentIndex(ui->addressType->count() - 1);
+    }
     updateAddressTypesHint();
 }
 
@@ -217,6 +221,25 @@ void ReceiveCoinsDialog::on_receiveButton_clicked()
 
     QString address;
     QString label = ui->reqLabel->text();
+    if (ui->addressType->currentData().toInt() == -1) {
+        auto unlock = model->requestUnlock();
+        if (!unlock.isValid()) return;
+        auto result = model->wallet().getNewStealthAddress(label.toStdString());
+        if (!result) {
+            QMessageBox::critical(this, tr("Stealth address"), QString::fromStdString(util::ErrorString(result).translated));
+            return;
+        }
+        SendCoinsRecipient info(QString::fromStdString(*result), label,
+            ui->reqAmount->value(), ui->reqMessage->text());
+        auto* dialog = new ReceiveRequestDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setModel(model);
+        dialog->setInfo(info);
+        dialog->show();
+        model->getRecentRequestsTableModel()->addNewRequest(info);
+        clear();
+        return;
+    }
     /* Generate new receiving address */
     const OutputType address_type = (OutputType)ui->addressType->currentData().toInt();
     address = model->getAddressTableModel()->addRow(AddressTableModel::Receive, label, "", address_type);

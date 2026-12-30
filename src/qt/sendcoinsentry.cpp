@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <qt/sendcoinsentry.h>
+#include <stealth.h>
 #include <qt/forms/ui_sendcoinsentry.h>
 
 #include <qt/addressbookpage.h>
@@ -117,7 +118,7 @@ bool SendCoinsEntry::validate(interfaces::Node& node)
     // Check input validity
     bool retval = true;
 
-    if (!model->validateAddress(ui->payTo->text()))
+    if (!model->validateAddress(ui->payTo->text()) && !CStealthAddress{}.Decode(ui->payTo->text().toStdString()))
     {
         ui->payTo->setValid(false);
         retval = false;

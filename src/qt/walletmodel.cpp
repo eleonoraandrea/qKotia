@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <qt/walletmodel.h>
+#include <stealth.h>
 
 #include <qt/addresstablemodel.h>
 #include <qt/clientmodel.h>
@@ -234,6 +235,7 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
     bool fSubtractFeeFromAmount = false;
     QList<SendCoinsRecipient> recipients = transaction.getRecipients();
     std::vector<CRecipient> vecSend;
+    std::optional<CScript> stealth_metadata;
 
     if(recipients.empty())
     {
@@ -249,7 +251,9 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
         if (rcp.fSubtractFeeFromAmount)
             fSubtractFeeFromAmount = true;
         {   // User-entered bitcoin address / amount:
-            if(!validateAddress(rcp.address))
+            CStealthAddress stealth;
+            const bool is_stealth = stealth.Decode(rcp.address.toStdString());
+            if(!is_stealth && !validateAddress(rcp.address))
             {
                 return InvalidAddress;
             }
@@ -260,12 +264,25 @@ WalletModel::SendCoinsReturn WalletModel::prepareTransaction(WalletModelTransact
             setAddress.insert(rcp.address);
             ++nAddresses;
 
-            CRecipient recipient{DecodeDestination(rcp.address.toStdString()), rcp.amount, rcp.fSubtractFeeFromAmount};
-            vecSend.push_back(recipient);
+            if (is_stealth) {
+                if (stealth_metadata) {
+                    Q_EMIT message(tr("Send Coins"), tr("Send to one stealth address per transaction."), CClientUIInterface::MSG_ERROR);
+                    return TransactionCreationFailed;
+                }
+                CKey ephemeral;
+                const auto key = DeriveOneTimePublicKey(stealth, ephemeral);
+                if (!key.IsValid()) return TransactionCreationFailed;
+                vecSend.push_back({PKHash(key), rcp.amount, rcp.fSubtractFeeFromAmount});
+                stealth_metadata = CreateStealthMetadata(ephemeral.GetPubKey());
+            } else {
+                vecSend.push_back({DecodeDestination(rcp.address.toStdString()), rcp.amount, rcp.fSubtractFeeFromAmount});
+            }
 
             total += rcp.amount;
         }
     }
+    // Keep metadata last so fee subtraction maps the payment outputs to recipients.
+    if (stealth_metadata) vecSend.push_back({CNoDestination(*stealth_metadata), 0, false});
     if (setAddress.size() != nAddresses)
     {
         return DuplicateAddress;
@@ -331,7 +348,11 @@ void WalletModel::sendCoins(WalletModelTransaction& transaction)
         }
 
         auto& newTx = transaction.getWtx();
-        wallet().commitTransaction(newTx, /*value_map=*/{}, std::move(vOrderForm));
+        interfaces::WalletValueMap metadata;
+        for (const auto& rcp : transaction.getRecipients()) {
+            if (CStealthAddress{}.Decode(rcp.address.toStdString())) metadata["stealth_sent"] = "1";
+        }
+        wallet().commitTransaction(newTx, std::move(metadata), std::move(vOrderForm));
 
         DataStream ssTx;
         ssTx << TX_WITH_WITNESS(*newTx);
@@ -346,7 +367,7 @@ void WalletModel::sendCoins(WalletModelTransaction& transaction)
             std::string strAddress = rcp.address.toStdString();
             CTxDestination dest = DecodeDestination(strAddress);
             std::string strLabel = rcp.label.toStdString();
-            {
+            if (IsValidDestination(dest)) {
                 // Check if we have a new address or an updated label
                 std::string name;
                 if (!m_wallet->getAddress(

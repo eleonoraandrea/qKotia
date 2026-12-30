@@ -1309,7 +1309,10 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, const SyncTxS
 
         bool fExisted = mapWallet.count(tx.GetHash()) != 0;
         if (fExisted && !fUpdate) return false;
-        if (fExisted || IsMine(tx) || IsFromMe(tx))
+        std::vector<unsigned int> outputs;
+        bool pending;
+        const bool stealth = ScanForStealthPayments(tx, outputs, pending);
+        if (stealth || fExisted || IsMine(tx) || IsFromMe(tx))
         {
             /* Check if any keys in the wallet keypool that were supposed to be unused
              * have appeared in a new transaction. If so, remove those keys from the keypool.
@@ -1351,7 +1354,14 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, const SyncTxS
             // Block disconnection override an abandoned tx as unconfirmed
             // which means user may have to call abandontransaction again
             TxState tx_state = std::visit([](auto&& s) -> TxState { return s; }, state);
-            CWalletTx* wtx = AddToWallet(MakeTransactionRef(tx), tx_state, /*update_wtx=*/nullptr, /*fFlushOnClose=*/false, rescanning_old_block);
+            CWalletTx* wtx = AddToWallet(MakeTransactionRef(tx), tx_state, [&](CWalletTx& record, bool) {
+                if (!stealth) return false;
+                std::string indices;
+                for (auto index : outputs) indices += std::to_string(index) + " ";
+                record.mapValue["stealth_received"] = indices;
+                record.mapValue["stealth_pending"] = pending ? "1" : "0";
+                return true;
+            }, /*fFlushOnClose=*/false, rescanning_old_block);
             if (!wtx) {
                 // Can only be nullptr if there was a db write error (missing db, read-only db or a db engine internal writing error).
                 // As we only store arriving transaction in this process, and we don't want an inconsistent state, let's throw an error.
@@ -2527,6 +2537,7 @@ DBErrors CWallet::LoadWallet()
     Assert(m_spk_managers.empty());
     Assert(m_wallet_flags == 0);
     DBErrors nLoadWalletRet = WalletBatch(GetDatabase()).LoadWallet(this);
+    if (nLoadWalletRet == DBErrors::LOAD_OK) automix.Load(*this);
     if (nLoadWalletRet == DBErrors::NEED_REWRITE)
     {
         if (GetDatabase().Rewrite("\x04pool"))
@@ -2540,9 +2551,9 @@ DBErrors CWallet::LoadWallet()
     // If the file still has an old version number, an older version has encrypted this wallet, see
     // WalletBatch::LoadWallet(). It is rewritten like after encryption, and this sets the new number. If that fails, the
     // old file stays, and the next start tries it again.
-    int last_client{CLIENT_VERSION};
+    int last_client{STORAGE_CLIENT_VERSION};
     if (nLoadWalletRet == DBErrors::LOAD_OK && IsCrypted() && GetDatabase().Format() == "bdb" &&
-        GetDatabase().MakeBatch()->Read(DBKeys::VERSION, last_client) && last_client != CLIENT_VERSION) {
+        GetDatabase().MakeBatch()->Read(DBKeys::VERSION, last_client) && last_client != STORAGE_CLIENT_VERSION) {
         WalletLogPrintf("Rewriting the file of this encrypted wallet once, an older version could leave private keys in it\n");
         if (GetDatabase().Rewrite()) GetDatabase().ReloadDbEnv();
     }
@@ -2552,6 +2563,10 @@ DBErrors CWallet::LoadWallet()
         assert(m_internal_spk_managers.empty());
     }
 
+    if (nLoadWalletRet == DBErrors::LOAD_OK && !IsLocked() && GetLegacyScriptPubKeyMan()) {
+        if (!MigrateLegacyStealthKeys()) return DBErrors::LOAD_FAIL;
+        CompleteStealthPayments();
+    }
     return nLoadWalletRet;
 }
 
@@ -3844,6 +3859,13 @@ bool CWallet::Unlock(const CKeyingMaterial& vMasterKeyIn, std::optional<bool> st
         if (staking_only.has_value()) {
             m_wallet_unlock_staking_only = *staking_only;
         }
+        if (GetLegacyScriptPubKeyMan() && !m_wallet_unlock_staking_only) {
+            if (!MigrateLegacyStealthKeys()) {
+                vMasterKey.clear();
+                return false;
+            }
+            CompleteStealthPayments();
+        }
     }
     NotifyStatusChanged(this);
     return true;
@@ -4079,6 +4101,16 @@ bool CWallet::WithEncryptionKey(std::function<bool (const CKeyingMaterial&)> cb)
 bool CWallet::HasEncryptionKeys() const
 {
     return !mapMasterKeys.empty();
+}
+
+bool CWallet::GetPQKeyForSigning(const CPQKeyID& keyid, CPQKey& key) const
+{
+    LOCK(cs_wallet);
+    for (const auto& [_, spkm] : m_spk_managers) {
+        if (spkm->GetPQKey(keyid, key)) return true;
+    }
+    if (const auto* legacy = GetLegacyScriptPubKeyMan()) return legacy->GetPQKey(keyid, key);
+    return false;
 }
 
 void CWallet::ConnectScriptPubKeyManNotifiers()
@@ -4808,6 +4840,8 @@ bool DoMigration(CWallet& wallet, WalletContext& context, bilingual_str& error, 
 /** The keys of Q addresses in a legacy wallet are random. A descriptor wallet has no place for them, they would be lost. */
 static std::optional<bilingual_str> ReasonAgainstMigration(const CWallet& wallet)
 {
+    LOCK(wallet.cs_wallet);
+    if (!wallet.stealthViews.empty()) return _("This wallet contains stealth addresses. Keep it as a legacy wallet.");
     const LegacyDataSPKM* spkm{wallet.GetLegacyDataSPKM()};
     if (spkm && !spkm->GetPQKeys().empty()) {
         return _("Error: This wallet has Q addresses. A descriptor wallet can not hold their keys, so the wallet stays as it is");

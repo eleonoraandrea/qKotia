@@ -60,6 +60,9 @@ static RPCHelpMan getwalletinfo()
                         {RPCResult::Type::STR_AMOUNT, "immature_balance", "DEPRECATED. Identical to getbalances().mine.immature"},
                         {RPCResult::Type::NUM, "txcount", "the total number of transactions in the wallet"},
                         {RPCResult::Type::NUM_TIME, "keypoololdest", /*optional=*/true, "the " + UNIX_EPOCH_TIME + " of the oldest pre-generated key in the key pool. Legacy wallets only."},
+                        {RPCResult::Type::NUM, "pqkeycount", "ML-DSA-44 keys used by this wallet"},
+                        {RPCResult::Type::NUM, "stealthaddresscount", "Stealth records"},
+                        {RPCResult::Type::BOOL, "requires_full_backup", "Wallet contains stealth or legacy Q keys"},
                         {RPCResult::Type::NUM, "keypoolsize", "how many new keys are pre-generated (only counts external keys)"},
                         {RPCResult::Type::NUM, "keypoolsize_hd_internal", /*optional=*/true, "how many new keys are pre-generated for internal use (used for change outputs, only appears if the wallet is using this feature, otherwise external keys are used)"},
                         {RPCResult::Type::NUM_TIME, "unlocked_until", /*optional=*/true, "the " + UNIX_EPOCH_TIME + " until which the wallet is unlocked for transfers, or 0 if the wallet is locked (only present for passphrase-encrypted wallets)"},
@@ -114,6 +117,18 @@ static RPCHelpMan getwalletinfo()
         obj.pushKV("keypoololdest", kp_oldest.value());
     }
     obj.pushKV("keypoolsize", (int64_t)kpExternalSize);
+    const auto* legacy = pwallet->GetLegacyScriptPubKeyMan();
+    int64_t pqkeycount{0};
+    if (legacy) {
+        pqkeycount = legacy->GetPQKeys().size();
+    } else {
+        for (const ScriptPubKeyMan* spkm : pwallet->GetAllScriptPubKeyMans()) {
+            if (const auto* pq = dynamic_cast<const PQScriptPubKeyMan*>(spkm)) pqkeycount += pq->GetChain().next_index;
+        }
+    }
+    obj.pushKV("pqkeycount", pqkeycount);
+    obj.pushKV("stealthaddresscount", uint64_t(pwallet->stealthViews.size()));
+    obj.pushKV("requires_full_backup", !pwallet->stealthViews.empty() || (legacy && !legacy->GetPQKeys().empty()));
 
     LegacyScriptPubKeyMan* spk_man = pwallet->GetLegacyScriptPubKeyMan();
     if (spk_man) {
@@ -1169,6 +1184,15 @@ RPCHelpMan burnwallet();
 RPCHelpMan optimizeutxoset();
 
 RPCHelpMan sendtoaddress();
+RPCHelpMan getnewstealthaddress();
+RPCHelpMan liststealthaddresses();
+RPCHelpMan sendtostealthaddress();
+RPCHelpMan scanforstealthpayments();
+RPCHelpMan getstealthbalance();
+RPCHelpMan coinjoinmix();
+RPCHelpMan coinjoininfo();
+RPCHelpMan setcoinjoinenabled();
+RPCHelpMan createpqmultisigaddress();
 RPCHelpMan sendmany();
 RPCHelpMan settxfee();
 RPCHelpMan fundrawtransaction();
@@ -1198,6 +1222,7 @@ Span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &abandontransaction},
         {"wallet", &abortrescan},
         {"wallet", &addmultisigaddress},
+        {"wallet", &createpqmultisigaddress},
         {"wallet", &backupwallet},
         {"wallet", &burn},
         {"wallet", &burnwallet},
@@ -1249,6 +1274,14 @@ Span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &send},
         {"wallet", &sendmany},
         {"wallet", &sendtoaddress},
+        {"wallet", &getnewstealthaddress},
+        {"wallet", &liststealthaddresses},
+        {"wallet", &sendtostealthaddress},
+        {"wallet", &scanforstealthpayments},
+        {"wallet", &getstealthbalance},
+        {"wallet", &coinjoinmix},
+        {"wallet", &coinjoininfo},
+        {"wallet", &setcoinjoinenabled},
         {"wallet", &sethdseed},
         {"wallet", &setlabel},
         {"wallet", &settxfee},

@@ -81,16 +81,16 @@ User-Space, Statically Defined Tracing (USDT) dependencies:
 GUI dependencies:
 
 If you want to build kotia-qt, make sure that the required packages for Qt development
-are installed. Qt 5 is necessary to build the GUI.
-To build without GUI pass `--without-gui`.
+are installed. Qt 6 (6.2 or later) is necessary to build the GUI.
+To build without GUI pass `--without-gui` or `--with-gui=no`.
 
-To build with Qt 5 you need the following:
+To build with Qt 6 you need the following (names vary by release; Qt 6.10 is used in the tested build):
 
-    sudo apt-get install qtbase5-dev qttools5-dev qttools5-dev-tools
+    sudo apt-get install qt6-base-dev qt6-tools-dev qt6-tools-dev-tools
 
 Additionally, to support Wayland protocol for modern desktop environments:
 
-    sudo apt install qtwayland5
+    sudo apt install qt6-wayland
 
 libqrencode (optional) can be installed with:
 
@@ -138,16 +138,16 @@ User-Space, Statically Defined Tracing (USDT) dependencies:
 GUI dependencies:
 
 If you want to build kotia-qt, make sure that the required packages for Qt development
-are installed. Qt 5 is necessary to build the GUI.
-To build without GUI pass `--without-gui`.
+are installed. Qt 6 (6.2 or later) is necessary to build the GUI.
+To build without GUI pass `--without-gui` or `--with-gui=no`.
 
-To build with Qt 5 you need the following:
+To build with Qt 6 you need the following:
 
-    sudo dnf install qt5-qttools-devel qt5-qtbase-devel
+    sudo dnf install qt6-qttools-devel qt6-qtbase-devel
 
 Additionally, to support Wayland protocol for modern desktop environments:
 
-    sudo dnf install qt5-qtwayland
+    sudo dnf install qt6-qtwayland
 
 libqrencode (optional) can be installed with:
 

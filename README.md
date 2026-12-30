@@ -105,8 +105,8 @@ make -j$(nproc)
 ```
 
 You need a compiler for C++20, Boost, libevent, **OpenSSL 3.5 or later**,
-Berkeley DB (legacy wallets), SQLite (descriptor wallets) and Qt 5 for the
-window. Some options: `--without-gui` (no window), `--disable-wallet`,
+Berkeley DB (legacy wallets), SQLite (descriptor wallets) and Qt 6 (6.2 or
+later) for the window. Some options: `--without-gui` (no window), `--disable-wallet`,
 `--disable-tests`, `--disable-bench`.
 
 `--with-incompatible-bdb` is for every version of Berkeley DB other than 5.3,

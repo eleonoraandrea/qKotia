@@ -275,6 +275,15 @@ bool CKey::SignSchnorr(const uint256& hash, Span<unsigned char> sig, const uint2
     return kp.SignSchnorr(hash, sig, aux);
 }
 
+bool CKey::LoadCompressed(const CPrivKey& privkey, const CKeyID& id)
+{
+    if (!Load(privkey, CPubKey{}, true)) return false;
+    fCompressed = true;
+    if (GetPubKey().GetID() == id) return true;
+    ClearKeyData();
+    return false;
+}
+
 bool CKey::Load(const CPrivKey &seckey, const CPubKey &vchPubKey, bool fSkipCheck=false) {
     MakeKeyData();
     if (!ec_seckey_import_der(secp256k1_context_sign, (unsigned char*)begin(), seckey.data(), seckey.size())) {

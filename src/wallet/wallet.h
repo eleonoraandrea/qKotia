@@ -34,6 +34,8 @@
 #include <wallet/mnemonic.h>
 #include <wallet/pqscriptpubkeyman.h>
 #include <wallet/scriptpubkeyman.h>
+#include <stealth.h>
+#include <wallet/automix.h>
 #include <wallet/transaction.h>
 #include <wallet/types.h>
 #include <wallet/walletdb.h>
@@ -1025,6 +1027,17 @@ public:
 
     //! Get the LegacyScriptPubKeyMan which is used for all types, internal, and external.
     LegacyScriptPubKeyMan* GetLegacyScriptPubKeyMan() const;
+    AutoMix automix;
+    struct StealthView { CStealthAddress address; CKey scanKey; };
+    std::map<CKeyID, StealthView> stealthViews GUARDED_BY(cs_wallet);
+    std::set<CKeyID> legacyStealthKeys GUARDED_BY(cs_wallet);
+    bool LoadStealthRecord(const std::string& type, const CKeyID& id, DataStream& value) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    bool LoadStealthView(const CKeyID&, const CStealthAddress&, const CKey&, bool) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    bool MigrateLegacyStealthKeys() EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    CStealthAddress GenerateNewStealthAddress(const std::string& label) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    util::Result<std::pair<std::string, std::string>> GenerateNewPQMultisigAddress(int required, int total, const std::string& label);
+    bool ScanForStealthPayments(const CTransaction&, std::vector<unsigned int>&, bool&) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    void CompleteStealthPayments() EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     LegacyScriptPubKeyMan* GetOrCreateLegacyScriptPubKeyMan();
     LegacyDataSPKM* GetLegacyDataSPKM() const;
     LegacyDataSPKM* GetOrCreateLegacyDataSPKM();
@@ -1033,6 +1046,7 @@ public:
     void SetupLegacyScriptPubKeyMan();
 
     bool WithEncryptionKey(std::function<bool (const CKeyingMaterial&)> cb) const override;
+    bool GetPQKeyForSigning(const CPQKeyID& keyid, CPQKey& key) const override;
 
     bool HasEncryptionKeys() const override;
 

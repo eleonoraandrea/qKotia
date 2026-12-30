@@ -11,6 +11,7 @@
 
 #include <qt/bitcoinunits.h>
 #include <qt/guiutil.h>
+#include <stealth.h>
 #include <qt/optionsmodel.h>
 #include <qt/qrimagewidget.h>
 #include <qt/walletmodel.h>
@@ -61,15 +62,18 @@ void ReceiveRequestDialog::setInfo(const SendCoinsRecipient &_info)
     const CTxDestination destination{DecodeDestination(info.address.toStdString())};
     const auto type{OutputTypeFromDestination(destination)};
     const bool quantum{type && IsPQOutputType(*type)};
+    const bool stealth{CStealthAddress{}.Decode(info.address.toStdString())};
     QString kind{tr("CLASSIC")};
-    if (quantum) {
+    if (stealth) {
+        kind = tr("STEALTH");
+    } else if (quantum) {
         kind = tr("QUANTUM Q");
     } else if (type == OutputType::BECH32 || std::holds_alternative<ScriptHash>(destination)) {
         kind = tr("SEGWIT");
     } else if (type == OutputType::BECH32M) {
         kind = tr("TAPROOT");
     }
-    setWindowTitle(quantum ? tr("Quantum Q address") : tr("Request payment to %1").arg(info.label.isEmpty() ? info.address : info.label));
+    setWindowTitle(quantum ? tr("Quantum Q address") : stealth ? tr("Reusable stealth address") : tr("Request payment to %1").arg(info.label.isEmpty() ? info.address : info.label));
     ui->dialogTitle->setText(quantum ? tr("Quantum address ready") : tr("Payment request ready"));
     ui->dialogSubtitle->setText(quantum ? tr("Share this Q address or QR code. Payments are protected by ML-DSA-44.") : tr("Share this payment request or QR code with the payer."));
     ui->requestBadge->setText(kind);

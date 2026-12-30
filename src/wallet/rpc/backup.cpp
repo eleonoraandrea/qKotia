@@ -660,6 +660,9 @@ RPCHelpMan dumpwallet()
     EnsureWalletIsUnlocked(wallet);
 
     // Do not create a partial backup without a word
+    if (!wallet.stealthViews.empty()) {
+        throw JSONRPCError(RPC_WALLET_ERROR, "dumpwallet does not include stealth view keys; use backupwallet");
+    }
     if (!spk_man.GetPQKeys().empty()) {
         throw JSONRPCError(RPC_WALLET_ERROR, "dumpwallet does not include Q keys; use backupwallet for a complete backup");
     }

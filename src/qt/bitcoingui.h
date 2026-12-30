@@ -151,6 +151,8 @@ private:
     QAction* optionsAction = nullptr;
     QAction* encryptWalletAction = nullptr;
     QAction* backupWalletAction = nullptr;
+    QAction* autoMixAction = nullptr;
+    QAction* pqMultisigAction = nullptr;
     QAction* changePassphraseAction = nullptr;
     QAction *unlockWalletAction = nullptr;
     QAction *lockWalletAction = nullptr;

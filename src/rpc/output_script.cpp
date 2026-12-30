@@ -8,7 +8,9 @@
 #include <deploymentstatus.h>
 #include <key_io.h>
 #include <outputtype.h>
+#include <pqkey.h>
 #include <pubkey.h>
+#include <script/solver.h>
 #include <rpc/protocol.h>
 #include <rpc/request.h>
 #include <rpc/server.h>
@@ -126,13 +128,6 @@ static RPCHelpMan createmultisig()
         {
             int required = request.params[0].getInt<int>();
 
-            // Get the public keys
-            const UniValue& keys = request.params[1].get_array();
-            std::vector<CPubKey> pubkeys;
-            for (unsigned int i = 0; i < keys.size(); ++i) {
-                pubkeys.push_back(HexToPubKey(keys[i].get_str()));
-            }
-
             // Get the output type
             OutputType output_type = OutputType::LEGACY;
             if (!request.params[2].isNull()) {
@@ -141,7 +136,7 @@ static RPCHelpMan createmultisig()
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[2].get_str()));
                 } else if (parsed.value() == OutputType::BECH32M) {
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "createmultisig cannot create bech32m multisig addresses");
-                } else if (IsPQOutputType(*parsed)) {
+                } else if (parsed.value() == OutputType::PQ_LEGACY) {
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "createmultisig cannot create Q multisig addresses");
                 }
                 output_type = parsed.value();
@@ -157,12 +152,39 @@ static RPCHelpMan createmultisig()
                 }
             }
 
+            const UniValue& keys = request.params[1].get_array();
             FlatSigningProvider keystore;
             CScript inner;
-            const CTxDestination dest = AddAndGetMultisigDestination(required, pubkeys, output_type, keystore, inner);
+            CTxDestination dest;
+            if (output_type == OutputType::PQ_SEGWIT) {
+                if (required < 1 || keys.size() < 2 || keys.size() > 14 || static_cast<size_t>(required) > keys.size()) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER, "P2MR multisig needs 2 to 14 ML-DSA-44 keys and a threshold between 1 and the number of keys");
+                }
+                std::vector<std::vector<unsigned char>> pqkeys;
+                for (unsigned int i = 0; i < keys.size(); ++i) {
+                    const auto& key = keys[i];
+                    if (!key.isStr() || !IsHex(key.get_str()) || key.get_str().size() != 2 * MLDSA44_PUBLIC_KEY_SIZE) {
+                        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Each key must be an ML-DSA-44 public key in hex (1312 bytes)");
+                    }
+                    pqkeys.push_back(ParseHex(key.get_str()));
+                }
+                inner = GetP2MRMultiAScript(static_cast<unsigned int>(required), pqkeys);
+                if (inner.empty()) throw JSONRPCError(RPC_INVALID_PARAMETER, "Unable to make P2MR multisig script");
+                dest = GetP2MRForScript(inner);
+                for (const auto& key : pqkeys) {
+                    keystore.pq_pubkeys.emplace(GetPQKeyID(key), key);
+                    keystore.p2mr_pubkeys.emplace(GetP2MRKeyHash(key), key);
+                }
+                keystore.p2mr_scripts.emplace(std::get<WitnessV2P2MR>(dest), inner);
+            } else {
+                std::vector<CPubKey> pubkeys;
+                for (unsigned int i = 0; i < keys.size(); ++i) pubkeys.push_back(HexToPubKey(keys[i].get_str()));
+                dest = AddAndGetMultisigDestination(required, pubkeys, output_type, keystore, inner);
+            }
 
             // Make the descriptor
             std::unique_ptr<Descriptor> descriptor = InferDescriptor(GetScriptForDestination(dest), keystore);
+            if (!descriptor) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Unable to describe multisig output");
 
             UniValue result(UniValue::VOBJ);
             result.pushKV("address", EncodeDestination(dest));

@@ -183,6 +183,8 @@ public:
 
     //! Load private key and check that public key matches.
     bool Load(const CPrivKey& privkey, const CPubKey& vchPubKey, bool fSkipCheck);
+    /** For historical DER records storing only a key id. */
+    bool LoadCompressed(const CPrivKey& privkey, const CKeyID& id);
 
     /** Create an ellswift-encoded public key for this key, with specified entropy.
      *

@@ -123,6 +123,7 @@ BITCOIN_CORE_H = \
   attributes.h \
   banman.h \
   base58.h \
+  stealth.h \
   bech32.h \
   bip324.h \
   blockencodings.h \
@@ -349,6 +350,7 @@ BITCOIN_CORE_H = \
   versionbits.h \
   wallet/bdb.h \
   wallet/coincontrol.h \
+  wallet/automix.h \
   wallet/coinselection.h \
   wallet/context.h \
   wallet/crypter.h \
@@ -515,6 +517,9 @@ libbitcoin_wallet_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BOOST_CPPFLA
 libbitcoin_wallet_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 libbitcoin_wallet_a_SOURCES = \
   wallet/coincontrol.cpp \
+  wallet/automix.cpp \
+  wallet/rpc/automix.cpp \
+  wallet/rpc/multisig.cpp \
   wallet/context.cpp \
   wallet/crypter.cpp \
   wallet/db.cpp \
@@ -528,6 +533,9 @@ libbitcoin_wallet_a_SOURCES = \
   wallet/migrate.cpp \
   wallet/receive.cpp \
   wallet/rpc/addresses.cpp \
+  wallet/rpc/stealth.cpp \
+  wallet/stealth.cpp \
+  wallet/multisig.cpp \
   wallet/rpc/backup.cpp \
   wallet/rpc/coins.cpp \
   wallet/rpc/encrypt.cpp \
@@ -692,6 +700,7 @@ libbitcoin_common_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 libbitcoin_common_a_SOURCES = \
   addresstype.cpp \
   base58.cpp \
+  stealth.cpp \
   bech32.cpp \
   cashaddr.cpp \
   chainparamsbase.cpp \

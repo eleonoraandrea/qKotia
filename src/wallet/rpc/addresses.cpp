@@ -322,17 +322,6 @@ RPCHelpMan addmultisigaddress()
 
     int required = request.params[0].getInt<int>();
 
-    // Get the public keys
-    const UniValue& keys_or_addrs = request.params[1].get_array();
-    std::vector<CPubKey> pubkeys;
-    for (unsigned int i = 0; i < keys_or_addrs.size(); ++i) {
-        if (IsHex(keys_or_addrs[i].get_str()) && (keys_or_addrs[i].get_str().length() == 66 || keys_or_addrs[i].get_str().length() == 130)) {
-            pubkeys.push_back(HexToPubKey(keys_or_addrs[i].get_str()));
-        } else {
-            pubkeys.push_back(AddrToPubKey(spk_man, keys_or_addrs[i].get_str()));
-        }
-    }
-
     OutputType output_type = IsPQOutputType(pwallet->m_default_address_type) ? OutputType::LEGACY : pwallet->m_default_address_type;
     if (!request.params[3].isNull()) {
         std::optional<OutputType> parsed = ParseOutputType(request.params[3].get_str());
@@ -340,17 +329,65 @@ RPCHelpMan addmultisigaddress()
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[3].get_str()));
         } else if (parsed.value() == OutputType::BECH32M) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Bech32m multisig addresses cannot be created with legacy wallets");
-        } else if (IsPQOutputType(*parsed)) {
+        } else if (parsed.value() == OutputType::PQ_LEGACY) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Q multisig addresses cannot be created");
         }
         output_type = parsed.value();
     }
     EnsureOutputTypeActive(*pwallet, output_type);
 
-    // Construct multisig scripts
+    const UniValue& keys_or_addrs = request.params[1].get_array();
     FlatSigningProvider provider;
     CScript inner;
-    CTxDestination dest = AddAndGetMultisigDestination(required, pubkeys, output_type, provider, inner);
+    CTxDestination dest;
+    if (output_type == OutputType::PQ_SEGWIT) {
+        if (required < 1 || keys_or_addrs.size() < 2 || keys_or_addrs.size() > 14 ||
+            static_cast<size_t>(required) > keys_or_addrs.size()) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "P2MR multisig needs 2 to 14 ML-DSA-44 keys and a threshold between 1 and the number of keys");
+        }
+        std::vector<std::vector<unsigned char>> pqkeys;
+        for (unsigned int i = 0; i < keys_or_addrs.size(); ++i) {
+            const auto& key = keys_or_addrs[i];
+            if (!key.isStr()) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "A key must be an address or an ML-DSA-44 public key in hex");
+            const std::string text{key.get_str()};
+            if (IsHex(text) && text.size() == 2 * MLDSA44_PUBLIC_KEY_SIZE) {
+                pqkeys.push_back(ParseHex(text));
+                continue;
+            }
+            const CTxDestination key_dest = DecodeDestination(text);
+            CPQKeyID id;
+            std::vector<unsigned char> pubkey;
+            bool found = false;
+            if (const auto* q = std::get_if<PQKeyHash>(&key_dest)) {
+                found = spk_man.GetPQPubKey(ToPQKeyID(*q), pubkey);
+            } else if (const auto* mr = std::get_if<WitnessV2P2MR>(&key_dest)) {
+                found = spk_man.GetP2MRKeyID(*mr, id) && spk_man.GetPQPubKey(id, pubkey);
+            }
+            if (!found) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "A key must be a full ML-DSA-44 public key in hex or a Q address in this wallet");
+            pqkeys.push_back(std::move(pubkey));
+        }
+        inner = GetP2MRMultiAScript(static_cast<unsigned int>(required), pqkeys);
+        if (inner.empty()) throw JSONRPCError(RPC_INVALID_PARAMETER, "Unable to make P2MR multisig script");
+        dest = GetP2MRForScript(inner);
+        const WitnessV2P2MR p2mr = std::get<WitnessV2P2MR>(dest);
+        provider.scripts.emplace(CScriptID(inner), inner);
+        provider.p2mr_scripts.emplace(p2mr, inner);
+        for (const auto& pubkey : pqkeys) {
+            provider.pq_pubkeys.emplace(GetPQKeyID(pubkey), pubkey);
+            provider.p2mr_pubkeys.emplace(GetP2MRKeyHash(pubkey), pubkey);
+        }
+    } else {
+        std::vector<CPubKey> pubkeys;
+        for (unsigned int i = 0; i < keys_or_addrs.size(); ++i) {
+            const auto& key = keys_or_addrs[i];
+            if (IsHex(key.get_str()) && (key.get_str().length() == 66 || key.get_str().length() == 130)) {
+                pubkeys.push_back(HexToPubKey(key.get_str()));
+            } else {
+                pubkeys.push_back(AddrToPubKey(spk_man, key.get_str()));
+            }
+        }
+        dest = AddAndGetMultisigDestination(required, pubkeys, output_type, provider, inner);
+    }
 
     // Import scripts into the wallet
     for (const auto& [id, script] : provider.scripts) {
@@ -374,7 +411,8 @@ RPCHelpMan addmultisigaddress()
     pwallet->SetAddressBook(dest, label, AddressPurpose::SEND);
 
     // Make the descriptor
-    std::unique_ptr<Descriptor> descriptor = InferDescriptor(GetScriptForDestination(dest), spk_man);
+    std::unique_ptr<Descriptor> descriptor = InferDescriptor(GetScriptForDestination(dest), provider);
+    if (!descriptor) throw JSONRPCError(RPC_WALLET_ERROR, "Unable to describe multisig output");
 
     UniValue result(UniValue::VOBJ);
     result.pushKV("address", EncodeDestination(dest));
@@ -583,6 +621,18 @@ public:
         if (provider && provider->GetP2MRKeyID(output, keyid) && provider->GetPQPubKey(keyid, pubkey)) {
             obj.pushKV("algorithm", "ML-DSA-44");
             obj.pushKV("pubkey", HexStr(pubkey));
+        } else if (provider) {
+            CScript script;
+            if (provider->GetP2MRScript(output, script)) {
+                if (const auto match = MatchP2MRMultiA(script)) {
+                    obj.pushKV("algorithm", "ML-DSA-44");
+                    UniValue pubkeys(UniValue::VARR);
+                    for (const uint256& hash : match->second) {
+                        if (provider->GetP2MRPubKey(hash, pubkey)) pubkeys.push_back(HexStr(pubkey));
+                    }
+                    if (!pubkeys.empty()) obj.pushKV("pubkeys", pubkeys);
+                }
+            }
         }
         return obj;
     }

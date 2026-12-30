@@ -164,6 +164,10 @@ public:
     virtual bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const { return false; }
     //! The key that can spend from a P2MR output, if its tree is the one of GetP2MRForKey()
     virtual bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const { return false; }
+    //! Leaf script of a known P2MR output (for example an ML-DSA-44 multisig).
+    virtual bool GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const { return false; }
+    //! Full ML-DSA-44 public key from the 32-byte SHA256 used in a P2MR leaf script.
+    virtual bool GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const { return false; }
 
     bool GetKeyByXOnly(const XOnlyPubKey& pubkey, CKey& key) const
     {
@@ -210,6 +214,8 @@ public:
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
     bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
+    bool GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const override;
+    bool GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const override;
 };
 
 struct FlatSigningProvider final : public SigningProvider
@@ -222,6 +228,8 @@ struct FlatSigningProvider final : public SigningProvider
     std::map<CPQKeyID, std::vector<unsigned char>> pq_pubkeys;
     std::map<CPQKeyID, CPQKey> pq_keys;
     std::map<WitnessV2P2MR, CPQKeyID> p2mr_keys; /** Map from an output to its only key */
+    std::map<WitnessV2P2MR, CScript> p2mr_scripts; /** Map from an output to its leaf script */
+    std::map<uint256, std::vector<unsigned char>> p2mr_pubkeys; /** P2MR key hash to full ML-DSA-44 public key */
 
     bool GetCScript(const CScriptID& scriptid, CScript& script) const override;
     bool GetPubKey(const CKeyID& keyid, CPubKey& pubkey) const override;
@@ -232,6 +240,8 @@ struct FlatSigningProvider final : public SigningProvider
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
     bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
+    bool GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const override;
+    bool GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const override;
 
     FlatSigningProvider& Merge(FlatSigningProvider&& b) LIFETIMEBOUND;
 };
@@ -242,6 +252,7 @@ class FillableSigningProvider : public SigningProvider
 protected:
     using KeyMap = std::map<CKeyID, CKey>;
     using ScriptMap = std::map<CScriptID, CScript>;
+    std::map<WitnessV2P2MR, CScript> m_p2mr_scripts GUARDED_BY(cs_KeyStore);
 
     /**
      * Map of key id to unencrypted private keys known by the signing provider.
@@ -307,6 +318,8 @@ public:
     virtual bool HaveCScript(const CScriptID &hash) const override;
     virtual std::set<CScriptID> GetCScripts() const;
     virtual bool GetCScript(const CScriptID &hash, CScript& redeemScriptOut) const override;
+    bool GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const override;
+    bool GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const override;
 };
 
 /** Return the CKeyID of the key involved in a script (if there is a unique one). */
@@ -328,6 +341,8 @@ public:
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
     bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
+    bool GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const override;
+    bool GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const override;
 };
 
 #endif // BITCOIN_SCRIPT_SIGNINGPROVIDER_H

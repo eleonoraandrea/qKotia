@@ -240,6 +240,63 @@ CScript GetP2MRScriptForKey(const std::vector<unsigned char>& mldsa44_pubkey)
     return CScript() << key << OP_CHECKSIG;
 }
 
+WitnessV2P2MR GetP2MRForScript(const CScript& script)
+{
+    return WitnessV2P2MR{ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, script)};
+}
+
+uint256 GetP2MRKeyHash(const std::vector<unsigned char>& pubkey)
+{
+    uint256 hash;
+    CSHA256().Write(pubkey.data(), pubkey.size()).Finalize(hash.begin());
+    return hash;
+}
+
+CScript GetP2MRMultiAScript(unsigned int threshold, const std::vector<std::vector<unsigned char>>& pubkeys)
+{
+    if (pubkeys.size() < 2 || pubkeys.size() > 14 || threshold < 1 || threshold > pubkeys.size()) return {};
+    CScript script;
+    for (size_t i = 0; i < pubkeys.size(); ++i) {
+        const std::vector<unsigned char>& pubkey = pubkeys[i];
+        if (pubkey.size() != MLDSA44_PUBLIC_KEY_SIZE) return {};
+        const uint256 hash = GetP2MRKeyHash(pubkey);
+        std::vector<unsigned char> key(P2MR_MLDSA44_KEY_SIZE);
+        key[0] = P2MR_MLDSA44_KEY_PREFIX;
+        std::copy(hash.begin(), hash.end(), key.begin() + 1);
+        script << key << (i == 0 ? OP_CHECKSIG : OP_CHECKSIGADD);
+    }
+    script << static_cast<int>(threshold) << OP_NUMEQUAL;
+    return script;
+}
+
+std::optional<std::pair<unsigned int, std::vector<uint256>>> MatchP2MRMultiA(const CScript& script)
+{
+    if (script.size() < 3 || script[0] != static_cast<unsigned char>(P2MR_MLDSA44_KEY_SIZE) || script.back() != OP_NUMEQUAL) return {};
+    std::vector<uint256> hashes;
+    auto it = script.begin();
+    while (script.end() - it >= static_cast<ptrdiff_t>(2 + P2MR_MLDSA44_KEY_SIZE)) {
+        if (*it != static_cast<unsigned char>(P2MR_MLDSA44_KEY_SIZE)) return {};
+        ++it;
+        if (*it != P2MR_MLDSA44_KEY_PREFIX) return {};
+        ++it;
+        uint256 hash;
+        std::copy(it, it + 32, hash.begin());
+        hashes.push_back(hash);
+        it += 32;
+        if (*it != (hashes.size() == 1 ? OP_CHECKSIG : OP_CHECKSIGADD)) return {};
+        ++it;
+    }
+    if (hashes.size() < 2 || hashes.size() > 14) return {};
+    opcodetype opcode;
+    std::vector<unsigned char> data;
+    if (!script.GetOp(it, opcode, data) || it == script.end() || *it != OP_NUMEQUAL) return {};
+    ++it;
+    if (it != script.end()) return {};
+    const auto threshold = GetScriptNumber(opcode, data, 1, static_cast<int>(hashes.size()));
+    if (!threshold) return {};
+    return std::make_pair(static_cast<unsigned int>(*threshold), std::move(hashes));
+}
+
 CScript GetScriptForMultisig(int nRequired, const std::vector<CPubKey>& keys)
 {
     CScript script;

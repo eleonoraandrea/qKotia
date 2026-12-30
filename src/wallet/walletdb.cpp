@@ -908,7 +908,7 @@ static DBErrors LoadDescriptorWalletRecords(CWallet* pwallet, DatabaseBatch& bat
             value >> desc;
         } catch (const std::ios_base::failure& e) {
             strErr = strprintf("Error: Unrecognized descriptor found in wallet %s. ", pwallet->GetName());
-            strErr += (last_client > CLIENT_VERSION) ? "The wallet might had been created on a newer version. " :
+            strErr += (last_client > STORAGE_CLIENT_VERSION) ? "The wallet might had been created on a newer version. " :
                     "The database might be corrupted or the software version is not compatible with one of your wallet descriptors. ";
             strErr += "Please try running the latest software version";
             // Also include error details
@@ -1378,7 +1378,7 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
     LOCK(pwallet->cs_wallet);
 
     // Last client version to open this wallet
-    int last_client = CLIENT_VERSION;
+    int last_client = STORAGE_CLIENT_VERSION;
     bool has_last_client = m_batch->Read(DBKeys::VERSION, last_client);
     pwallet->WalletLogPrintf("Wallet file version = %d, last client version = %d\n", pwallet->GetVersion(), last_client);
 
@@ -1398,6 +1398,19 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
 
         // Load legacy wallet keys
         result = std::max(LoadLegacyWalletRecords(pwallet, *m_batch, last_client), result);
+        for (const std::string type : {"stealthaddr", "stealthkey", "stealthview"}) {
+            const auto records = LoadRecords(pwallet, *m_batch, type,
+                [&](CWallet* wallet, DataStream& key, DataStream& value, std::string& err) {
+                    CKeyID id;
+                    key >> id;
+                    if (!key.empty() || !wallet->LoadStealthRecord(type, id, value) || !value.empty()) {
+                        err = "Invalid stealth wallet record";
+                        return DBErrors::CORRUPT;
+                    }
+                    return DBErrors::LOAD_OK;
+                });
+            if (records.m_result != DBErrors::LOAD_OK) return DBErrors::CORRUPT;
+        }
 
         // Load the words
         result = std::max(LoadMnemonicRecords(pwallet, *m_batch), result);
@@ -1440,8 +1453,8 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
     // Versions before 28.4.0 could leave private keys in clear text in unused parts of the file when they encrypted a
     // wallet. Such a file keeps its old version number until CWallet::LoadWallet() has rewritten it.
     const bool old_encrypted_file{last_client < 28040000 && pwallet->IsCrypted() && !pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)};
-    if (!old_encrypted_file && (!has_last_client || last_client != CLIENT_VERSION)) // Update
-        m_batch->Write(DBKeys::VERSION, CLIENT_VERSION);
+    if (!old_encrypted_file && (!has_last_client || last_client != STORAGE_CLIENT_VERSION)) // Update
+        m_batch->Write(DBKeys::VERSION, STORAGE_CLIENT_VERSION);
 
     if (any_unordered)
         result = pwallet->ReorderTransactions();

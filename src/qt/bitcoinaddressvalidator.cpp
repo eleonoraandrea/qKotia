@@ -5,6 +5,7 @@
 #include <qt/bitcoinaddressvalidator.h>
 
 #include <key_io.h>
+#include <stealth.h>
 
 /* Base58 characters are:
      "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -98,7 +99,7 @@ QValidator::State BitcoinAddressCheckValidator::validate(QString &input, int &po
 {
     Q_UNUSED(pos);
     // Validate the passed Bitcoin address
-    if (IsValidDestinationString(input.toStdString())) {
+    if (IsValidDestinationString(input.toStdString()) || CStealthAddress{}.Decode(input.toStdString())) {
         return QValidator::Acceptable;
     }
 

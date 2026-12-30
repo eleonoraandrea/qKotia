@@ -525,11 +525,34 @@ static bool SignStep(const SigningProvider& provider, const BaseSignatureCreator
         return SignTaproot(provider, creator, WitnessV1Taproot(XOnlyPubKey{vSolutions[0]}), sigdata, ret);
 
     case TxoutType::WITNESS_V2_P2MR: {
-        // Only trees with a single script and a single key, see GetP2MRForKey()
+        const WitnessV2P2MR output{uint256{vSolutions[0]}};
+        CScript script;
+        if (provider.GetP2MRScript(output, script)) {
+            const auto match = MatchP2MRMultiA(script);
+            if (!match || match->first > match->second.size()) return false;
+            const uint256 leaf_hash = ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, script);
+            unsigned int produced = 0;
+            for (auto it = match->second.rbegin(); it != match->second.rend(); ++it) {
+                std::vector<unsigned char> item;
+                std::vector<unsigned char> pubkey;
+                std::vector<unsigned char> one_sig;
+                if (produced < match->first && provider.GetP2MRPubKey(*it, pubkey) &&
+                    creator.CreateMLDSA44Sig(provider, one_sig, GetPQKeyID(pubkey), leaf_hash)) {
+                    item = Cat(pubkey, one_sig);
+                    ++produced;
+                }
+                ret.push_back(std::move(item));
+            }
+            if (produced < match->first) return false;
+            ret.push_back(ToByteVector(script));
+            ret.push_back({TAPROOT_LEAF_TAPSCRIPT | 1});
+            return true;
+        }
+        // Tree of a single script and a single key, see GetP2MRForKey().
         CPQKeyID keyid;
         std::vector<unsigned char> pubkey;
-        if (!provider.GetP2MRKeyID(WitnessV2P2MR{uint256{vSolutions[0]}}, keyid) || !provider.GetPQPubKey(keyid, pubkey)) return false;
-        const CScript script{GetP2MRScriptForKey(pubkey)};
+        if (!provider.GetP2MRKeyID(output, keyid) || !provider.GetPQPubKey(keyid, pubkey)) return false;
+        script = GetP2MRScriptForKey(pubkey);
         if (!creator.CreateMLDSA44Sig(provider, sig, keyid, ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, script))) return false;
         ret.push_back(Cat(std::move(pubkey), sig));
         ret.push_back(ToByteVector(script));

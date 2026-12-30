@@ -53,6 +53,8 @@ BIN_CHECKS=$(top_srcdir)/contrib/devtools/symbol-check.py \
            $(top_srcdir)/contrib/devtools/utils.py
 
 WINDOWS_PACKAGING = $(top_srcdir)/share/pixmaps/bitcoin.ico \
+  $(top_srcdir)/contrib/devtools/check-win64.py \
+  $(top_srcdir)/share/qkotia-win64.nsi \
   $(top_srcdir)/share/pixmaps/nsis-header.bmp \
   $(top_srcdir)/share/pixmaps/nsis-wizard.bmp \
   $(top_srcdir)/doc/README_windows.txt
@@ -69,20 +71,12 @@ dist-hook:
 	-$(GIT) archive --format=tar HEAD -- src/clientversion.cpp | $(AMTAR) -C $(top_distdir) -xf -
 
 if TARGET_WINDOWS
-$(BITCOIN_WIN_INSTALLER): all-recursive
-	$(MKDIR_P) $(top_builddir)/release
-	STRIPPROG="$(STRIP)" $(INSTALL_STRIP_PROGRAM) $(BITCOIND_BIN) $(top_builddir)/release
-	STRIPPROG="$(STRIP)" $(INSTALL_STRIP_PROGRAM) $(BITCOIN_QT_BIN) $(top_builddir)/release
-	STRIPPROG="$(STRIP)" $(INSTALL_STRIP_PROGRAM) $(BITCOIN_TEST_BIN) $(top_builddir)/release
-	STRIPPROG="$(STRIP)" $(INSTALL_STRIP_PROGRAM) $(BITCOIN_CLI_BIN) $(top_builddir)/release
-	STRIPPROG="$(STRIP)" $(INSTALL_STRIP_PROGRAM) $(BITCOIN_TX_BIN) $(top_builddir)/release
-	STRIPPROG="$(STRIP)" $(INSTALL_STRIP_PROGRAM) $(BITCOIN_WALLET_BIN) $(top_builddir)/release
-	STRIPPROG="$(STRIP)" $(INSTALL_STRIP_PROGRAM) $(BITCOIN_UTIL_BIN) $(top_builddir)/release
-	@test -f $(MAKENSIS) && echo 'OutFile "$@"' | cat $(top_builddir)/share/setup.nsi - | $(MAKENSIS) -V2 - || \
-	  echo error: could not build $@
-	@echo built $@
-
-deploy: $(BITCOIN_WIN_INSTALLER)
+$(BITCOIN_WIN_INSTALLER): FORCE
+	@test "$(WINDOWS_BITS)" = 64 || { echo "The Qt6 installer requires a Windows x64 build."; exit 1; }
+	@test -n "$(WINDOWS_PAYLOAD)" && test -d "$(WINDOWS_PAYLOAD)" || \
+	  { echo "Set WINDOWS_PAYLOAD to the absolute path of the staged Qt6 runtime; see doc/build-windows.md."; exit 1; }
+	python3 "$(abs_top_srcdir)/contrib/devtools/check-win64.py" "$(WINDOWS_PAYLOAD)"
+	$(MAKENSIS) -V2 "-DOUTPUT=$(abs_top_builddir)/$@" "-DPAYLOAD=$(WINDOWS_PAYLOAD)" "$(abs_top_srcdir)/share/qkotia-win64.nsi"
 endif
 
 if TARGET_DARWIN

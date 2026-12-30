@@ -150,6 +150,8 @@ BITCOIN_QT_H = \
   qt/recentrequeststablemodel.h \
   qt/rpcconsole.h \
   qt/sendcoinsdialog.h \
+  qt/automixdialog.h \
+  qt/pqmultisigdialog.h \
   qt/sendcoinsentry.h \
   qt/sendcoinsrecipient.h \
   qt/signverifymessagedialog.h \
@@ -275,6 +277,8 @@ BITCOIN_QT_WALLET_CPP = \
   qt/receiverequestdialog.cpp \
   qt/recentrequeststablemodel.cpp \
   qt/sendcoinsdialog.cpp \
+  qt/automixdialog.cpp \
+  qt/pqmultisigdialog.cpp \
   qt/sendcoinsentry.cpp \
   qt/signverifymessagedialog.cpp \
   qt/transactiondesc.cpp \

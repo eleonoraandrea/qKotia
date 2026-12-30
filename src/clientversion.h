@@ -29,6 +29,8 @@
 #include <vector>
 
 // The numbers go on from those of the 2.0 versions: 2.0.27 is 2002700.
+// Keep the v28 database and Qt settings migration markers independent of branding.
+static constexpr int STORAGE_CLIENT_VERSION{28040000};
 static const int CLIENT_VERSION =
                            1000000 * CLIENT_VERSION_MAJOR
                          +   10000 * CLIENT_VERSION_MINOR

@@ -53,6 +53,7 @@ public:
     virtual bool WithEncryptionKey(std::function<bool (const CKeyingMaterial&)> cb) const = 0;
     virtual bool HasEncryptionKeys() const = 0;
     virtual bool IsLocked() const = 0;
+    virtual bool GetPQKeyForSigning(const CPQKeyID&, CPQKey&) const { return false; }
     //! Callback function for after TopUp completes containing any scripts that were added by a SPKMan
     virtual void TopUpCallback(const std::set<CScript>&, ScriptPubKeyMan*) = 0;
 };
@@ -234,6 +235,8 @@ public:
     virtual std::unique_ptr<CKeyMetadata> GetMetadata(const CTxDestination& dest) const { return nullptr; }
 
     virtual std::unique_ptr<SigningProvider> GetSolvingProvider(const CScript& script) const { return nullptr; }
+    /** Retrieve an ML-DSA-44 private key for signing, if held by this manager and the wallet is unlocked. */
+    virtual bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const { return false; }
 
     /** Whether this ScriptPubKeyMan can provide a SigningProvider (via GetSolvingProvider) that, combined with
       * sigdata, can produce solving data.
@@ -340,6 +343,7 @@ public:
     bool GetPubKey(const CKeyID &address, CPubKey& vchPubKeyOut) const override;
     bool GetKeyOrigin(const CKeyID& keyid, KeyOriginInfo& info) const override;
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override;
+    bool GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const override;
     bool GetPQKey(const CPQKeyID& keyid, CPQKey& key) const override;
     bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override;
 
@@ -612,6 +616,8 @@ public:
     bool GetKeyOrigin(const CKeyID& keyid, KeyOriginInfo& info) const override { return m_spk_man.GetKeyOrigin(keyid, info); }
     bool GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const override { return m_spk_man.GetPQPubKey(keyid, pubkey); }
     bool GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const override { return m_spk_man.GetP2MRKeyID(output, keyid); }
+    bool GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const override { return m_spk_man.GetP2MRScript(output, script); }
+    bool GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const override { return m_spk_man.GetP2MRPubKey(key_hash, pubkey); }
 };
 
 class DescriptorScriptPubKeyMan : public ScriptPubKeyMan

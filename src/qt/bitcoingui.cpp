@@ -25,6 +25,8 @@
 #include <qt/walletcontroller.h>
 #include <qt/walletframe.h>
 #include <qt/walletmodel.h>
+#include <qt/automixdialog.h>
+#include <qt/pqmultisigdialog.h>
 #include <qt/walletview.h>
 #endif // ENABLE_WALLET
 
@@ -324,6 +326,9 @@ void BitcoinGUI::createActions()
     encryptWalletAction->setStatusTip(tr("Encrypt the private keys that belong to your wallet"));
     encryptWalletAction->setCheckable(true);
     backupWalletAction = new QAction(tr("&Backup Wallet…"), this);
+    autoMixAction = new QAction(tr("AutoMix…"), this);
+    pqMultisigAction = new QAction(tr("Create PQ Multisig Address…"), this);
+    pqMultisigAction->setStatusTip(tr("Create an m-of-n ML-DSA-44 multisig receiving address (P2MR)"));
     backupWalletAction->setStatusTip(tr("Backup wallet to another location"));
     changePassphraseAction = new QAction(tr("&Change Passphrase…"), this);
     changePassphraseAction->setStatusTip(tr("Change the passphrase used for wallet encryption"));
@@ -404,6 +409,12 @@ void BitcoinGUI::createActions()
     {
         connect(encryptWalletAction, &QAction::triggered, walletFrame, &WalletFrame::encryptWallet);
         connect(backupWalletAction, &QAction::triggered, walletFrame, &WalletFrame::backupWallet);
+        connect(autoMixAction, &QAction::triggered, this, [this] {
+            if (auto* model = walletFrame->currentWalletModel()) ShowAutoMix(this, model);
+        });
+        connect(pqMultisigAction, &QAction::triggered, this, [this] {
+            if (auto* model = walletFrame->currentWalletModel()) ShowPQMultisig(this, model);
+        });
         connect(changePassphraseAction, &QAction::triggered, walletFrame, &WalletFrame::changePassphrase);
         connect(unlockWalletAction, SIGNAL(triggered()), walletFrame, SLOT(unlockWallet()));
         connect(lockWalletAction, SIGNAL(triggered()), walletFrame, SLOT(lockWallet()));
@@ -526,6 +537,8 @@ void BitcoinGUI::createMenuBar()
         file->addAction(m_close_all_wallets_action);
         file->addSeparator();
         file->addAction(backupWalletAction);
+        file->addAction(autoMixAction);
+        file->addAction(pqMultisigAction);
         file->addAction(m_restore_wallet_action);
         file->addSeparator();
         file->addAction(openAction);
@@ -878,6 +891,8 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     historyAction->setEnabled(enabled);
     encryptWalletAction->setEnabled(enabled);
     backupWalletAction->setEnabled(enabled);
+    autoMixAction->setEnabled(enabled);
+    pqMultisigAction->setEnabled(enabled);
     changePassphraseAction->setEnabled(enabled);
     unlockWalletAction->setEnabled(enabled);
     lockWalletAction->setEnabled(enabled);

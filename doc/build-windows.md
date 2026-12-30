@@ -92,6 +92,64 @@ way. This will install to `c:\workspace\kotia`, for example:
 
     make install DESTDIR=/mnt/c/workspace/kotia
 
-You can also create an installer using:
+Qt6 x64 installer
+-----------------
 
-    make deploy
+The inherited steps above describe the old Qt5/depends route. For qKotia 2.0.29
+the desktop GUI requires Qt 6.2 or later (the tested Linux build uses Qt 6.10.2).
+Use a MinGW-w64 build of OpenSSL 3.5 or later instead of the legacy OpenSSL in
+`depends`. The Windows Qt6 installer uses shared Qt6 for Windows x64, with
+matching native Qt6 tools (`moc`, `uic`, `rcc`, and `lrelease`) and a native
+`protoc` matching the target Protobuf library. Use a single compatible
+MinGW-w64 ABI for the target libraries and supply their paths in `CPPFLAGS`,
+`LDFLAGS`, and the configure options.
+
+From an out-of-tree build directory, with those paths set:
+
+```sh
+"$source/configure" --host=x86_64-w64-mingw32 --with-gui=qt6 \
+  --with-qtdbus=no --with-qt-incdir="$qt6_headers" \
+  --with-qt-libdir="$qt6_libs" --with-qt-bindir="$native_qt_tools" \
+  --with-boost="$mingw_deps" --with-boost-libdir="$mingw_deps/lib" \
+  --with-incompatible-bdb --disable-tests --disable-bench
+make
+```
+
+Use a clean build directory after changing compiler or linker flags. Qt6 Windows
+builds pass `-static-libstdc++` through Libtool to the application programs. Do
+not override `LIBTOOL_APP_LDFLAGS` with an empty value: GCC 13 objects can then
+import `_ZSt21ios_base_library_initv`, absent from the MSYS2 GCC 15.2 runtime.
+Keep the SDK runtime DLLs for Qt and its plugins. Substituting GCC 13's DLL
+would leave Qt6Core, qwindows and ICU without `__cxa_call_terminate`.
+
+Stage the built executables. When Libtool produces wrappers in `src/` and
+`src/qt/`, take the real binaries from their `.libs/` subdirectories. Add the
+Windows runtime DLLs and Qt plugins listed in
+[`share/qkotia-win64.nsi`](../share/qkotia-win64.nsi), build information and
+dependency license notices. `qt.conf` must set `Plugins = plugins` in the
+`[Paths]` section. Install `pefile==2024.8.26` in the active Python 3.9+
+environment. `make deploy` checks the NSIS file list, x64 architecture, and
+named and ordinal imports against bundled exports before invoking NSIS.
+Windows system libraries and runtime plugin loading still need native testing.
+
+With NSIS 3.10 or later and absolute `payload` and `output` paths:
+
+```sh
+make deploy "WINDOWS_PAYLOAD=$payload"
+# Or specify a different output filename:
+python3 "$source/contrib/devtools/check-win64.py" "$payload"
+makensis "-DPAYLOAD=$payload" "-DOUTPUT=$output" "$source/share/qkotia-win64.nsi"
+```
+
+On an offline Windows 10 x64 VM, install into a fresh directory, then run from
+the source root in PowerShell with Python 3:
+
+```powershell
+$app = "$env:LOCALAPPDATA\Programs\qKotia"
+$env:BITCOIND = "$app\kotiad.exe"
+python test/functional/wallet_stealth.py --srcdir="$app"
+python test/functional/wallet_pqmultisig.py --srcdir="$app"
+```
+
+The tests use temporary Regtest wallets. Check GUI startup separately with
+`kotia-qt.exe -regtest -connect=0 -listen=0 -staking=0 -datadir=<empty-directory>`.

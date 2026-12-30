@@ -1,11 +1,7 @@
-# qKotia version 28.4.0
+# qKotia 2.0.29 — integration build
 
-The packages and their checksums (`SHA256SUMS`) are here:
-
-  <https://github.com/eleonoraandrea/qKotia/releases>
-
-GitHub builds them from the code in this repository, and every file has a signed
-proof of that. [How to check it](/contrib/release/README.md#check-a-package).
+This branch is for isolated testing with disposable wallets. Keep the original
+wallet and backups offline. No production packages have been published for this build.
 
 Please report bugs here:
 
@@ -15,10 +11,10 @@ If it is about security, please do it [in private](/SECURITY.md).
 
 This version has a new base: [Blackcoin More](https://github.com/CoinBlack/blackcoin-more)
 28.4.2, which is [Bitcoin Core](https://github.com/bitcoin/bitcoin) 28.4 with
-proof of stake. qKotia 2.0.27 was based on Bitcoin Core 0.13.2/0.14. From now on
-the number of a version starts with that of Bitcoin Core. The rules of the Kotia
-chain are those of qKotia 2.0.27, and for the first time all of them are written
-down in one place: [kotia-rules.md](kotia-rules.md).
+proof of stake. qKotia 2.0.27 was based on Bitcoin Core 0.13.2/0.14. The integration keeps the
+qKotia 2.0.29 public version number while using the Blackcoin More 28.4.2 code.
+The rules of the Kotia chain are those of qKotia 2.0.27, and for the first time
+all of them are written down in one place: [kotia-rules.md](kotia-rules.md).
 
 - [Two gaps](#two-closed-gaps) in the checks of amounts are closed.
 - Q addresses (`Q...`) can be used at once, and their coins can stake.
@@ -82,14 +78,42 @@ send your coins to it.
 
 ### If you have received stealth payments
 
-This version has no stealth addresses, and it does not see payments that arrive on
-one from now on. It does see the coins that 2.0.27 has already received this way,
-because it stores a normal key for each of them in `wallet.dat`. With a passphrase
-it can do that only while the wallet is unlocked. So **unlock the wallet once in
-2.0.27 before you change**, and wait until all your coins are shown.
+Legacy wallets can create stealth addresses and detect incoming payments while
+locked. The scan key remains readable; anyone with the file can identify receipts.
+Unlock for spending to import the one-time keys. After creating an address,
+make a fresh full backup with `backupwallet`. A mnemonic or text dump cannot
+recover these records. Keep wallets containing stealth records in legacy format.
 
-We have read this in the code of 2.0.27 and not tried it with real payments. If in
-doubt, send these coins to one of your normal addresses before you update.
+Use `getnewstealthaddress`, `liststealthaddresses`, `sendtostealthaddress`,
+`scanforstealthpayments` (wallet transactions) and `getstealthbalance`.
+On the Receive page select *Stealth (reusable)*. The Send page accepts one
+stealth recipient per transaction.
+
+### Post-quantum multisig and Qt 6
+
+- `createmultisig ... "q-segwit"` creates an `mr(pqmulti_a(...))` descriptor
+  with 2 to 14 ML-DSA-44 public keys and a threshold from 1 to the number of
+  keys. It returns the `qkot1z...` P2MR address and leaf script.
+- `addmultisigaddress` accepts `"q-segwit"` in legacy wallets when given full
+  ML-DSA-44 public keys in hex or Q addresses already in the wallet.
+  `createpqmultisigaddress` creates new keys in the current unlocked wallet for
+  both legacy and descriptor wallets, and File > Create PQ Multisig Address does
+  the same in the window.
+- Descriptor wallets can import the watch-only `mr(pqmulti_a(...))` form.
+  Locally stored keys sign as long as the wallet is unlocked. Externally shared
+  signing is not available through PSBT yet; all local keys are required.
+- The desktop wallet now builds with Qt 6 instead of Qt 5. The Windows build
+  keeps the application C++ runtime static while using the Qt runtime DLLs, and
+  the installer manifest/PE import checks verify the shipped DLL and executable
+  imports.
+
+### AutoMix
+
+File > AutoMix and the compatibility RPCs `setcoinjoinenabled`, `coinjoininfo`
+and `coinjoinmix` perform local transfers between fresh wallet addresses. The
+transactions can be linked. There are no independent participants. Each round
+deducts fees. Inspect `last_status` and `transactions_created` before retrying
+a partial operation. Disabling AutoMix stops future transfers only.
 
 ## Systems
 
@@ -187,7 +211,6 @@ before the start as well.
 | `signrawtransaction` | `signrawtransactionwithwallet` or `signrawtransactionwithkey` |
 | Accounts: `getaccount`, `getaccountaddress`, `getaddressesbyaccount`, `getreceivedbyaccount`, `listaccounts`, `listreceivedbyaccount`, `move`, `sendfrom`, `setaccount` | Labels: `getaddressinfo`, `getaddressesbylabel`, `getreceivedbylabel`, `listlabels`, `listreceivedbylabel`, `setlabel`. A label has no balance of its own. |
 | `resendwallettransactions` | The wallet sends them again by itself. |
-| `coinjoininfo`, `coinjoinmix`, `setcoinjoinenabled`, `getnewstealthaddress`, `getstealthbalance`, `liststealthaddresses`, `scanforstealthpayments`, `sendtostealthaddress` | none |
 | `estimatefee`, `estimatepriority`, `estimatesmartfee`, `estimatesmartpriority`, `prioritisetransaction` | none |
 | `getnormalizedtxid`, `importprunedfunds`, `removeprunedfunds` | none |
 
@@ -222,14 +245,17 @@ before the start as well.
 
 This version does not have these parts of 2.0.27:
 
-- The CoinJoin page, stealth addresses, accounts and pruning.
+- Multi-party CoinJoin. The compatibility AutoMix commands remain wallet-local
+  self-transfers, as described above. Accounts and pruning are also gone.
 - The field *From address* of the *Send* page. To send from a certain address,
   choose its coins with *Coin Control*. It can be switched on in *Settings* >
   *Options* > *Wallet*.
-- The windows for multisig addresses and multisig wallets. The commands
-  `createmultisig` and `addmultisigaddress` are still there, the second one only
-  for wallets without words: a `wallet.dat` of 2.0.27, or a new wallet that
-  `createwallet` makes without other options.
+- Classic ECDSA multisig wallet creation windows from 2.0.27. Post-quantum
+  multisig addresses replace them with `createpqmultisigaddress`, File >
+  Create PQ Multisig Address, `createmultisig ... "q-segwit"` and
+  `addmultisigaddress ... "q-segwit"`. A descriptor wallet can import a
+  watch-only `mr(pqmulti_a(...))`; a local multisig created in a wallet with
+  words is not restored by its words and needs a full wallet backup.
 - Wallets from 24 words. This version makes and reads 12.
 - A menu that shows the words again. The command `dumpmnemonic` does it, also in
   *Window* > *Console*.

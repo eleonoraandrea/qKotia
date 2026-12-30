@@ -39,6 +39,7 @@ namespace node {
 enum class TransactionError;
 } // namespace node
 namespace wallet {
+struct AutoMix;
 class CCoinControl;
 class CWallet;
 enum class AddressPurpose;
@@ -292,6 +293,10 @@ public:
 
     //! Return whether is a legacy wallet
     virtual bool isLegacy() = 0;
+    virtual util::Result<std::string> getNewStealthAddress(const std::string& label) = 0;
+    virtual util::Result<std::pair<std::string, std::string>> createPQMultisigAddress(int required, int total, const std::string& label) = 0;
+    virtual std::function<wallet::AutoMix()> prepareAutoMix(CAmount cap, int rounds, CAmount amount) = 0;
+    virtual bool enableAutoMix(bool enable) = 0;
 
     //! Register handler for unload message.
     using UnloadFn = std::function<void()>;

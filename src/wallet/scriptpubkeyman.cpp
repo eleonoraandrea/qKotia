@@ -184,12 +184,33 @@ IsMineResult IsMineInner(const LegacyDataSPKM& keystore, const CScript& scriptPu
             ret = std::max(ret, IsMineResult::SPENDABLE);
         }
         break;
-    case TxoutType::WITNESS_V2_P2MR:
+    case TxoutType::WITNESS_V2_P2MR: {
         // Without SegWit the keystore knows none of them: anyone could spend their coins
-        if (sigversion == IsMineSigVersion::TOP && keystore.GetP2MRKeyID(WitnessV2P2MR{uint256(vSolutions[0])}, pq_keyid) && keystore.HavePQKey(pq_keyid)) {
+        if (sigversion != IsMineSigVersion::TOP) break;
+        const WitnessV2P2MR output{uint256(vSolutions[0])};
+        if (keystore.GetP2MRKeyID(output, pq_keyid) && keystore.HavePQKey(pq_keyid)) {
             ret = std::max(ret, IsMineResult::SPENDABLE);
+            break;
+        }
+        CScript leaf_script;
+        if (keystore.GetP2MRScript(output, leaf_script)) {
+            if (const auto match = MatchP2MRMultiA(leaf_script)) {
+                bool any = false;
+                bool all = true;
+                for (const uint256& hash : match->second) {
+                    std::vector<unsigned char> pubkey;
+                    if (keystore.GetP2MRPubKey(hash, pubkey) && keystore.HavePQKey(GetPQKeyID(pubkey))) any = true;
+                    else all = false;
+                }
+                if (all) ret = std::max(ret, IsMineResult::SPENDABLE);
+                else if (any) ret = std::max(ret, IsMineResult::WATCH_ONLY);
+                else if (keystore.HaveWatchOnly(GetScriptForDestination(output))) ret = std::max(ret, IsMineResult::WATCH_ONLY);
+            }
+        } else if (keystore.HaveWatchOnly(GetScriptForDestination(output))) {
+            ret = std::max(ret, IsMineResult::WATCH_ONLY);
         }
         break;
+    }
     case TxoutType::SCRIPTHASH:
     {
         if (sigversion != IsMineSigVersion::TOP) {
@@ -901,6 +922,21 @@ bool LegacyDataSPKM::GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned cha
         return true;
     }
     return false;
+}
+
+bool LegacyDataSPKM::GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const
+{
+    LOCK(cs_KeyStore);
+    auto find_hash = [&](const auto& map) {
+        for (const auto& [_, entry] : map) {
+            if (GetP2MRKeyHash(entry.first) == key_hash) {
+                pubkey = entry.first;
+                return true;
+            }
+        }
+        return false;
+    };
+    return find_hash(m_pq_keys) || find_hash(m_crypted_pq_keys);
 }
 
 bool LegacyDataSPKM::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const
@@ -1894,6 +1930,9 @@ std::unordered_set<CScript, SaltedSipHasher> LegacyDataSPKM::GetScriptPubKeys() 
     for (const auto& [output, _] : m_p2mr_keys) {
         spks.insert(GetScriptForDestination(output));
     }
+    for (const auto& [output, _] : m_p2mr_scripts) {
+        spks.insert(GetScriptForDestination(output));
+    }
 
     // For every script in mapScript, only the ISMINE_SPENDABLE ones are being tracked.
     // The watchonly ones will be in setWatchOnly which we deal with later
@@ -2594,58 +2633,61 @@ int64_t DescriptorScriptPubKeyMan::GetTimeFirstKey() const
 
 std::unique_ptr<FlatSigningProvider> DescriptorScriptPubKeyMan::GetSigningProvider(const CScript& script, bool include_private) const
 {
-    LOCK(cs_desc_man);
-
-    // Find the index of the script
-    auto it = m_map_script_pub_keys.find(script);
-    if (it == m_map_script_pub_keys.end()) {
-        return nullptr;
+    int32_t index;
+    {
+        LOCK(cs_desc_man);
+        auto it = m_map_script_pub_keys.find(script);
+        if (it == m_map_script_pub_keys.end()) return nullptr;
+        index = it->second;
     }
-    int32_t index = it->second;
-
     return GetSigningProvider(index, include_private);
 }
 
 std::unique_ptr<FlatSigningProvider> DescriptorScriptPubKeyMan::GetSigningProvider(const CPubKey& pubkey) const
 {
-    LOCK(cs_desc_man);
-
-    // Find index of the pubkey
-    auto it = m_map_pubkeys.find(pubkey);
-    if (it == m_map_pubkeys.end()) {
-        return nullptr;
+    int32_t index;
+    {
+        LOCK(cs_desc_man);
+        auto it = m_map_pubkeys.find(pubkey);
+        if (it == m_map_pubkeys.end()) return nullptr;
+        index = it->second;
     }
-    int32_t index = it->second;
-
     // Always try to get the signing provider with private keys. This function should only be called during signing anyways
     return GetSigningProvider(index, true);
 }
 
 std::unique_ptr<FlatSigningProvider> DescriptorScriptPubKeyMan::GetSigningProvider(int32_t index, bool include_private) const
 {
-    AssertLockHeld(cs_desc_man);
-
     std::unique_ptr<FlatSigningProvider> out_keys = std::make_unique<FlatSigningProvider>();
+    std::vector<CPQKeyID> pq_ids;
+    {
+        LOCK(cs_desc_man);
+        // Fetch SigningProvider from cache to avoid re-deriving
+        auto it = m_map_signing_providers.find(index);
+        if (it != m_map_signing_providers.end()) {
+            out_keys->Merge(FlatSigningProvider{it->second});
+        } else {
+            // Get the scripts, keys, and key origins for this script
+            std::vector<CScript> scripts_temp;
+            if (!m_wallet_descriptor.descriptor->ExpandFromCache(index, m_wallet_descriptor.cache, scripts_temp, *out_keys)) return nullptr;
 
-    // Fetch SigningProvider from cache to avoid re-deriving
-    auto it = m_map_signing_providers.find(index);
-    if (it != m_map_signing_providers.end()) {
-        out_keys->Merge(FlatSigningProvider{it->second});
-    } else {
-        // Get the scripts, keys, and key origins for this script
-        std::vector<CScript> scripts_temp;
-        if (!m_wallet_descriptor.descriptor->ExpandFromCache(index, m_wallet_descriptor.cache, scripts_temp, *out_keys)) return nullptr;
+            // Cache SigningProvider so we don't need to re-derive if we need this SigningProvider again
+            m_map_signing_providers[index] = *out_keys;
+        }
 
-        // Cache SigningProvider so we don't need to re-derive if we need this SigningProvider again
-        m_map_signing_providers[index] = *out_keys;
+        if (include_private && HavePrivateKeys()) {
+            FlatSigningProvider master_provider;
+            master_provider.keys = GetKeys();
+            m_wallet_descriptor.descriptor->ExpandPrivate(index, master_provider, *out_keys);
+        }
+        if (include_private) {
+            for (const auto& [id, pubkey] : out_keys->pq_pubkeys) pq_ids.push_back(id);
+        }
     }
-
-    if (HavePrivateKeys() && include_private) {
-        FlatSigningProvider master_provider;
-        master_provider.keys = GetKeys();
-        m_wallet_descriptor.descriptor->ExpandPrivate(index, master_provider, *out_keys);
+    for (const CPQKeyID& id : pq_ids) {
+        CPQKey key;
+        if (m_storage.GetPQKeyForSigning(id, key)) out_keys->pq_keys.emplace(id, key);
     }
-
     return out_keys;
 }
 

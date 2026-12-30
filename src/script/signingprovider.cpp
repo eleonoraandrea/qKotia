@@ -6,6 +6,7 @@
 #include <script/keyorigin.h>
 #include <script/interpreter.h>
 #include <script/signingprovider.h>
+#include <script/solver.h>
 
 #include <logging.h>
 
@@ -69,6 +70,16 @@ bool HidingSigningProvider::GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& 
     return m_provider->GetP2MRKeyID(output, keyid);
 }
 
+bool HidingSigningProvider::GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const
+{
+    return m_provider->GetP2MRScript(output, script);
+}
+
+bool HidingSigningProvider::GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const
+{
+    return m_provider->GetP2MRPubKey(key_hash, pubkey);
+}
+
 bool FlatSigningProvider::GetCScript(const CScriptID& scriptid, CScript& script) const { return LookupHelper(scripts, scriptid, script); }
 bool FlatSigningProvider::GetPubKey(const CKeyID& keyid, CPubKey& pubkey) const { return LookupHelper(pubkeys, keyid, pubkey); }
 bool FlatSigningProvider::GetKeyOrigin(const CKeyID& keyid, KeyOriginInfo& info) const
@@ -95,6 +106,8 @@ bool FlatSigningProvider::GetTaprootBuilder(const XOnlyPubKey& output_key, Tapro
 bool FlatSigningProvider::GetPQPubKey(const CPQKeyID& keyid, std::vector<unsigned char>& pubkey) const { return LookupHelper(pq_pubkeys, keyid, pubkey); }
 bool FlatSigningProvider::GetPQKey(const CPQKeyID& keyid, CPQKey& key) const { return LookupHelper(pq_keys, keyid, key); }
 bool FlatSigningProvider::GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& keyid) const { return LookupHelper(p2mr_keys, output, keyid); }
+bool FlatSigningProvider::GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const { return LookupHelper(p2mr_scripts, output, script); }
+bool FlatSigningProvider::GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const { return LookupHelper(p2mr_pubkeys, key_hash, pubkey); }
 
 FlatSigningProvider& FlatSigningProvider::Merge(FlatSigningProvider&& b)
 {
@@ -106,6 +119,8 @@ FlatSigningProvider& FlatSigningProvider::Merge(FlatSigningProvider&& b)
     pq_pubkeys.merge(b.pq_pubkeys);
     pq_keys.merge(b.pq_keys);
     p2mr_keys.merge(b.p2mr_keys);
+    p2mr_scripts.merge(b.p2mr_scripts);
+    p2mr_pubkeys.merge(b.p2mr_pubkeys);
     return *this;
 }
 
@@ -186,7 +201,24 @@ bool FillableSigningProvider::AddCScript(const CScript& redeemScript)
 
     LOCK(cs_KeyStore);
     mapScripts[CScriptID(redeemScript)] = redeemScript;
+    if (MatchP2MRMultiA(redeemScript)) {
+        m_p2mr_scripts.emplace(GetP2MRForScript(redeemScript), redeemScript);
+    }
     return true;
+}
+
+bool FillableSigningProvider::GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const
+{
+    LOCK(cs_KeyStore);
+    const auto it = m_p2mr_scripts.find(output);
+    if (it == m_p2mr_scripts.end()) return false;
+    script = it->second;
+    return true;
+}
+
+bool FillableSigningProvider::GetP2MRPubKey(const uint256&, std::vector<unsigned char>&) const
+{
+    return false;
 }
 
 bool FillableSigningProvider::HaveCScript(const CScriptID& hash) const
@@ -324,6 +356,22 @@ bool MultiSigningProvider::GetP2MRKeyID(const WitnessV2P2MR& output, CPQKeyID& k
 {
     for (const auto& provider: m_providers) {
         if (provider->GetP2MRKeyID(output, keyid)) return true;
+    }
+    return false;
+}
+
+bool MultiSigningProvider::GetP2MRScript(const WitnessV2P2MR& output, CScript& script) const
+{
+    for (const auto& provider: m_providers) {
+        if (provider->GetP2MRScript(output, script)) return true;
+    }
+    return false;
+}
+
+bool MultiSigningProvider::GetP2MRPubKey(const uint256& key_hash, std::vector<unsigned char>& pubkey) const
+{
+    for (const auto& provider: m_providers) {
+        if (provider->GetP2MRPubKey(key_hash, pubkey)) return true;
     }
     return false;
 }
