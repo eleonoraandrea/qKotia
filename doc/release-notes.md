@@ -107,21 +107,31 @@ stealth recipient per transaction.
   the installer manifest/PE import checks verify the shipped DLL and executable
   imports.
 
-### AutoMix
+### AutoMix / CJ
 
-File > AutoMix and the compatibility RPCs `setcoinjoinenabled`, `coinjoininfo`
+The toolbar has the CJ button (also in *File* > *CJ — CoinJoin / AutoMix*) and
+the dialog lets you select the amount size per transaction among 0.001, 0.01,
+0.1, 1 and 10 KOT. The compatibility RPCs `setcoinjoinenabled`, `coinjoininfo`
 and `coinjoinmix` perform local transfers between fresh wallet addresses. The
 transactions can be linked. There are no independent participants. Each round
 deducts fees. Inspect `last_status` and `transactions_created` before retrying
 a partial operation. Disabling AutoMix stops future transfers only.
+
+### About links
+
+*Help* > *About* links to <https://kotia.cash> and
+<https://liteworlds.quest>.
 
 ## Systems
 
 | System | What it needs |
 |---|---|
 | Linux, 64 bit (x86_64) | glibc 2.34, for the window (`kotia-qt`) 2.35. Debian 12, Ubuntu 22.04 and newer have it. |
+| Linux ARM64 / Raspberry Pi 64 bit | Raspberry Pi OS Trixie or newer (glibc 2.39+). The Qt6 package bundles Qt 6.10.2 and ICU and needs the desktop X11/EGL libraries. |
+| Linux ARMv7 / Raspberry Pi 32 bit | Raspberry Pi OS Trixie or newer (glibc 2.39+); headless package. |
 | Windows, 64 bit | Windows 10 or newer |
-| macOS | There is no package yet. [build-osx.md](build-osx.md) describes how to build it. |
+| macOS 13+, Apple Silicon (arm64) and Intel (x86_64) | Headless tools and experimental Qt 6.10.2 app bundle (`qKotia.app`). Not notarized or signed with a publisher certificate. |
+| Android 10+ | Experimental `qKotia-2.0.29-android-webwallet.apk` wrapper for the non-custodial Web Wallet (`webwallet.kotia.cash`); requires Internet, not a local full node. |
 
 - The programs are not signed, so Windows can show a warning at the first start.
   [Check the package](/contrib/release/README.md#check-a-package) before you run
