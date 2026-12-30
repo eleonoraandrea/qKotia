@@ -14,7 +14,7 @@ Only the newest version gets fixes. Please look at first whether the problem is 
 Please do not write about it in public (issues, chats, forums) before there is a fix. A problem that could cost people coins,
 that could create coins or that could stop the network belongs into a private report:
 
-1. Open the page [Security](https://github.com/tbuuol/qKotia/security) of this repository.
+1. Open the page [Security](https://github.com/eleonoraandrea/qKotia/security) of this repository.
 2. Press **Report a vulnerability**. Only the people who take care of this repository can read what you write there.
 
 Helpful are the version, the system, what can happen, and how to see it. If you have a fix, all the better.
@@ -22,7 +22,7 @@ Helpful are the version, the system, what can happen, and how to see it. If you 
 A problem that comes from [Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/master/SECURITY.md) or
 [Blackcoin More](https://github.com/CoinBlack/blackcoin-more) concerns many people. Please report it there as well.
 
-Everything else belongs into the [issues](https://github.com/tbuuol/qKotia/issues).
+Everything else belongs into the [issues](https://github.com/eleonoraandrea/qKotia/issues).
 
 ## What we do then
 

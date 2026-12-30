@@ -5,7 +5,7 @@ Setup
 ---------------------
 kotia is the client of the Kotia network. It downloads, checks and stores the entire history of Kotia transactions, which needs about 2 GB of disk space (end of 2026). Depending on the speed of your computer and network connection, the first synchronization can take a few hours.
 
-To download kotia, visit the [releases page](https://github.com/tbuuol/qKotia/releases).
+To download kotia, visit the [releases page](https://github.com/eleonoraandrea/qKotia/releases).
 
 Running
 ---------------------

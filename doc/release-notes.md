@@ -2,14 +2,14 @@
 
 The packages and their checksums (`SHA256SUMS`) are here:
 
-  <https://github.com/tbuuol/qKotia/releases>
+  <https://github.com/eleonoraandrea/qKotia/releases>
 
 GitHub builds them from the code in this repository, and every file has a signed
 proof of that. [How to check it](/contrib/release/README.md#check-a-package).
 
 Please report bugs here:
 
-  <https://github.com/tbuuol/qKotia/issues>
+  <https://github.com/eleonoraandrea/qKotia/issues>
 
 If it is about security, please do it [in private](/SECURITY.md).
 

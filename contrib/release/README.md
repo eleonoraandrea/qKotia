@@ -1,7 +1,7 @@
 # Packages of qKotia
 
 GitHub builds the packages from the code in this repository. [build.yml](/.github/workflows/build.yml) has the steps, and the page
-[Actions](https://github.com/tbuuol/qKotia/actions) shows every build and how its tests ended.
+[Actions](https://github.com/eleonoraandrea/qKotia/actions) shows every build and how its tests ended.
 
 | Package | For |
 |---|---|
@@ -17,10 +17,10 @@ read the code and the steps that the package was made from. A file from somewher
 
 With [`gh`](https://cli.github.com/), the command line program of GitHub:
 
-    gh attestation verify qKotia-28.4.0-linux-x86_64.tar.gz --repo tbuuol/qKotia
+    gh attestation verify qKotia-28.4.0-linux-x86_64.tar.gz --repo eleonoraandrea/qKotia
 
-This has to end with a success, and it has to name the repository `tbuuol/qKotia` and the workflow
-`.github/workflows/build.yml` on the branch `main`. The packages of 28.4.0 come from the branch `kotia-28`.
+This has to end with a success, and it has to name the repository `eleonoraandrea/qKotia` and the workflow
+`.github/workflows/build.yml` on the branch `main`.
 
 Without `gh`, get the checksum of your file. On Linux:
 
@@ -30,7 +30,7 @@ On Windows, in PowerShell:
 
     Get-FileHash qKotia-28.4.0-windows-x86_64-setup.exe
 
-Then look for the same number in the list of all [proofs](https://github.com/tbuuol/qKotia/attestations) of this repository.
+Then look for the same number in the list of all [proofs](https://github.com/eleonoraandrea/qKotia/attestations) of this repository.
 
 The proof tells where a package comes from. It does not tell that the program has no errors.
 
@@ -55,7 +55,7 @@ The recipes of Bitcoin Core for Guix ([contrib/guix](/contrib/guix)) are still i
 
 It needs Linux with Docker and git, 20 GB of free space and some patience.
 
-    git clone -b main https://github.com/tbuuol/qKotia
+    git clone -b main https://github.com/eleonoraandrea/qKotia
     cd qKotia
     contrib/release/docker.sh linux
 
