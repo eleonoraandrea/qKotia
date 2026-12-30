@@ -9,6 +9,7 @@
 #include <test/util/setup_common.h>
 #include <util/chaintype.h>
 
+#include <algorithm>
 #include <boost/test/unit_test.hpp>
 
 BOOST_FIXTURE_TEST_SUITE(pow_tests, BasicTestingSetup)
@@ -163,6 +164,16 @@ BOOST_AUTO_TEST_CASE(ChainParams_REGTEST_sanity)
 BOOST_AUTO_TEST_CASE(ChainParams_TESTNET_sanity)
 {
     sanity_check_chainparams(*m_node.args, ChainType::TESTNET);
+}
+
+BOOST_AUTO_TEST_CASE(ChainParams_seed_nodes)
+{
+    for (const ChainType chain_type : {ChainType::MAIN, ChainType::TESTNET}) {
+        const auto chain_params = CreateChainParams(*m_node.args, chain_type);
+        const auto& seeds = chain_params->DNSSeeds();
+        BOOST_CHECK(std::find(seeds.begin(), seeds.end(), "node1.kotia.cash") != seeds.end());
+        BOOST_CHECK(std::find(seeds.begin(), seeds.end(), "liteworlds.quest") != seeds.end());
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()
