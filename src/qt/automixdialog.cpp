@@ -22,7 +22,7 @@ void ShowAutoMix(QWidget* parent, WalletModel* model)
 {
     const auto tr = [](const char* text) { return QCoreApplication::translate("AutoMix", text); };
     QDialog dialog(parent);
-    dialog.setWindowTitle(tr("AutoMix — %1").arg(model->getWalletName()));
+    dialog.setWindowTitle(tr("CJ — CoinJoin / AutoMix — %1").arg(model->getWalletName()));
     QFormLayout form(&dialog);
     QLabel notice(tr("AutoMix sends funds to fresh addresses in this wallet. Each round pays a fee. "
                      "There are no other participants and no guarantee of anonymity."));
@@ -31,10 +31,16 @@ void ShowAutoMix(QWidget* parent, WalletModel* model)
     form.addRow(&notice);
     BitcoinAmountField amount;
     form.addRow(tr("Amount including fees"), &amount);
+    QLabel size_hint(tr("Select the amount size used for each transaction (0.001, 0.01, 0.1, 1 or 10 KOT)."));
+    size_hint.setWordWrap(true);
+    size_hint.setMinimumWidth(360);
+    form.addRow(&size_hint);
     QComboBox cap;
     for (auto value : wallet::AutoMix::CAPS) cap.addItem(QString::fromStdString(FormatMoney(value)) + " KOT");
-    cap.setCurrentIndex(3);
-    form.addRow(tr("Maximum per transaction"), &cap);
+    cap.setCurrentIndex(2);
+    cap.setMinimumWidth(180);
+    cap.setToolTip(tr("Maximum amount size per transaction"));
+    form.addRow(tr("Amount size (max per transaction)"), &cap);
     QSpinBox rounds;
     rounds.setRange(1, 100);
     rounds.setValue(4);

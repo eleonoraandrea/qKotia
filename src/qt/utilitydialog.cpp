@@ -49,9 +49,12 @@ HelpMessageDialog::HelpMessageDialog(QWidget *parent, bool about) :
         licenseInfoHTML.replace("\n", "<br>");
 
         ui->aboutMessage->setTextFormat(Qt::RichText);
+        ui->aboutMessage->setOpenExternalLinks(true);
         ui->scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        const QString links = tr("<b>Website:</b> <a href=\"https://kotia.cash\">kotia.cash</a><br>"
+                                 "<b>Community:</b> <a href=\"https://liteworlds.quest\">liteworlds.quest</a>");
         text = version + "\n" + QString::fromStdString(FormatParagraph(licenseInfo));
-        ui->aboutMessage->setText(version + "<br><br>" + licenseInfoHTML);
+        ui->aboutMessage->setText(version + "<br><br>" + links + "<br><br>" + licenseInfoHTML);
         ui->aboutMessage->setWordWrap(true);
         ui->helpMessage->setVisible(false);
     } else {

@@ -326,7 +326,11 @@ void BitcoinGUI::createActions()
     encryptWalletAction->setStatusTip(tr("Encrypt the private keys that belong to your wallet"));
     encryptWalletAction->setCheckable(true);
     backupWalletAction = new QAction(tr("&Backup Wallet…"), this);
-    autoMixAction = new QAction(tr("AutoMix…"), this);
+    autoMixAction = new QAction(platformStyle->SingleColorIcon(":/icons/coinjoin"), tr("&CJ — CoinJoin / AutoMix…"), this);
+    autoMixAction->setIconText(tr("CJ"));
+    autoMixAction->setShortcut(QKeySequence(QStringLiteral("Alt+5")));
+    autoMixAction->setStatusTip(tr("Open CJ: select amount sizes and mixing rounds"));
+    autoMixAction->setToolTip(tr("CJ — CoinJoin / AutoMix (wallet-local transfers)"));
     pqMultisigAction = new QAction(tr("Create PQ Multisig Address…"), this);
     pqMultisigAction->setStatusTip(tr("Create an m-of-n ML-DSA-44 multisig receiving address (P2MR)"));
     backupWalletAction->setStatusTip(tr("Backup wallet to another location"));
@@ -664,6 +668,7 @@ void BitcoinGUI::createToolBars()
         toolbar->addAction(sendCoinsAction);
         toolbar->addAction(receiveCoinsAction);
         toolbar->addAction(historyAction);
+        toolbar->addAction(autoMixAction);
         overviewAction->setChecked(true);
 
 #ifdef ENABLE_WALLET
