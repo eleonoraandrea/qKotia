@@ -1,0 +1,653 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=25mm,headheight=15pt]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{array,booktabs,tabularx}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\usepackage{bookmark}
+
+\definecolor{ink}{HTML}{14283D}
+\definecolor{accent}{HTML}{185C64}
+\definecolor{muted}{HTML}{475C6E}
+\definecolor{wash}{HTML}{EAF2F3}
+\hypersetup{
+  colorlinks=true,linkcolor=ink,citecolor=accent,urlcolor=accent,
+  pdftitle={Post-Quantum Transaction Authorization in Kotia Cash},
+  pdfsubject={ML-DSA-44, Q addresses, and consensus compatibility in qKotia 2.0.27},
+  pdfkeywords={Kotia Cash, ML-DSA-44, FIPS 204, Q addresses, transaction signatures, consensus},
+  pdflang={en-US}
+}
+\urlstyle{tt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{muted} Kotia Cash}
+\fancyhead[R]{\small\sffamily\color{muted} Technical report \enspace / \enspace 2.0.27}
+\fancyfoot[R]{\small\sffamily\thepage}
+\renewcommand{\headrulewidth}{0.35pt}
+\AtBeginDocument{\setlength{\leftmargini}{1.5em}}
+\setlength{\emergencystretch}{1.5em}
+\raggedbottom
+
+\newcommand{\revision}{8179498d716f6bffb23a9763c2beb4496d35f22a}
+\newcommand{\repo}{https://github.com/eleonoraandrea/qKotia}
+\newcommand{\src}[2]{\href{\repo/blob/\revision/#1\#L#2}{\nolinkurl{#1}}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\hashone}{\operatorname{HASH160}}
+\newcommand{\hashtwo}{\operatorname{SHA256d}}
+\newcommand{\concat}{\mathbin{\|}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\reportbox}[1]{%
+  \begingroup\setlength{\fboxsep}{9pt}%
+  \noindent\colorbox{wash}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{#1}}%
+  \endgroup
+}
+
+\begin{document}
+
+\begin{titlepage}
+\thispagestyle{empty}
+\noindent{\large\sffamily\bfseries\color{accent} KOTIA CASH \enspace / \enspace TECHNICAL REPORT}\par
+\vspace{0.7em}
+{\color{accent}\noindent\rule{\textwidth}{1pt}}\par
+\vspace{28mm}
+{\color{ink}\fontsize{33}{38}\selectfont\bfseries
+  Post-Quantum Transaction\\
+  Authorization in Kotia Cash\par}
+\vspace{8mm}
+{\Large\color{muted} Design rationale, ML-DSA-44 signatures,\\
+  and consensus compatibility in qKotia 2.0.27\par}
+\vspace{18mm}
+\reportbox{\textbf{Scope.} Q addresses add post-quantum authorization for
+individual transaction outputs on the existing Kotia ledger. This report
+examines the rule that enforces that authorization, why the legacy payment
+path was retained, and what the evidence establishes about compatibility.}
+\vfill
+\noindent\begin{tabular}{@{}ll@{}}
+  \textbf{Date} & 27 December 2026 \\
+  \textbf{Source revision} & \href{\repo/commit/\revision}{\code{\revision}} \\
+  \textbf{Primary standard} & NIST FIPS 204, Module-Lattice-Based Digital Signature Standard
+\end{tabular}
+\end{titlepage}
+
+\pagenumbering{roman}
+\phantomsection
+\addcontentsline{toc}{section}{Abstract}
+\section*{Abstract}
+Kotia Cash introduces Q addresses to let holders move individual unspent
+transaction outputs (UTXOs) from classical secp256k1 ECDSA authorization to
+ML-DSA-44 without creating a new ledger or invalidating ordinary legacy
+payment scripts. A Q output commits to the 20-byte hash of an ML-DSA-44
+public key. The spender discloses the 1,312-byte public key and the
+2,420-byte signature in eight bounded script pushes. An upgraded node
+reassembles them, checks the public-key commitment and verifies a signature
+over the existing Kotia transaction digest with \code{SIGHASH\_ALL}.
+
+The implementation reuses an opcode formerly treated as a no-op. The
+reviewed candidate activates the new semantics from genesis in its local
+consensus rules. A node can therefore recognize existing chain history while
+still disagreeing with older nodes about Q spends. The security claim is
+limited to Q-output spending under the upgraded rules: it does not extend
+automatically to classical UTXOs, staking signatures or wallet custody.
+This report distinguishes standardized cryptographic behavior, implementation
+properties, and project-reported validation evidence.
+
+\medskip\noindent\textbf{Keywords:} Kotia Cash, ML-DSA-44, post-quantum signatures,
+UTXO authorization, consensus, backward compatibility.
+
+\tableofcontents
+
+\clearpage
+\pagenumbering{arabic}
+\section{Why Kotia adopted Q addresses}
+
+\subsection*{The problem: long-lived spending authority}
+In Kotia, the spending condition is attached to each UTXO. A digital
+signature lets a validating node check that a particular spend was
+authorized by the holder of the relevant private key. Conventional Kotia
+payments use secp256k1 ECDSA. The long-term threat model includes sufficiently
+capable quantum computers because Shor's algorithm applies to the elliptic
+curve discrete logarithm problem on which ECDSA depends \cite{nistir}.
+That matters to a public ledger: transactions and any public keys disclosed
+in them can remain available long after a payment, and some outputs can
+remain unspent for years. A key-hash address postpones routine on-chain
+disclosure of the public key until spending; it does not change the
+underlying signature primitive. The migration objective is to offer a new
+spending condition before classical signing becomes unsuitable for funds
+held over that horizon.
+
+\subsection*{Why ML-DSA-44 and why an additional address type}
+The original qKotia documentation explicitly presents the feature as
+opt-in on the existing Kotia PoW/PoS chain \cite{initial}. The revision
+reviewed here implements it with FIPS 204 ML-DSA-44, a standardized
+module-lattice signature parameter set, through OpenSSL's EVP interface
+\cite{fips,evpsig,evpkey,source}. The design rationale supported by those
+choices is summarized below. The project sources do not provide a comparative
+selection benchmark or a record of a formal algorithm-selection vote.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}p{0.27\linewidth}Y@{}}
+\toprule
+\textbf{Decision} & \textbf{Engineering rationale} \\
+\midrule
+ML-DSA-44 & The smallest of the three FIPS 204 parameter sets by public-key
+and signature size. It offers a standardized format and limits the byte
+cost of using regular transaction inputs; Section~\ref{sec:primitive}
+shows the exact sizes. \\
+\addlinespace
+OpenSSL EVP & Uses a maintained provider for key expansion, signing and
+verification; Kotia specifies transaction binding and script rules rather
+than maintaining its own lattice arithmetic. Provider compatibility
+becomes a node dependency. \\
+\addlinespace
+Separate Q condition & Existing signatures, keys, addresses and balances
+retain their meaning. A holder can progressively move selected UTXOs on
+the same ledger without exchanging tokens or reissuing ownership records. \\
+\addlinespace
+Compact key hash at receipt & Stores a 20-byte public-key commitment in the
+locking script. The larger public key and signature are carried by the
+spending input, where verification needs them. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection*{Why preserve the existing blockchain}
+Requiring a Q signature for every existing output would leave those outputs
+without a Q key binding. A separate ledger would also require a separate
+balance-transfer mechanism and create a new operational boundary for
+wallets, miners and services. The Q design derives continuity from normal
+Kotia transactions: a classical input authorizes a payment to a new Q
+locking script, and that Q output is subsequently spent under its own
+rule. An upgraded wallet can make the following two payments:
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+\textbf{Payment} & \textbf{Input authorization} & \textbf{New output condition} \\
+\midrule
+Classical $\to$ Q & ECDSA for the classical input & ML-DSA-44 for a later Q spend \\
+Q $\to$ classical & ML-DSA-44 for the Q input & ECDSA for a later classical spend \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The design allows gradual migration and leaves users responsible for
+which outputs they move. A standard Q input requires one ML-DSA-44
+signature. The two payment types use the same Kotia asset and ledger.
+
+\clearpage
+\section{How ML-DSA-44 signatures work}
+\label{sec:primitive}
+
+FIPS 204 specifies three parameter sets \cite[Sec.~4, Tables~1--2]{fips}.
+The suffix gives the dimensions $(k,\ell)$ of the public matrix of
+polynomials. The NIST category is a property of the signature parameter set.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}l c c *{3}{>{\raggedleft\arraybackslash}X}@{}}
+\toprule
+\textbf{Parameter set} & \textbf{$(k,\ell)$} & \textbf{NIST category}
+  & \textbf{Public key (B)} & \textbf{Expanded private key (B)}
+  & \textbf{Signature (B)} \\
+\midrule
+\textbf{ML-DSA-44} & $(4,4)$ & 2 & 1,312 & 2,560 & 2,420 \\
+ML-DSA-65 & $(6,5)$ & 3 & 1,952 & 4,032 & 3,309 \\
+ML-DSA-87 & $(8,7)$ & 5 & 2,592 & 4,896 & 4,627 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Key generation.}
+The arithmetic is over the polynomial ring
+$R_q=\mathbb{Z}_q[X]/(X^{256}+1)$ with $q=8{,}380{,}417$. Starting from a
+32-byte seed $\xi$, the standard derives a public seed $\rho$ and secret
+material. The seed $\rho$ defines the matrix $A$; two short secret vectors
+$s_1,s_2$ define $t=A s_1+s_2$. The standard splits $t$ as
+$t=2^{13}t_1+t_0$. The encoded public key contains $\rho$ and $t_1$.
+Kotia stores the original seed, from which OpenSSL deterministically
+reconstructs the pair \cite[Algorithm~6]{fips}.
+
+\paragraph{Signing.}
+For this application the message $m$ is the 32-byte Kotia transaction
+digest. With an empty context, pure ML-DSA formats it as
+$M'=\texttt{00}\concat\texttt{00}\concat m$, where each \code{00} is one
+zero byte. Write $H(x,n)$ for SHAKE256 with $n$ output bytes. The standard
+forms $\mu=H(H(pk,64)\concat M',64)$, uses a short masking vector $y$, and
+commits to the high bits of $A y$. Hashing that commitment together with
+$\mu$ yields the challenge encoding $\tilde c$, which determines a sparse
+polynomial $c$. The response is $z=y+c s_1$. The signer resamples if the
+standard's coefficient or hint bounds fail; otherwise it encodes
+$(\tilde c,z,h)$, where $h$ is the rounding hint. The provider's default
+hedged signing uses fresh per-message randomness. Deterministic key expansion
+from $\xi$ therefore does not imply deterministic signature bytes
+\cite[Algorithms~2 and~7]{fips}\cite{evpsig}.
+
+\paragraph{Verification and correctness.}
+The verifier decodes the input and reconstructs the commitment from
+$Az-c\,2^{13}t_1$ using the hint $h$. The identity
+\[
+    Az-c\,2^{13}t_1=Ay-cs_2+ct_0
+\]
+follows by substituting $z=y+cs_1$ and the key-generation relation.
+The standard's rounding and hint rules recover the high bits used to form
+the challenge for a valid signature. The verifier checks the response bound
+and hint encoding and matches the recomputed challenge hash against
+$\tilde c$. It needs only the public key, the message and the signature;
+verification is deterministic \cite[Algorithms~3 and~8]{fips}.
+
+\noindent The raw ML-DSA-44 signature is $32+2{,}304+84=2{,}420$ bytes:
+challenge encoding, response encoding and hint encoding, respectively.
+Splitting that byte string for Kotia Script does not alter its cryptographic
+format.
+
+\clearpage
+\section{How a Q payment is represented}
+\label{sec:wire}
+
+\subsection*{Receiving: address and locking script}
+When asked to generate a Q address (for example, via \code{getnewpqaddress}),
+the wallet creates a 32-byte seed with \code{GetStrongRandBytes},
+derives a fixed-width public key $pk$, and identifies it by
+\[
+    C=\hashone(pk)=\operatorname{RIPEMD160}(\operatorname{SHA256}(pk)).
+\]
+The address is $\operatorname{Base58Check}(\texttt{3a}\concat C)$; hex
+\code{3a} is version byte 58 in mainnet, testnet and regtest. The leading
+\code{Q} is an outcome of Base58Check encoding, and Q destinations use it
+even if the wallet is configured for CashAddr. Because the Q version is
+shared across those networks, the address text alone cannot distinguish
+them. The Base58Check checksum helps detect transcription mistakes; it
+is not an authorization check \cite{source}.
+
+The address is a wallet representation. The funding transaction writes
+the following 22-byte \code{scriptPubKey}, recognized as
+\code{TX\_PQKEYHASH}:
+\begin{center}
+\code{OP\_DATA\_20 <20-byte C> OP\_NOP4}
+\qquad
+hex: \code{14 <20-byte C> b3}.
+\end{center}
+The funding output contains neither the public key nor a Q signature.
+The spender of the \emph{funding inputs} uses the signatures required by
+those inputs' own previous outputs.
+
+\subsection*{Spending: order and encoding}
+When the Q output is spent, the usual transaction input references it by
+transaction ID and output index. The wallet pushes the following byte
+fragments in order, each with \code{OP\_PUSHDATA2} and a two-byte
+little-endian length. All pushes stay within the unchanged 520-byte
+script-element limit.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}lY r@{}}
+\toprule
+\textbf{Pushes} & \textbf{Contents and lengths, in order} & \textbf{Payload bytes} \\
+\midrule
+1--3 & Raw public key: $520,\ 520,\ 272$ & 1,312 \\
+4--8 & Raw signature: $520,\ 520,\ 520,\ 520,\ 340$ & 2,420 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection*{Executing the Q locking condition}
+\begin{enumerate}
+  \item Evaluation of the eight pushes leaves eight elements on the stack.
+        Executing the output's 20-byte push puts $C$ at the top.
+  \item With \code{SCRIPT\_VERIFY\_CHECKPQ} enabled, \code{OP\_NOP4}
+        requires exactly nine elements and checks the commitment and
+        fragment lengths. A malformed stack fails script execution.
+  \item The interpreter concatenates each fragment group in its original
+        order, checks the key and signature sizes, and matches
+        $\hashone(pk)$ against $C$.
+  \item If that matches, the interpreter calls \code{CheckPQSig} with
+        the key, the signature and the script context. It pushes the
+        verification result. For this direct Q template a false result
+        fails the spend; ordinary UTXO and transaction checks still apply.
+\end{enumerate}
+
+These stages are implemented by the destination solver and builder, the
+wallet's signature creator and the script interpreter \cite{script,source}.
+The bytes of the existing transaction envelope do not gain a new field.
+
+\clearpage
+\section{What the signature commits to}
+\label{sec:digest}
+
+For a spending transaction $T$ and input index $i$, let $S_i$ denote the
+active script context. For the standard direct Q output, $S_i$ is the entire
+22-byte locking script. Both the signing and checking paths fix the hash
+type to \code{SIGHASH\_ALL} ($1$):
+\[
+    m_i=\hashtwo\bigl(F(T,i,S_i)\concat\operatorname{LE32}(1)\bigr).
+\]
+Here $\hashtwo(x)=\operatorname{SHA256}(\operatorname{SHA256}(x))$ and
+$F$ is the existing Kotia signature serialization, in the following
+order \cite{script}:
+\begin{enumerate}
+  \item Transaction version and Kotia transaction timestamp
+        (\code{nTime}).
+  \item CompactSize input count and every input in order. Serialize each
+        outpoint, a script field and its sequence number. The script
+        field contains $S_i$ at index $i$ and is empty at every other index.
+  \item CompactSize output count and every output in order, including
+        its amount and locking script.
+  \item Transaction lock time. Append the serialized hash type after
+        this field, as shown in the digest formula.
+\end{enumerate}
+
+The serializer omits \code{OP\_CODESEPARATOR} opcodes from its script
+field; execution supplies the script range from the most recent executed
+separator (or the start) through the end of the script. The direct Q
+template contains no separator. The spent output's amount is passed
+to the helper API but is \emph{not} serialized independently by this
+legacy digest. Its outpoint instead refers to a specific previous
+transaction and output. The actual unlocking scripts are not part
+of this signing preimage. Q signatures carry no appended hash-type
+byte and do not select the alternative modes used by legacy signers.
+
+\subsection*{What OpenSSL receives}
+\code{CPQKey::Sign} sends the 32 binary bytes of $m_i$ directly to
+\code{EVP\_DigestSign}. The verifier imports the 1,312-byte public key
+and sends those same 32 bytes and the 2,420-byte raw signature to
+\code{EVP\_DigestVerify}. Both initializers pass a null digest argument
+and do not set a context string. This is pure ML-DSA-44 on an
+application-level transaction digest; it is distinct from the
+\emph{HashML-DSA} interface defined by FIPS 204 and does not sign a hex
+rendering of the digest \cite{evpsig,source}.
+
+\subsection*{Size and fee effects}
+Each of the eight pushes adds three bytes to the payload, so the
+wallet-generated input sizes are:
+\[
+\begin{aligned}
+ \text{unlocking script}  &: 1{,}312+2{,}420+8(3)=3{,}756\ \text{bytes},\\
+ \text{serialized input} &: 36+3+3{,}756+4=3{,}799\ \text{bytes}.
+\end{aligned}
+\]
+The second line counts the outpoint, CompactSize script length, script
+and sequence. It excludes transaction-level fields and outputs. A Q input
+is about 26 times the 148-byte classical input used in the inherited
+dust estimate. Fee estimates and relay dust policy reflect the larger
+spend. Relay policy checks the exact Q stack shape and accepts its
+larger push-only script under a 4,000-byte general ceiling; the
+1,650-byte input policy still applies on the ordinary non-Q path
+\cite{policy}.
+
+\clearpage
+\section{What blockchain compatibility means}
+\label{sec:compat}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}p{0.25\linewidth}YY@{}}
+\toprule
+\textbf{Layer} & \textbf{Preserved} & \textbf{Q-specific change} \\
+\midrule
+Ledger and format & Same genesis anchor, asset, UTXO model and
+transaction envelope. & New locking-script pattern and larger inputs
+within the existing transaction serialization. \\
+\addlinespace
+Wallets and payments & Existing ECDSA outputs and the classical path
+remain usable with the candidate. & Upgraded wallets can create and
+decode Q addresses and sign Q spends. Existing coins migrate by
+ordinary on-chain payments. \\
+\addlinespace
+Consensus & Existing PoW/PoS architecture and ordinary classical
+spending paths. & The active flag changes the semantics of an
+executed \code{OP\_NOP4}. Older validators do not apply the same
+Q authorization rule. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection*{From scheduled activation to active from genesis}
+The original implementation staged the feature as a versionbits
+deployment (bit 1) with a future start on mainnet \cite{initial,bip9}.
+The immediate-Q change makes \code{VersionBitsState} return
+\code{THRESHOLD\_ACTIVE} for \code{DEPLOYMENT\_PQ} before it evaluates
+the usual thresholds \cite{activation}. Consequently this candidate's
+rule is active from genesis on mainnet, testnet and regtest, without a
+signaling, lock-in or timeout step. An upgraded wallet can create Q
+addresses immediately; readiness no longer depends on reaching a
+signaling threshold. \code{ConnectBlock} adds
+\code{SCRIPT\_VERIFY\_CHECKPQ} to the block script flags, and the mempool
+also enforces the Q rule. The deployment still appears as \code{pq} in
+\code{getblockchaininfo} and \code{getblocktemplate} for existing tooling;
+those reports describe the local rules, not network-wide adoption.
+
+\subsection*{Why older nodes cannot validate Q payments safely}
+With the flag absent, consensus interprets \code{OP\_NOP4} as a no-op.
+A separate policy flag can discourage execution of upgradeable NOPs.
+With the Q flag present, the interpreter applies the stack, key-hash
+and signature checks. An unupgraded node can parse the same transaction
+and still accept spends that a Q-enforcing node rejects. Keeping the
+old wire format thus allows historical continuity while requiring a
+coordinated validator, miner, staking, pool and service upgrade before
+relying on Q authorization across the network \cite{script,activation}.
+
+\subsection*{Historical replay and resource enforcement}
+The opcode change applies wherever \code{OP\_NOP4} is executed under
+the flag, not just in the recognized Q template. A compatibility claim
+therefore needs historical validation, including earlier non-Q scripts.
+The candidate also charges 100 signature operations per input that
+spends a directly recognized Q output. That is a protocol accounting
+weight within the inherited 20,000-sigop block limit and the
+4,000-sigop relay transaction limit; it is not a measured CPU ratio
+or a count of all possible uses of the opcode. For historical replay,
+the existing checkpoint shortcut can skip script checks on ancestors
+of an accepted checkpoint. Full script re-execution and a normal
+reindex are different forms of evidence \cite{activation,policy}.
+
+\clearpage
+\section{Security properties and boundaries}
+\label{sec:security}
+
+\subsection*{The guarantee is per output}
+Under the upgraded rules, a direct Q spend must supply a public key that
+matches the stored commitment and a valid ML-DSA-44 signature for the
+validator's reconstruction of the transaction digest. Once the script
+structure has passed validation, these two authorization checks are:
+\[
+   \bigl[\hashone(pk)=C\bigr]\ \land\
+   \bigl[\operatorname{Verify}_{\text{ML-DSA-44}}(pk,m_i,\sigma)
+       =\mathrm{true}\bigr].
+\]
+The commitment links the presented key to the funded output; the signature
+links that key to the specific spend. NIST Category 2 describes
+the ML-DSA-44 primitive; it does not assign that category to Kotia's
+20-byte commitment, transaction digest, wallet or consensus. The payment
+system also depends on those components, on correct agreement among
+validators, and on the wallet's control of the private seed
+\cite{fips,script,source}.
+
+\subsection*{Provider trust, consistent validation and custody}
+OpenSSL~3.5 or later with a working ML-DSA-44 provider is required.
+Startup probes the random generator and performs key generation, signing
+and positive and negative signature checks with public test data. Failure
+stops startup; there is no classical fallback for Q outputs. The check
+exercises the configured provider locally. Agreement on valid and invalid
+encodings across supported builds is an additional consensus requirement
+\cite{evpsig,source}.
+
+Each Q address uses an independent random seed. The wallet checks that
+the public key regenerated from the seed is the expected one when adding
+or recovering the key. An unencrypted wallet stores a \code{pqkey}
+record; an encrypted wallet stores a \code{pqcKey} record using the
+wallet's existing encryption path. A locked encrypted wallet does not
+release the seed for signing or generate a new Q key. A BIP39 phrase or
+classical HD master key does not recover Q seeds. \code{dumpprivkey}
+does not export them, and \code{dumpwallet} refuses to silently omit
+them. The recovery artifact is a full, current \code{wallet.dat} backup
+made with \code{backupwallet}, together with the passphrase for an
+encrypted wallet \cite{wallet}.
+
+\subsection*{Where Q protection starts and ends}
+\begin{itemize}
+  \item \textbf{Classical to Q.} A classical input remains authorized by
+        ECDSA. Once the payment creates a confirmed Q output, the Q
+        authorization rule applies to later spends of that output.
+  \item \textbf{Q to classical.} The spent Q input requires ML-DSA-44,
+        while a new classical output is only protected by its own
+        classical script. Ordinary wallet change uses a classical
+        keypool address unless an explicit change destination is supplied.
+  \item \textbf{Staking, multisig and privacy.} The wallet selects
+        classical P2PK/P2PKH outputs for staking, and PoS block
+        signatures continue to use classical public keys. The wallet's
+        standard P2SH multisig is classical, and its CoinJoin selection
+        excludes Q inputs. A Q spend discloses the public key and
+        signature; it does not hide the transaction graph \cite{wallet,activation,release}.
+\end{itemize}
+
+\clearpage
+\section{Validation evidence and conclusion}
+\label{sec:evidence}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{@{}p{0.24\linewidth}YY@{}}
+\toprule
+\textbf{Evidence} & \textbf{Observed or reported result} & \textbf{Scope} \\
+\midrule
+Local Q regression tests &
+Ten targeted tests passed (96 assertions) using the workspace Linux
+build. They cover provider sanity, signature verification and rejection,
+Q script/API enforcement, immediate activation, and plaintext and
+encrypted wallet database round trips \cite{tests}. &
+Targeted tests of the installed test binary; not an independent
+security audit or a cross-provider comparison. \\
+\addlinespace
+Two-node regtest &
+The local check confirmed a classical-to-Q payment and created a wallet
+backup. The first run reached its time limit; resuming from that chain
+state, the restored wallet signed a Q-to-classical spend that both
+nodes relayed and confirmed. Its unlocking script was 3,756 bytes. &
+Local verification in two stages. The release notes separately report
+a passing run of the full functional test \cite{release,tests}. \\
+\addlinespace
+Historical and live mainnet &
+The release notes report a reindex matching the snapshot tip at height
+1,338,280 and synchronization through height 1,566,255 without
+consensus errors \cite{release}. &
+Evidence of continuity for the reported history and settings; does not
+establish checkpoint-disabled replay, full network adoption, or a
+live Q payment. \\
+\addlinespace
+Platform builds &
+The project reports successful Linux core and Qt5/Qt6 suites, and
+compiled Windows x86-64 and macOS arm64/x86-64 binaries \cite{release}. &
+The Windows and macOS binaries were not runtime-tested on those
+systems according to the release notes. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection*{What further evidence would establish}
+A checkpoint-disabled replay would directly test historical script
+execution under the current rules. Shared conformance vectors exercised
+on all supported provider builds would strengthen evidence that they
+accept and reject the same encodings and compute the same transaction
+digests. Tests answer questions about implementation behavior under
+specific conditions; an independent review and coordinated deployment
+address different questions about consensus safety and network adoption.
+
+\subsection*{Conclusion}
+Kotia adopted a standardized, compact-by-ML-DSA-standards primitive
+and integrated it where it changes spending authority: an individual
+output. The design retains the ledger and classical payments, while
+giving upgraded users a way to move selected KOT to ML-DSA-44
+authorization. Its trade-offs are larger spending inputs and stronger
+requirements on validator software, provider behavior and wallet
+recovery. The central compatibility result is that keeping the chain
+and keeping the old validation rules are two different claims: the
+candidate preserves chain continuity while deliberately requiring new
+rules for Q spends.
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{section}{References}
+\begin{thebibliography}{99}
+\small
+\raggedright
+\setlength{\itemsep}{5pt}
+
+\bibitem{nistir}
+L. Chen et al. \emph{Report on Post-Quantum Cryptography}.
+NIST IR 8105, April 2016.
+\href{https://doi.org/10.6028/NIST.IR.8105}{doi:10.6028/NIST.IR.8105}.
+
+\bibitem{initial}
+Kotia Cash developers. \emph{Initial qKotia 2.027 release with ML-DSA-44
+Q addresses}. Repository README at revision \code{590534f}, 2026.
+\href{\repo/blob/590534f9767ecbe358465dfd6a4056ec13cf494d/README.md}{Original design documentation}.
+
+\bibitem{fips}
+National Institute of Standards and Technology. \emph{Module-Lattice-Based
+Digital Signature Standard}. FIPS 204, August 2024.
+\href{https://doi.org/10.6028/NIST.FIPS.204}{doi:10.6028/NIST.FIPS.204}.
+
+\bibitem{evpsig}
+OpenSSL Project. \emph{EVP\_SIGNATURE-ML-DSA(7)}. OpenSSL 3.5 documentation.
+\href{https://docs.openssl.org/3.5/man7/EVP_SIGNATURE-ML-DSA/}{Signature modes, context and randomness}.
+
+\bibitem{evpkey}
+OpenSSL Project. \emph{EVP\_PKEY-ML-DSA(7)}. OpenSSL 3.5 documentation.
+\href{https://docs.openssl.org/3.5/man7/EVP_PKEY-ML-DSA/}{Key management and seed format}.
+
+\bibitem{source}
+Kotia Cash developers. \emph{qKotia 2.0.27 source at revision
+\code{8179498}}. Key and provider integration:
+\src{src/pqkey.cpp}{26}, \src{src/pqverify.cpp}{16},
+\src{src/init.cpp}{667}. Address type and encoding:
+\src{src/dstencode.cpp}{11}, \src{src/base58.cpp}{233},
+\src{src/chainparams.cpp}{166}.
+
+\bibitem{script}
+Kotia Cash developers. \emph{Q script, signature creation and digest}.
+Source at the reviewed revision:
+\src{src/script/standard.cpp}{70}, \src{src/script/sign.cpp}{36},
+\src{src/script/interpreter.cpp}{434}.
+See also \href{\repo/blob/\revision/src/script/interpreter.cpp\#L1116}{transaction signature serialization}
+and \href{\repo/blob/\revision/src/script/interpreter.cpp\#L1293}{Q signature checking}.
+
+\bibitem{bip9}
+P. Wuille, P. Todd, G. Maxwell and R. Russell.
+\emph{Version bits with timeout and delay}. BIP 9, 2015.
+\href{https://bips.dev/9/}{Bitcoin Improvement Proposal 9}.
+
+\bibitem{activation}
+Kotia Cash developers. \emph{Immediate Q activation and block checks}.
+\href{\repo/commit/7aa3318a9bda4b62c476d520d1166e208879cf82}{Immediate-Q commit},
+\src{src/versionbits.cpp}{141}, \src{src/main.cpp}{2494}, and
+\href{\repo/blob/\revision/src/main.cpp\#L3525}{PoS block signature validation}.
+
+\bibitem{policy}
+Kotia Cash developers. \emph{Relay, dust and signature-operation limits}.
+\src{src/policy/policy.cpp}{65}, \src{src/policy/policy.h}{21},
+\src{src/primitives/transaction.h}{178}, \src{src/main.cpp}{1152},
+\src{src/consensus/consensus.h}{10}.
+
+\bibitem{wallet}
+Kotia Cash developers. \emph{Q wallet custody and legacy wallet paths}.
+\src{src/wallet/walletdb.cpp}{125}, \src{src/wallet/crypter.cpp}{252},
+\src{src/wallet/rpcdump.cpp}{580}, \src{src/wallet/wallet.cpp}{660}, and
+\href{\repo/blob/\revision/src/wallet/wallet.cpp\#L2851}{change-output construction}.
+
+\bibitem{tests}
+Kotia Cash developers. \emph{Q regression tests}.
+\src{src/test/pqkey_tests.cpp}{45}, \src{src/test/versionbits_tests.cpp}{257},
+\src{src/wallet/test/walletdb_tests.cpp}{168}, \src{qa/rpc-tests/pq-payments.py}{22}.
+
+\bibitem{release}
+Kotia Cash developers. \emph{qKotia 2.0.27---Features and Fixes}.
+26 December 2026.
+\src{doc/release-notes-2026-12-26.md}{115}.
+\end{thebibliography}
+
+\end{document}
