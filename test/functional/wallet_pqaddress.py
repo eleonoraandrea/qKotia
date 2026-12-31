@@ -251,13 +251,19 @@ class WalletPQAddressTest(BitcoinTestFramework):
         def set_parts(tx, parts):
             tx.vin[0].scriptSig = CScript(parts)
 
+        def change_receiver(tx):
+            output = tx.vout[0]
+            script = bytearray(output.scriptPubKey)
+            script[-3] ^= 1
+            output.scriptPubKey = bytes(script)
+
         best_block = self.node.getbestblockhash()
         for name, change in {
             "public key": lambda tx: flip_bit(tx, 1),
             "signature": lambda tx: flip_bit(tx, 5),
             "signature of another key": lambda tx: setattr(tx.vin[0], "scriptSig", foreign),
             "amount": lambda tx: setattr(tx.vout[0], "nValue", tx.vout[0].nValue - 1),
-            "receiver": lambda tx: setattr(tx.vout[0], "scriptPubKey", tx.vout[0].scriptPubKey[:-3] + b"\x00" + tx.vout[0].scriptPubKey[-2:]),
+            "receiver": change_receiver,
             "time": lambda tx: setattr(tx, "nTime", tx.nTime + 1),
             "locktime": lambda tx: setattr(tx, "nLockTime", 1),
             "version": lambda tx: setattr(tx, "version", 3 - tx.version),
