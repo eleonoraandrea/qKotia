@@ -175,7 +175,9 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
     labelProxyIcon = new GUIUtil::ClickableLabel(platformStyle);
     connectionsControl = new GUIUtil::ClickableLabel(platformStyle);
     labelBlocksIcon = new GUIUtil::ClickableLabel(platformStyle);
-    labelStakingIcon = new QLabel();
+    labelStakingIcon = new GUIUtil::ThemedLabel(platformStyle, frameBlocks);
+    labelStakingIcon->hide();
+    labelBlocksIcon->setObjectName(QStringLiteral("syncStatusIcon"));
     if(enableWallet)
     {
         frameBlocksLayout->addStretch();
@@ -195,25 +197,25 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
     frameBlocksLayout->addStretch();
 	
 #ifdef ENABLE_WALLET
-    if (node::CanStake())
+    if (enableWallet && node::CanStake())
     {
         // blackcoin: Fix variable shadowing for timerStakingIcon
         timerStakingIcon = new QTimer(labelStakingIcon);
         connect(timerStakingIcon, SIGNAL(timeout()), this, SLOT(updateStakingIcon()));
         timerStakingIcon->start(1000);
 
-        updateStakingIcon();
-    }
-    else
-    {
-        labelStakingIcon->setVisible(false);
+        labelStakingIcon->setThemedPixmap(QStringLiteral(":/icons/staking_off"), STATUSBAR_ICONSIZE, STATUSBAR_ICONSIZE);
+        labelStakingIcon->show();
     }
 #endif // ENABLE_WALLET
 
     // Progress bar and label for blocks download
     progressBarLabel = new QLabel();
+    progressBarLabel->setObjectName(QStringLiteral("syncProgressLabel"));
     progressBarLabel->setVisible(false);
     progressBar = new GUIUtil::ProgressBar();
+    progressBar->setObjectName(QStringLiteral("syncProgressBar"));
+    progressBar->setRange(0, 1000000000);
     progressBar->setAlignment(Qt::AlignCenter);
     progressBar->setVisible(false);
 
@@ -1145,13 +1147,15 @@ void BitcoinGUI::setNetworkActive(bool network_active)
         [this, new_state = !network_active] { m_node.setNetworkActive(new_state); });
 }
 
-void BitcoinGUI::updateHeadersSyncProgressLabel()
+QString BitcoinGUI::headersSyncProgressLabel() const
 {
     int64_t headersTipTime = clientModel->getHeaderTipTime();
     int headersTipHeight = clientModel->getHeaderTipHeight();
     int estHeadersLeft = (GetTime() - headersTipTime) / Params().GetConsensus().nTargetSpacing;
-    if (estHeadersLeft > HEADER_HEIGHT_DELTA_SYNC)
-        progressBarLabel->setText(tr("Syncing Headers (%1%)…").arg(QString::number(100.0 / (headersTipHeight+estHeadersLeft)*headersTipHeight, 'f', 1)));
+    if (estHeadersLeft > HEADER_HEIGHT_DELTA_SYNC) {
+        return tr("Syncing Headers (%1%)…").arg(QString::number(100.0 / (headersTipHeight+estHeadersLeft)*headersTipHeight, 'f', 1));
+    }
+    return {};
 }
 
 void BitcoinGUI::updateHeadersPresyncProgressLabel(int64_t height, const QDateTime& blockDate)
@@ -1195,35 +1199,30 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
     if (!clientModel)
         return;
 
-    // Prevent orphan statusbar messages (e.g. hover Quit in main menu, wait until chain-sync starts -> garbled text)
-    statusBar()->clearMessage();
-
     // Acquire current block source
     BlockSource blockSource{clientModel->getBlockSource()};
+    QString progress_text;
     switch (blockSource) {
         case BlockSource::NETWORK:
             if (synctype == SyncType::HEADER_PRESYNC) {
                 updateHeadersPresyncProgressLabel(count, blockDate);
                 return;
-            } else if (synctype == SyncType::HEADER_SYNC) {
-                updateHeadersSyncProgressLabel();
+            }
+            progress_text = headersSyncProgressLabel();
+            if (synctype == SyncType::HEADER_SYNC) {
+                if (!progress_text.isEmpty()) progressBarLabel->setText(progress_text);
                 return;
             }
-            progressBarLabel->setText(tr("Synchronizing with network…"));
-            updateHeadersSyncProgressLabel();
+            if (progress_text.isEmpty()) progress_text = tr("Synchronizing with network…");
             break;
         case BlockSource::DISK:
-            if (synctype != SyncType::BLOCK_SYNC) {
-                progressBarLabel->setText(tr("Indexing blocks on disk…"));
-            } else {
-                progressBarLabel->setText(tr("Processing blocks on disk…"));
-            }
+            progress_text = synctype != SyncType::BLOCK_SYNC ? tr("Indexing blocks on disk…") : tr("Processing blocks on disk…");
             break;
         case BlockSource::NONE:
             if (synctype != SyncType::BLOCK_SYNC) {
                 return;
             }
-            progressBarLabel->setText(tr("Connecting to peers…"));
+            progress_text = tr("Connecting to peers…");
             break;
     }
 
@@ -1250,18 +1249,21 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
         progressBarLabel->setVisible(false);
         progressBar->setVisible(false);
     }
-    else
-    {
+    else {
         QString timeBehindText = GUIUtil::formatNiceTimeOffset(secs);
+        const bool sync_started = progressBar->isHidden();
+        if (sync_started) {
+            // A menu status tip can be active when synchronization starts.
+            statusBar()->clearMessage();
+        }
 
-        progressBarLabel->setVisible(true);
-        progressBar->setFormat(tr("%1 behind").arg(timeBehindText));
-        progressBar->setMaximum(1000000000);
-        progressBar->setValue(nVerificationProgress * 1000000000.0 + 0.5);
-        progressBar->setVisible(true);
+        progressBarLabel->setText(progress_text);
+        const QString format = tr("%1 behind").arg(timeBehindText);
+        if (progressBar->format() != format) progressBar->setFormat(format);
+        progressBar->setValue(nVerificationProgress * progressBar->maximum() + 0.5);
 
         tooltip = tr("Catching up…") + QString("<br>") + tooltip;
-        if(count != prevBlocks)
+        if (sync_started || count != prevBlocks)
         {
             labelBlocksIcon->setThemedPixmap(
                 QString(":/animation/spinner-%1").arg(spinnerFrame, 3, 10, QChar('0')),
@@ -1269,6 +1271,8 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
             spinnerFrame = (spinnerFrame + 1) % SPINNER_FRAMES;
         }
         prevBlocks = count;
+        progressBarLabel->show();
+        progressBar->show();
 
 #ifdef ENABLE_WALLET
         if(walletFrame)
@@ -1624,7 +1628,7 @@ void BitcoinGUI::updateStakingIcon()
     WalletView * const walletView = walletFrame ? walletFrame->currentWalletView() : 0;
     if (!walletView) {
         // Not staking because wallet is closed
-        labelStakingIcon->setPixmap(platformStyle->SingleColorIcon(":/icons/staking_off").pixmap(STATUSBAR_ICONSIZE, STATUSBAR_ICONSIZE));
+        labelStakingIcon->setThemedPixmap(QStringLiteral(":/icons/staking_off"), STATUSBAR_ICONSIZE, STATUSBAR_ICONSIZE);
         labelStakingIcon->setToolTip(tr("Not staking"));
         return;
     }
@@ -1658,12 +1662,12 @@ void BitcoinGUI::updateStakingIcon()
         nWeight /= COIN;
         nNetworkWeight /= COIN;
 
-        labelStakingIcon->setPixmap(platformStyle->SingleColorIcon(":/icons/staking_on").pixmap(STATUSBAR_ICONSIZE,STATUSBAR_ICONSIZE));
+        labelStakingIcon->setThemedPixmap(QStringLiteral(":/icons/staking_on"), STATUSBAR_ICONSIZE, STATUSBAR_ICONSIZE);
         labelStakingIcon->setToolTip(tr("Staking.<br>Your weight is %1<br>Network weight is %2<br>Expected time to earn reward is %3").arg(nWeight).arg(nNetworkWeight).arg(text));
     }
     else
     {
-        labelStakingIcon->setPixmap(platformStyle->SingleColorIcon(":/icons/staking_off").pixmap(STATUSBAR_ICONSIZE,STATUSBAR_ICONSIZE));
+        labelStakingIcon->setThemedPixmap(QStringLiteral(":/icons/staking_off"), STATUSBAR_ICONSIZE, STATUSBAR_ICONSIZE);
         if (walletModel->wallet().getEnabledStaking()) {
             if (m_node.getNodeCount(ConnectionDirection::Both) == 0)
                 labelStakingIcon->setToolTip(tr("Not staking because wallet is offline"));

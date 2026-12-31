@@ -383,6 +383,7 @@ BitcoinApplication::BitcoinApplication()
         QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
         QStatusBar { background: #050e19; color: #91acc4; border-top: 1px solid #172e42; }
         QStatusBar QLabel { color: #91acc4; }
+        QStatusBar QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #176962, stop:1 #294d86); }
         QToolTip { background-color: #0d2032; color: #eff7ff; border: 1px solid #345873; padding: 5px; }
         QCheckBox, QRadioButton { color: #dfeefb; spacing: 8px; }
         QCheckBox::indicator, QAbstractItemView::indicator {

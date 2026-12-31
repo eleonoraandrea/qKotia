@@ -850,6 +850,7 @@ ThemedLabel::ThemedLabel(const PlatformStyle* platform_style, QWidget* parent)
 
 void ThemedLabel::setThemedPixmap(const QString& image_filename, int width, int height)
 {
+    if (m_image_filename == image_filename && m_pixmap_width == width && m_pixmap_height == height) return;
     m_image_filename = image_filename;
     m_pixmap_width = width;
     m_pixmap_height = height;

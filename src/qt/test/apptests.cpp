@@ -9,13 +9,17 @@
 #include <logging.h>
 #include <qt/bitcoin.h>
 #include <qt/bitcoingui.h>
+#include <qt/clientmodel.h>
 #include <qt/networkstyle.h>
 #include <qt/rpcconsole.h>
 #include <test/util/setup_common.h>
 #include <validation.h>
 
 #include <QAction>
+#include <QDateTime>
+#include <QLabel>
 #include <QLineEdit>
+#include <QProgressBar>
 #include <QRegularExpression>
 #include <QScopedPointer>
 #include <QSignalSpy>
@@ -32,6 +36,41 @@ QString FindInConsole(const QString& output, const QString& pattern)
 {
     const QRegularExpression re(pattern);
     return re.match(output).captured(1);
+}
+
+void TestSyncStatus(BitcoinGUI* window)
+{
+    const auto* icon = window->findChild<QLabel*>(QStringLiteral("syncStatusIcon"));
+    const auto* label = window->findChild<QLabel*>(QStringLiteral("syncProgressLabel"));
+    const auto* progress = window->findChild<QProgressBar*>(QStringLiteral("syncProgressBar"));
+    QVERIFY(icon && label && progress);
+
+    const auto now = QDateTime::currentDateTime();
+    const auto old_tip = now.addDays(-30);
+    const auto update_tip = [window](int height, const QDateTime& time, double verification_progress) {
+        window->setNumBlocks(height, time, verification_progress, SyncType::BLOCK_SYNC, SynchronizationState::INIT_DOWNLOAD);
+    };
+
+    update_tip(0, old_tip, 0.0);
+    QVERIFY(!icon->pixmap().isNull());
+    QVERIFY(!label->isHidden() && !progress->isHidden());
+    const auto first_frame = icon->pixmap().cacheKey();
+    update_tip(0, old_tip, 0.0);
+    QCOMPARE(icon->pixmap().cacheKey(), first_frame);
+
+    update_tip(1, old_tip, 0.5);
+    QVERIFY(icon->pixmap().cacheKey() != first_frame);
+    QCOMPARE(progress->value(), progress->maximum() / 2);
+
+    update_tip(1, now, 1.0);
+    QVERIFY(label->isHidden() && progress->isHidden());
+    const auto synced_icon = icon->pixmap().cacheKey();
+    update_tip(2, now, 1.0);
+    QCOMPARE(icon->pixmap().cacheKey(), synced_icon);
+
+    update_tip(1, old_tip, 0.5);
+    QVERIFY(icon->pixmap().cacheKey() != synced_icon);
+    QVERIFY(!label->isHidden() && !progress->isHidden());
 }
 
 //! Call getblockchaininfo RPC and check first field of JSON output.
@@ -88,6 +127,7 @@ void AppTests::appTests()
 void AppTests::guiTests(BitcoinGUI* window)
 {
     HandleCallback callback{"guiTests", *this};
+    TestSyncStatus(window);
     connect(window, &BitcoinGUI::consoleShown, this, &AppTests::consoleTests);
     expectCallback("consoleTests");
     QAction* action = window->findChild<QAction*>("openRPCConsoleAction");

@@ -131,7 +131,7 @@ private:
     QLabel* progressBarLabel = nullptr;
     GUIUtil::ClickableProgressBar* progressBar = nullptr;
     QProgressDialog* progressDialog = nullptr;
-    QLabel *labelStakingIcon = nullptr;
+    GUIUtil::ThemedLabel* labelStakingIcon = nullptr;
     QTimer* timerStakingIcon = nullptr;
 
     QMenuBar* appMenuBar = nullptr;
@@ -217,7 +217,7 @@ private:
     /** Update UI with latest network info from model. */
     void updateNetworkState();
 
-    void updateHeadersSyncProgressLabel();
+    QString headersSyncProgressLabel() const;
     void updateHeadersPresyncProgressLabel(int64_t height, const QDateTime& blockDate);
 
     /** Open the OptionsDialog on the specified tab index */
