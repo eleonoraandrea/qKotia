@@ -6,6 +6,7 @@
 #include <qt/forms/ui_signverifymessagedialog.h>
 
 #include <qt/addressbookpage.h>
+#include <qt/addresstablemodel.h>
 #include <qt/guiconstants.h>
 #include <qt/guiutil.h>
 #include <qt/platformstyle.h>
@@ -92,9 +93,11 @@ void SignVerifyMessageDialog::on_addressBookButton_SM_clicked()
 {
     if (model && model->getAddressTableModel())
     {
-        model->refresh(/*pk_hash_only=*/true);
+        // Only legacy P2PKH addresses can sign messages. Use a temporary filtered
+        // model so the shared address book keeps showing all address types (including Q).
+        AddressTableModel filtered(model, /*pk_hash_only=*/true);
         AddressBookPage dlg(platformStyle, AddressBookPage::ForSelection, AddressBookPage::ReceivingTab, this);
-        dlg.setModel(model->getAddressTableModel());
+        dlg.setModel(&filtered);
         if (dlg.exec())
         {
             setAddress_SM(dlg.getReturnValue());

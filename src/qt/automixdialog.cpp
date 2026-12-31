@@ -1,6 +1,7 @@
 // Distributed under the MIT software license, see COPYING.
 #include <qt/automixdialog.h>
 #include <qt/bitcoinamountfield.h>
+#include <qt/bitcoinunits.h>
 #include <qt/walletmodel.h>
 #include <interfaces/wallet.h>
 #include <wallet/automix.h>
@@ -12,9 +13,11 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSpinBox>
 #include <QThread>
 
@@ -31,15 +34,19 @@ void ShowAutoMix(QWidget* parent, WalletModel* model)
     form.addRow(&notice);
     BitcoinAmountField amount;
     form.addRow(tr("Amount including fees"), &amount);
-    QLabel size_hint(tr("Select the amount size used for each transaction (0.001, 0.01, 0.1, 1 or 10 KOT)."));
+    QLabel size_hint(tr("Choose a preset or type the maximum amount per transaction in KOT (at least %1 KOT).")
+                         .arg(QString::fromStdString(FormatMoney(2 * wallet::AutoMix::MIN_OUTPUT))));
     size_hint.setWordWrap(true);
     size_hint.setMinimumWidth(360);
     form.addRow(&size_hint);
     QComboBox cap;
+    cap.setEditable(true);
+    cap.setInsertPolicy(QComboBox::NoInsert);
     for (auto value : wallet::AutoMix::CAPS) cap.addItem(QString::fromStdString(FormatMoney(value)) + " KOT");
     cap.setCurrentIndex(2);
     cap.setMinimumWidth(180);
-    cap.setToolTip(tr("Maximum amount size per transaction"));
+    cap.setToolTip(tr("Maximum amount per transaction. Select a preset or type a custom amount in KOT."));
+    if (cap.lineEdit()) cap.lineEdit()->setPlaceholderText(tr("e.g. 0.25 KOT"));
     form.addRow(tr("Amount size (max per transaction)"), &cap);
     QSpinBox rounds;
     rounds.setRange(1, 100);
@@ -56,12 +63,22 @@ void ShowAutoMix(QWidget* parent, WalletModel* model)
     form.addRow(&buttons);
     if (dialog.exec() != QDialog::Accepted) return;
     const CAmount value = amount.value();
-    const auto limit = wallet::AutoMix::CAPS.at(cap.currentIndex());
-    if (value <= 0 || value > limit * (1000 / rounds.value())) {
+    QString cap_text = cap.currentText().trimmed();
+    cap_text.replace(',', '.');
+    cap_text.remove(QRegularExpression(QStringLiteral("\\s*KOT\\s*$"), QRegularExpression::CaseInsensitiveOption));
+    cap_text = BitcoinUnits::removeSpaces(cap_text);
+    CAmount limit{0};
+    if (!BitcoinUnits::parse(BitcoinUnit::BTC, cap_text, &limit) || limit < 2 * wallet::AutoMix::MIN_OUTPUT) {
+        QMessageBox::warning(parent, tr("AutoMix"), tr("Enter a maximum per transaction of at least %1 KOT.")
+            .arg(QString::fromStdString(FormatMoney(2 * wallet::AutoMix::MIN_OUTPUT))));
+        return;
+    }
+    const CAmount chunks = 1 + (value > 0 ? (value - 1) / limit : 0);
+    if (value <= 0 || chunks > 1000 / rounds.value()) {
         QMessageBox::warning(parent, tr("AutoMix"), tr("Enter a positive amount requiring at most 1000 transactions."));
         return;
     }
-    const auto txs = (1 + (value - 1) / limit) * rounds.value();
+    const auto txs = chunks * rounds.value();
     if (QMessageBox::question(parent, tr("AutoMix"),
         tr("Create up to %1 transactions? Fees are deducted from the amount. Stopping cannot reverse sent transactions.").arg(txs),
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
