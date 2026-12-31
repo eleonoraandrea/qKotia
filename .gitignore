@@ -1,0 +1,19 @@
+.build/
+build*/
+native/
+*.keystore
+
+# Autotools output produced by build-core.sh
+core/autom4te.cache/
+core/aclocal.m4
+core/configure
+core/Makefile.in
+core/doc/man/Makefile.in
+core/src/Makefile.in
+core/src/config/bitcoin-config.h.in
+core/build-aux/
+core/src/secp256k1/autom4te.cache/
+core/src/secp256k1/aclocal.m4
+core/src/secp256k1/configure
+core/src/secp256k1/Makefile.in
+core/src/secp256k1/build-aux/

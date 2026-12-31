@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+# Copyright (c) 2016-2022 The Bitcoin Core developers
+# Distributed under the MIT software license, see the accompanying
+# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+"""Test Wallet encryption"""
+
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+from test_framework.authproxy import JSONRPCException
+from test_framework.bdb import (
+    BTREE_LEAF,
+    PAGE_HEADER_SIZE,
+)
+from test_framework.blocktools import COINBASE_MATURITY
+from test_framework.messages import hash256
+from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import (
+    assert_greater_than,
+    assert_raises_rpc_error,
+    assert_equal,
+    get_rpc_proxy,
+)
+from test_framework.wallet_util import WalletUnlock
+
+
+class WalletEncryptionTest(BitcoinTestFramework):
+    def add_options(self, parser):
+        self.add_wallet_options(parser)
+
+    def set_test_params(self):
+        self.setup_clean_chain = True
+        self.num_nodes = 1
+
+    def skip_test_if_missing_module(self):
+        self.skip_if_no_wallet()
+        if not self.options.descriptors:
+            self.skip_if_no_wallet_tool()
+
+    def test_file_of_legacy_wallet(self):
+        node = self.nodes[0]
+        dump = node.datadir_path / "records.txt"
+
+        def wallet_tool(name, command):
+            subprocess.run([self.options.bitcoinwallet, f"-datadir={node.datadir_path}", f"-chain={self.chain}", f"-wallet={name}",
+                            f"-dumpfile={dump}", command], check=True, capture_output=True)
+
+        def unload(name):
+            node.unloadwallet(name)
+            return node.wallets_path / name / self.wallet_data_filename
+
+        def read_records(name):
+            dump.unlink(missing_ok=True)
+            wallet_tool(name, "dump")
+            return dict(line.split(",") for line in dump.read_text().splitlines()[:-1])
+
+        def count_keys(file):
+            content = file.read_bytes()
+            return sum(key in content for key in keys)
+
+        self.log.info("No private key is left in clear text in the file of a large wallet after encryption")
+        node.createwallet("large")
+        wallet = node.get_wallet_rpc("large")
+        wallet.keypoolrefill(1000)
+        address = wallet.getnewaddress()
+        private_key = wallet.dumpprivkey(address)
+        q_address = wallet.getnewpqaddress()
+        backup = node.datadir_path / "large.bak"
+        wallet.backupwallet(backup)
+        file = unload("large")
+        keys = []
+        for key, value in list(read_records("large").items())[2:]:
+            key, value = bytes.fromhex(key), bytes.fromhex(value)
+            if key.startswith(b"\x03key"):
+                keys.append(value.split(bytes.fromhex("0201010420"), 1)[1][:32])
+            elif key.startswith(b"\x05pqkey"):
+                keys.append(value[1:33])
+        assert_greater_than(len(keys), 2000)
+        assert_equal(count_keys(file), len(keys))
+        # The file is larger than the cache of Berkeley DB. So the new file gets memory that had pages of the old one before.
+        # This fails if Berkeley DB was built without --enable-umrw, see depends/packages/bdb.mk.
+        assert_greater_than(file.stat().st_size, 1024 * 1024)
+        node.loadwallet("large")
+        wallet.encryptwallet("pass")
+        assert_equal(count_keys(unload("large")), 0)
+
+        self.log.info("The file of a legacy wallet that an older version encrypted is rewritten once")
+        records = read_records("large")
+        text = "".join(f"{key},{value}\n" for key, value in {**records, b"\x07version".hex(): struct.pack("<i", 2002700).hex()}.items())
+        dump.write_text(text + f"checksum,{hash256(text.encode()).hex()}\n")
+        wallet_tool("old", "createfromdump")
+        # Put a private key into the unused part of a page
+        file = node.wallets_path / "old" / self.wallet_data_filename
+        content = bytearray(file.read_bytes())
+        page_size = int.from_bytes(content[20:24], sys.byteorder)
+        for page in range(0, len(content), page_size):
+            entries, end, _, page_type = struct.unpack("=HHBB", content[page + 20:page + PAGE_HEADER_SIZE])
+            if page_type == BTREE_LEAF and end - 2 * entries - PAGE_HEADER_SIZE >= 32:
+                content[page + end - 32:page + end] = keys[0]
+                break
+        file.write_bytes(content)
+        assert_equal(count_keys(file), 1)
+        # What an interrupted run left behind must not get into the new file. It is moved, not deleted
+        interrupted = file.with_name(file.name + ".rewrite")
+        interrupted.write_bytes(backup.read_bytes())
+        message = "Rewriting the file of this encrypted wallet once"
+        with node.assert_debug_log([message]):
+            node.loadwallet("old")
+        assert_equal(count_keys(unload("old")), 0)
+        assert not interrupted.exists()
+        assert_equal([path.read_bytes() for path in file.parent.glob("*.rewrite.*.bak")], [backup.read_bytes()])
+        assert_equal(read_records("old"), records)
+        with node.assert_debug_log(["Wallet file version"], unexpected_msgs=[message]):
+            node.loadwallet("old")
+        wallet = node.get_wallet_rpc("old")
+        assert_equal(wallet.getaddressinfo(q_address)["ismine"], True)
+        with WalletUnlock(wallet, "pass"):
+            assert_equal(wallet.dumpprivkey(address), private_key)
+        node.unloadwallet("old")
+
+    def run_test(self):
+        if not self.options.descriptors:
+            self.test_file_of_legacy_wallet()
+
+        passphrase = "WalletPassphrase"
+        passphrase2 = "SecondWalletPassphrase"
+
+        # Make sure the wallet isn't encrypted first
+        msg = "test message"
+        address = self.nodes[0].getnewaddress(address_type='legacy')
+        sig = self.nodes[0].signmessage(address, msg)
+        assert self.nodes[0].verifymessage(address, sig, msg)
+        assert_raises_rpc_error(-15, "Error: running with an unencrypted wallet, but walletpassphrase was called", self.nodes[0].walletpassphrase, 'ff', 1)
+        assert_raises_rpc_error(-15, "Error: running with an unencrypted wallet, but walletpassphrasechange was called.", self.nodes[0].walletpassphrasechange, 'ff', 'ff')
+
+        # Encrypt the wallet
+        assert_raises_rpc_error(-8, "passphrase cannot be empty", self.nodes[0].encryptwallet, '')
+        self.nodes[0].encryptwallet(passphrase)
+
+        # Test that the wallet is encrypted
+        assert_raises_rpc_error(-13, "Please enter the wallet passphrase with walletpassphrase first", self.nodes[0].signmessage, address, msg)
+        assert_raises_rpc_error(-15, "Error: running with an encrypted wallet, but encryptwallet was called.", self.nodes[0].encryptwallet, 'ff')
+        assert_raises_rpc_error(-8, "passphrase cannot be empty", self.nodes[0].walletpassphrase, '', 1)
+        assert_raises_rpc_error(-8, "passphrase cannot be empty", self.nodes[0].walletpassphrasechange, '', 'ff')
+
+        # Check that walletpassphrase works
+        self.nodes[0].walletpassphrase(passphrase, 2)
+        sig = self.nodes[0].signmessage(address, msg)
+        assert self.nodes[0].verifymessage(address, sig, msg)
+
+        # Check that the timeout is right
+        time.sleep(3)
+        assert_raises_rpc_error(-13, "Please enter the wallet passphrase with walletpassphrase first", self.nodes[0].signmessage, address, msg)
+
+        # Test wrong passphrase
+        assert_raises_rpc_error(-14, "wallet passphrase entered was incorrect", self.nodes[0].walletpassphrase, passphrase + "wrong", 10)
+
+        # Test walletlock
+        with WalletUnlock(self.nodes[0], passphrase):
+            sig = self.nodes[0].signmessage(address, msg)
+            assert self.nodes[0].verifymessage(address, sig, msg)
+        assert_raises_rpc_error(-13, "Please enter the wallet passphrase with walletpassphrase first", self.nodes[0].signmessage, address, msg)
+
+        # Test passphrase changes
+        self.nodes[0].walletpassphrasechange(passphrase, passphrase2)
+        assert_raises_rpc_error(-14, "wallet passphrase entered was incorrect", self.nodes[0].walletpassphrase, passphrase, 10)
+        with WalletUnlock(self.nodes[0], passphrase2):
+            sig = self.nodes[0].signmessage(address, msg)
+            assert self.nodes[0].verifymessage(address, sig, msg)
+
+        # Test timeout bounds
+        assert_raises_rpc_error(-8, "Timeout cannot be negative.", self.nodes[0].walletpassphrase, passphrase2, -10)
+
+        self.log.info('Check a timeout less than the limit')
+        MAX_VALUE = 100000000
+        now = int(time.time())
+        self.nodes[0].setmocktime(now)
+        expected_time = now + MAX_VALUE - 600
+        self.nodes[0].walletpassphrase(passphrase2, MAX_VALUE - 600)
+        actual_time = self.nodes[0].getwalletinfo()['unlocked_until']
+        assert_equal(actual_time, expected_time)
+
+        self.log.info('Check a timeout greater than the limit')
+        expected_time = now + MAX_VALUE
+        self.nodes[0].walletpassphrase(passphrase2, MAX_VALUE + 1000)
+        actual_time = self.nodes[0].getwalletinfo()['unlocked_until']
+        assert_equal(actual_time, expected_time)
+        self.nodes[0].walletlock()
+
+        # Test passphrase with null characters
+        passphrase_with_nulls = "Phrase\0With\0Nulls"
+        self.nodes[0].walletpassphrasechange(passphrase2, passphrase_with_nulls)
+        # walletpassphrasechange should not stop at null characters
+        assert_raises_rpc_error(-14, "wallet passphrase entered was incorrect", self.nodes[0].walletpassphrase, passphrase_with_nulls.partition("\0")[0], 10)
+        with WalletUnlock(self.nodes[0], passphrase_with_nulls):
+            sig = self.nodes[0].signmessage(address, msg)
+            assert self.nodes[0].verifymessage(address, sig, msg)
+
+        # Test staking-only unlock protections
+        self.log.info('Test staking-only unlock protections')
+        self.nodes[0].setmocktime(0)
+        self.generatetoaddress(self.nodes[0], COINBASE_MATURITY + 1, address)
+        dest = self.nodes[0].getnewaddress()
+
+        self.nodes[0].walletpassphrase(passphrase_with_nulls, 600, True)
+        assert_equal(self.nodes[0].getwalletinfo()['unlocked_staking_only'], True)
+
+        # Direct PSBT spend RPCs must not sign/broadcast while unlocked for staking only
+        assert_raises_rpc_error(-13, "Wallet is unlocked for staking only", self.nodes[0].send, {dest: 1})
+        assert_raises_rpc_error(-13, "Wallet is unlocked for staking only", self.nodes[0].sendall, [dest])
+
+        # Unsigned PSBT creation/filling (sign=false) must still work, while sign=true must fail
+        psbt = self.nodes[0].walletcreatefundedpsbt([], [{dest: 1}])['psbt']
+        assert_equal(self.nodes[0].walletprocesspsbt(psbt, False)['complete'], False)
+        assert_raises_rpc_error(-13, "Wallet is unlocked for staking only", self.nodes[0].walletprocesspsbt, psbt, True)
+        if self.options.descriptors:
+            assert_raises_rpc_error(-13, "Wallet is unlocked for staking only", self.nodes[0].listdescriptors, True)
+        else:
+            assert_raises_rpc_error(-13, "Wallet is unlocked for staking only", self.nodes[0].newkeypool)
+
+        # Concurrent wrong-passphrase smoke test: failed unlocks must leave staking-only mode intact
+        stop_event = threading.Event()
+        race_errors = []
+
+        def spam_wrong_passphrase():
+            rpc = get_rpc_proxy(self.nodes[0].url, 0, timeout=600, coveragedir=self.nodes[0].coverage_dir)
+            while not stop_event.is_set():
+                try:
+                    rpc.walletpassphrase("wrong", 60)
+                    race_errors.append("wrong passphrase unexpectedly succeeded")
+                except JSONRPCException as e:
+                    if e.error["code"] != -14:
+                        race_errors.append(f"unexpected error: {e}")
+
+        spammer = threading.Thread(target=spam_wrong_passphrase)
+        spammer.start()
+        try:
+            probe_rpc = get_rpc_proxy(self.nodes[0].url, 0, timeout=600, coveragedir=self.nodes[0].coverage_dir)
+            for _ in range(20):
+                assert_raises_rpc_error(-13, "Wallet is unlocked for staking only", probe_rpc.walletprocesspsbt, psbt, True)
+                if self.options.descriptors:
+                    assert_raises_rpc_error(-13, "Wallet is unlocked for staking only", probe_rpc.listdescriptors, True)
+        finally:
+            stop_event.set()
+            spammer.join()
+        assert_equal(race_errors, [])
+        assert_equal(self.nodes[0].getwalletinfo()['unlocked_staking_only'], True)
+
+        # Explicit JSON null for stakingonly must be treated as false (full unlock)
+        self.nodes[0].walletpassphrase(passphrase_with_nulls, 60, None)
+        assert_equal(self.nodes[0].getwalletinfo()['unlocked_staking_only'], False)
+
+        # Locking must not report stale unlocked_staking_only: true in getwalletinfo
+        self.nodes[0].walletpassphrase(passphrase_with_nulls, 60, True)
+        assert_equal(self.nodes[0].getwalletinfo()['unlocked_staking_only'], True)
+        self.nodes[0].walletlock()
+        assert_equal(self.nodes[0].getwalletinfo()['unlocked_staking_only'], False)
+
+        # newkeypool on a locked legacy wallet must fail without wiping the keypool
+        if not self.options.descriptors:
+            kp_before = self.nodes[0].getwalletinfo()['keypoolsize']
+            assert_raises_rpc_error(-13, "Please enter the wallet passphrase with walletpassphrase first", self.nodes[0].newkeypool)
+            assert_equal(self.nodes[0].getwalletinfo()['keypoolsize'], kp_before)
+
+
+if __name__ == '__main__':
+    WalletEncryptionTest(__file__).main()
