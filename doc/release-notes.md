@@ -106,6 +106,12 @@ stealth recipient per transaction.
   keeps the application C++ runtime static while using the Qt runtime DLLs, and
   the installer manifest/PE import checks verify the shipped DLL and executable
   imports.
+- Revision r2 stabilizes the status bar: the sync spinner and the progress bar
+  are redrawn only when their content changes, so the icons no longer flicker
+  during synchronization, and the staking icon updates in place. The progress
+  bar chunk keeps a visible contrast on the dark theme. `test_kotia-qt` checks
+  that the spinner advances with new blocks and stays still on repeated
+  updates.
 
 ### Send options
 
