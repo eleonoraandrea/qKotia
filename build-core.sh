@@ -30,7 +30,7 @@ fetch() (
     cd "$downloads"
     exec 9>".${name}.lock"
     flock 9
-    if ! printf '%s  %s\n' "$checksum" "$name" | sha256sum --status -c; then
+    if ! printf '%s  %s\n' "$checksum" "$name" | sha256sum --status -c >/dev/null 2>&1; then
         curl --fail --location --silent --show-error --retry 2 "$url" -o "$name.part"
         printf '%s  %s\n' "$checksum" "$name.part" | sha256sum -c >&2
         mv "$name.part" "$name"
