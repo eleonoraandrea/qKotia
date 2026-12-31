@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QStandardPaths>
+#include <QThread>
 #include <QTimer>
 
 #include <memory>
@@ -21,6 +22,11 @@
 NodeRpc::NodeRpc(QObject *parent) : QObject(parent)
 {
     process.setStandardOutputFile(QProcess::nullDevice());
+#ifdef Q_OS_ANDROID
+    connect(&process, &QProcess::started, this, [] {
+        QNativeInterface::QAndroidApplication::context().callMethod<void>("setNodeRunning", jboolean{true});
+    });
+#endif
     connect(&process, &QProcess::readyReadStandardError, this, [this] {
         startupErrors.append(process.readAllStandardError());
         if (startupErrors.size() > 4096) startupErrors = startupErrors.right(4096);
@@ -29,6 +35,9 @@ NodeRpc::NodeRpc(QObject *parent) : QObject(parent)
         if (error == QProcess::FailedToStart) emit failure(tr("Impossibile avviare il nodo: %1").arg(process.errorString()));
     });
     connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this](int, QProcess::ExitStatus) {
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::context().callMethod<void>("setNodeRunning", jboolean{false});
+#endif
         if (!stopping) {
             const auto details = QString::fromUtf8(startupErrors).trimmed();
             emit failure(details.isEmpty() ? tr("Il nodo si è chiuso. Riapri l’app per riprovare.") : details);
@@ -50,12 +59,14 @@ NodeRpc::~NodeRpc()
 void NodeRpc::start()
 {
     QString binary;
+    int dbCache = 96;
 #ifdef Q_OS_ANDROID
     const QJniObject context = QNativeInterface::QAndroidApplication::context();
     const auto info = context.callObjectMethod("getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
     binary = info.getObjectField<jstring>("nativeLibraryDir").toString() + "/libkotia_node.so";
     directory = context.callObjectMethod("getFilesDir", "()Ljava/io/File;")
                     .callObjectMethod("getAbsolutePath", "()Ljava/lang/String;").toString() + "/node";
+    dbCache = qBound(96, context.callMethod<jint>("nodeCacheMiB"), 512);
 #else
     // Useful only for development with the Android RPC transport enabled.
     binary = QCoreApplication::applicationDirPath() + "/kotiad";
@@ -70,10 +81,14 @@ void NodeRpc::start()
     QStringList flags{
         "-datadir=" + directory, "-rpcunix=" + socketPath, "-rpccookiefile=" + cookiePath,
         "-listen=0", "-listenonion=0", "-server=1", "-rest=0", "-printtoconsole=0",
-        "-maxconnections=8", "-dbcache=96", "-maxmempool=32", "-par=2", "-staking=1", "-txindex=0",
+        "-maxconnections=16", QString("-dbcache=%1").arg(dbCache), "-maxmempool=32",
+        QString("-par=%1").arg(qBound(2, QThread::idealThreadCount(), 4)), "-staking=1", "-txindex=0",
     };
 #ifdef QKOTIA_REGTEST
     flags << "-regtest" << "-testlowdifficulty" << "-connect=0";
+#else
+    // Try the published mainnet seed nodes directly without restricting normal peer discovery.
+    flags << "-addnode=node1.kotia.cash" << "-addnode=liteworlds.quest";
 #endif
     process.setWorkingDirectory(directory);
     process.start(binary, flags, QIODevice::ReadOnly);

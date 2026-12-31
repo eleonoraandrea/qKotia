@@ -272,12 +272,19 @@ public:
         stakeTimer.setSingleShot(true);
         connect(&stakeTimer, &QTimer::timeout, this, [this] { stopStaking(); });
         connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-            if (state == Qt::ApplicationActive && staking && QDateTime::currentDateTimeUtc() >= stakeUntil) stopStaking();
+            if (state != Qt::ApplicationActive) {
+                poller.stop();
+                return;
+            }
+            if (closing) return;
+            if (staking && QDateTime::currentDateTimeUtc() >= stakeUntil) stopStaking();
+            poller.start(2500);
+            refresh();
         });
         selectPage(0);
         QTimer::singleShot(0, this, [this] {
             node.start();
-            poller.start(2500);
+            if (qApp->applicationState() == Qt::ApplicationActive) poller.start(2500);
         });
     }
 
@@ -289,8 +296,17 @@ protected:
             sheet->cancelSheet();
             return;
         }
-        if (stack->currentIndex() > 1 && !closing) selectPage(1);
-        else stopNode();
+        if (closing) return;
+        if (stack->currentIndex() > 1) {
+            selectPage(1);
+            return;
+        }
+#ifdef Q_OS_ANDROID
+        const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        activity.callMethod<jboolean>("moveTaskToBack", jboolean{true});
+#else
+        stopNode();
+#endif
     }
 
 private:
@@ -301,7 +317,7 @@ private:
     QStackedWidget *stack;
     QWidget *nav;
     QList<QPushButton *> navButtons;
-    QWidget *welcome;
+    QWidget *walletSetup;
     QLabel *status;
     QLabel *notice;
     QProgressBar *progress;
@@ -337,20 +353,27 @@ private:
     void addWelcome()
     {
         QVBoxLayout *layout;
-        welcome = page(stack, layout);
+        page(stack, layout);
         layout->addWidget(text("Il tuo wallet Kotia", "title"));
         layout->addWidget(text("Nodo e chiavi sul telefono. Il nodo scarica e conserva l’intera blockchain: usa il Wi‑Fi e assicurati di avere diversi GB liberi."));
+        walletSetup = new QWidget;
+        auto *setup = new QVBoxLayout(walletSetup);
+        setup->setContentsMargins(0, 0, 0, 0);
         auto *create = action("Crea un wallet", true);
         auto *restore = action("Ripristina da 12 parole");
         auto *restoreFile = action("Importa un backup SQLite");
-        layout->addWidget(create);
-        layout->addWidget(restore);
-        layout->addWidget(restoreFile);
+        setup->addWidget(create);
+        setup->addWidget(restore);
+        setup->addWidget(restoreFile);
+        layout->addWidget(walletSetup);
         layout->addWidget(text("Usa le parole di qKotia 2.0.29. Le parole delle versioni precedenti non recuperano lo stesso wallet.", "muted"));
+        auto *quit = action("Chiudi wallet e nodo");
+        layout->addWidget(quit);
         layout->addStretch();
         connect(create, &QPushButton::clicked, this, [this] { setupWallet(false); });
         connect(restore, &QPushButton::clicked, this, [this] { setupWallet(true); });
         connect(restoreFile, &QPushButton::clicked, this, [this] { importBackup(); });
+        connect(quit, &QPushButton::clicked, this, [this] { stopNode(); });
     }
 
     void addOverview()
@@ -458,7 +481,7 @@ private:
 
     void updateControls()
     {
-        welcome->setEnabled(ready && !busy);
+        walletSetup->setEnabled(ready && !busy);
         nav->setVisible(loaded);
         nav->setEnabled(!busy && !closing);
         prepare->setEnabled(ready && loaded && synced && !busy);
@@ -498,7 +521,7 @@ private:
 
     void refresh()
     {
-        if (polling || busy || closing) return;
+        if (polling || busy || closing || qApp->applicationState() != Qt::ApplicationActive) return;
         polling = true;
         node.request("getblockchaininfo", QJsonArray{}, [this](QJsonValue value, const QString &error) {
             if (!error.isEmpty()) {

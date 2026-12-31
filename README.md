@@ -20,7 +20,8 @@ backup Android e non chiedono permessi di archiviazione.
 
 1. Installa l'APK e apri qKotia. Connettiti al Wi‑Fi per la prima
    sincronizzazione: il nodo conserva **l'intera blockchain**. qKotia 2.0.29
-   non supporta la potatura dei blocchi.
+   non supporta la potatura dei blocchi. Il nodo prova subito
+   `node1.kotia.cash` e `liteworlds.quest`, oltre a cercare altri peer P2P.
 2. Crea un wallet con passphrase, ripristina le 12 parole di un wallet
    compatibile oppure importa un backup SQLite. Salva le parole e il backup
    fuori dal telefono: disinstallare l'app o cancellarne i dati elimina
@@ -31,8 +32,12 @@ backup Android e non chiedono permessi di archiviazione.
 4. Da **Impost.** puoi esportare un backup, mostrare le parole, cifrare un
    wallet importato, oppure attivare lo staking per 15 minuti con la
    passphrase. Lo staking richiede un wallet cifrato, fondi idonei e il nodo
-   sincronizzato. Tieni aperta l'app durante la sessione: Android può
-   sospenderla o terminarla quando è in background.
+   sincronizzato.
+5. Con Home o Indietro dalla schermata principale, il nodo può continuare a
+   sincronizzare in background. La notifica del nodo riapre il wallet.
+   Usa **Chiudi wallet e nodo** per arrestarlo e salvare lo stato prima di uscire.
+   Android può comunque sospendere l'app, anche al raggiungimento del limite
+   di tempo per la sincronizzazione in background; riaprila per riprendere.
 
 Il backup supportato è il `wallet.dat` SQLite di qKotia 2.0.29, non un file
 Berkeley DB. Le parole di qKotia 2.0.27 non ricreano lo stesso wallet in
