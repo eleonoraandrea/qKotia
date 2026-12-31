@@ -107,12 +107,21 @@ stealth recipient per transaction.
   the installer manifest/PE import checks verify the shipped DLL and executable
   imports.
 
+### Send options
+
+The Send page has two always-visible choices: *From* selects the wallet address
+that funds the payment (including Q addresses with spendable coins), and *Fee
+rate* chooses automatic, minimum, normal, fast or a custom rate in sat/vB.
+The address book keeps showing every address type after using the message
+signing dialog.
+
 ### AutoMix / CJ
 
 The toolbar has the CJ button (also in *File* > *CJ — CoinJoin / AutoMix*) and
 the dialog lets you select the amount size per transaction among 0.001, 0.01,
-0.1, 1 and 10 KOT. The compatibility RPCs `setcoinjoinenabled`, `coinjoininfo`
-and `coinjoinmix` perform local transfers between fresh wallet addresses. The
+0.1, 1 and 10 KOT or type any custom maximum per transaction (at least 0.0002
+KOT). The compatibility RPCs `setcoinjoinenabled`, `coinjoininfo` and
+`coinjoinmix` perform local transfers between fresh wallet addresses. The
 transactions can be linked. There are no independent participants. Each round
 deducts fees. Inspect `last_status` and `transactions_created` before retrying
 a partial operation. Disabling AutoMix stops future transfers only.

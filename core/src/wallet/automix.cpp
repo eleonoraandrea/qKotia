@@ -9,7 +9,7 @@
 namespace wallet {
 namespace {
 auto Setting(const std::string& name) { return std::make_pair(std::string{"cjconfig"}, name); }
-constexpr CAmount MIN_OUTPUT{10000};
+constexpr CAmount MIN_OUTPUT{AutoMix::MIN_OUTPUT};
 struct Chunk {
     CAmount amount;
     std::vector<COutPoint> outputs;
@@ -45,8 +45,8 @@ AutoMix AutoMix::Run(CWallet& wallet, CAmount cap, int count, CAmount amount)
     {
         LOCK(wallet.cs_wallet);
         if (running || !enabled) throw std::runtime_error("AutoMix already running or disabled");
-        if (count < 1 || count > 100 || std::find(CAPS.begin(), CAPS.end(), cap) == CAPS.end())
-            throw std::runtime_error("Invalid AutoMix rounds or denomination");
+        if (count < 1 || count > 100 || cap < 2 * MIN_OUTPUT)
+            throw std::runtime_error("Invalid AutoMix rounds or maximum per transaction");
         CCoinControl confirmed;
         confirmed.m_min_depth = 1;
         const auto available = AvailableCoins(wallet, &confirmed).GetTotalAmount();

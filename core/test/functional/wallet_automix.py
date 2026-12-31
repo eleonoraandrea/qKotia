@@ -45,6 +45,15 @@ class WalletAutoMixTest(BitcoinTestFramework):
         self.generate(node, 1)
         assert_equal(wallet.getbalance(), 2 - result["total_fees"])
         assert_equal(wallet.setcoinjoinenabled(False), {"enabled": False})
+        # A custom maximum per transaction (not only the preset values) is accepted.
+        assert_equal(wallet.setcoinjoinenabled(True), {"enabled": True})
+        assert_raises_rpc_error(-4, "maximum per transaction", wallet.coinjoinmix, Decimal("0.0001"), 1, Decimal("0.5"))
+        result = wallet.coinjoinmix(Decimal("0.25"), 1, Decimal("0.5"))
+        assert_equal(result["transactions_created"], 2)
+        assert_equal(result["rounds_completed"], 1)
+        assert_equal(result["last_status"], "Complete")
+        assert result["total_fees"] > 0
+        assert_equal(wallet.setcoinjoinenabled(False), {"enabled": False})
 
 
 if __name__ == "__main__":

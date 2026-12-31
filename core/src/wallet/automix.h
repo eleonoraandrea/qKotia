@@ -10,6 +10,7 @@ namespace wallet {
 class CWallet;
 // Access under the owning wallet's cs_wallet. Never shared between wallets.
 struct AutoMix {
+    static constexpr CAmount MIN_OUTPUT{10000};
     static constexpr std::array<CAmount, 5> CAPS{COIN / 1000, COIN / 100, COIN / 10, COIN, 10 * COIN};
     bool enabled{false};
     bool running{false};

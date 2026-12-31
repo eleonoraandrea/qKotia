@@ -86,7 +86,7 @@ RPCHelpMan coinjoinmix()
 {
     return RPCHelpMan{"coinjoinmix", "Local AutoMix splits funds between fresh wallet addresses. "
         "It incurs fees and provides no multi-party anonymity. Check last_status for partial completion.",
-        {{"denomination", RPCArg::Type::AMOUNT, RPCArg::Optional::NO, "Cap in KOT: 0.001, 0.01, 0.1, 1 or 10"},
+        {{"denomination", RPCArg::Type::AMOUNT, RPCArg::Optional::NO, "Maximum amount per transaction in KOT (any value of at least 0.0002, for example 0.001, 0.01, 0.1, 1, 10 or 0.25)"},
          {"rounds", RPCArg::Type::NUM, RPCArg::DefaultHint{"wallet setting"}, "1 to 100"},
          {"amount", RPCArg::Type::AMOUNT, RPCArg::DefaultHint{"all confirmed funds"}, "Amount including fees"}},
         MixResult(), RPCExamples{HelpExampleCli("coinjoinmix", "1 2 0.5")},

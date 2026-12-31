@@ -50,6 +50,7 @@
 #include <QTextEdit>
 #include <QListView>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 
 using wallet::AddWallet;
 using wallet::CWallet;
@@ -286,6 +287,33 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
     walletModel.pollBalanceChanged();
     // Check balance in send dialog
     CompareBalance(walletModel, walletModel.wallet().getBalance(), sendCoinsDialog.findChild<QLabel*>("labelBalance"));
+
+    // Check that the source address and fee can be chosen from the send dialog.
+    {
+        QComboBox* source_combo = sendCoinsDialog.findChild<QComboBox*>("sourceAddressCombo");
+        QVERIFY(source_combo);
+        QVERIFY(source_combo->count() > 1);
+        source_combo->setCurrentIndex(1);
+        QVERIFY(sendCoinsDialog.getCoinControl()->HasSelected());
+        const auto selected = sendCoinsDialog.getCoinControl()->ListSelected();
+        QVERIFY(!selected.empty());
+        QComboBox* fee_combo = sendCoinsDialog.findChild<QComboBox*>("feeModeCombo");
+        QDoubleSpinBox* fee_spin = sendCoinsDialog.findChild<QDoubleSpinBox*>("feeRateSpin");
+        QVERIFY(fee_combo);
+        QVERIFY(fee_spin);
+        const int custom_index{fee_combo->findData(4)};
+        QVERIFY(custom_index >= 0);
+        fee_combo->setCurrentIndex(custom_index);
+        QVERIFY(fee_spin->isEnabled());
+        fee_spin->setValue(25.0);
+        QVERIFY(sendCoinsDialog.getCoinControl()->m_feerate.has_value());
+        QCOMPARE(sendCoinsDialog.getCoinControl()->m_feerate->GetFeePerK(), CAmount{25000});
+        fee_combo->setCurrentIndex(fee_combo->findData(0));
+        QVERIFY(!sendCoinsDialog.getCoinControl()->m_feerate.has_value());
+        QVERIFY(!fee_spin->isEnabled());
+        source_combo->setCurrentIndex(0);
+        QVERIFY(!sendCoinsDialog.getCoinControl()->HasSelected());
+    }
 
     // Check 'UseAvailableBalance' functionality
     VerifyUseAvailableBalance(sendCoinsDialog, walletModel);

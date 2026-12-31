@@ -22,24 +22,45 @@
 #include <key_io.h>
 #include <node/interface_ui.h>
 #include <node/types.h>
+#include <policy/feerate.h>
 #include <policy/fees.h>
 #include <txmempool.h>
+#include <util/time.h>
 #include <validation.h>
 #include <wallet/coincontrol.h>
 #include <wallet/wallet.h>
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <memory>
+#include <set>
 
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFontMetrics>
+#include <QFrame>
+#include <QGridLayout>
+#include <QLabel>
 #include <QScrollBar>
 #include <QSettings>
+#include <QShowEvent>
+#include <QSignalBlocker>
 #include <QTextDocument>
 
 using common::PSBTError;
 using wallet::CCoinControl;
+
+namespace {
+enum FeeMode {
+    FEE_AUTO = 0,
+    FEE_MIN = 1,
+    FEE_NORMAL = 2,
+    FEE_FAST = 3,
+    FEE_CUSTOM = 4,
+};
+} // namespace
 
 SendCoinsDialog::SendCoinsDialog(const PlatformStyle *_platformStyle, QWidget *parent) :
     QDialog(parent, GUIUtil::dialog_flags),
@@ -58,6 +79,57 @@ SendCoinsDialog::SendCoinsDialog(const PlatformStyle *_platformStyle, QWidget *p
         ui->clearButton->setIcon(_platformStyle->SingleColorIcon(":/icons/remove"));
         ui->sendButton->setIcon(_platformStyle->ActionIcon(":/icons/send"));
     }
+
+    // Always visible options: the address that funds the payment and its fee.
+    auto* optionsFrame = new QFrame(this);
+    optionsFrame->setObjectName("frameSendOptions");
+    optionsFrame->setProperty("walletPanel", true);
+    auto* optionsLayout = new QGridLayout(optionsFrame);
+    optionsLayout->setContentsMargins(18, 12, 18, 12);
+    optionsLayout->setHorizontalSpacing(12);
+    optionsLayout->setVerticalSpacing(10);
+
+    auto* sourceLabel = new QLabel(tr("&From:"), optionsFrame);
+    sourceAddressCombo = new QComboBox(optionsFrame);
+    sourceAddressCombo->setObjectName("sourceAddressCombo");
+    sourceAddressCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    sourceAddressCombo->setMinimumContentsLength(34);
+    sourceAddressCombo->setAccessibleName(tr("Source address"));
+    sourceAddressCombo->setToolTip(tr("Choose which address of this wallet pays for the transaction."));
+    sourceLabel->setBuddy(sourceAddressCombo);
+
+    auto* feeLabel = new QLabel(tr("Fee &rate:"), optionsFrame);
+    feeModeCombo = new QComboBox(optionsFrame);
+    feeModeCombo->setObjectName("feeModeCombo");
+    feeModeCombo->setMinimumWidth(230);
+    feeModeCombo->setAccessibleName(tr("Fee rate"));
+    feeModeCombo->setToolTip(tr("Choose the fee rate for this transaction."));
+    feeLabel->setBuddy(feeModeCombo);
+    feeRateSpin = new QDoubleSpinBox(optionsFrame);
+    feeRateSpin->setObjectName("feeRateSpin");
+    feeRateSpin->setDecimals(2);
+    feeRateSpin->setSingleStep(1.0);
+    feeRateSpin->setRange(1.0, 100000.0);
+    feeRateSpin->setSuffix(tr(" sat/vB"));
+    feeRateSpin->setEnabled(false);
+    feeRateSpin->setKeyboardTracking(false);
+    feeRateSpin->setToolTip(tr("Custom fee rate in satoshis per virtual byte. The minimum accepted by the network is enforced."));
+
+    optionsLayout->addWidget(sourceLabel, 0, 0);
+    optionsLayout->addWidget(sourceAddressCombo, 0, 1, 1, 3);
+    optionsLayout->addWidget(feeLabel, 1, 0);
+    optionsLayout->addWidget(feeModeCombo, 1, 1);
+    optionsLayout->addWidget(feeRateSpin, 1, 2);
+    optionsLayout->setColumnStretch(3, 1);
+    ui->verticalLayout->insertWidget(2, optionsFrame);
+
+    connect(sourceAddressCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SendCoinsDialog::sourceAddressChanged);
+    connect(feeModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SendCoinsDialog::feeModeChanged);
+    connect(feeRateSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double) {
+        if (updatingFee || !feeModeCombo || feeModeCombo->currentData().toInt() != FEE_CUSTOM) return;
+        applyFeeSelection();
+        coinControlUpdateLabels();
+    });
 
     GUIUtil::setupAddressWidget(ui->lineEditCoinControlChange, this);
 
@@ -126,6 +198,8 @@ void SendCoinsDialog::setModel(WalletModel *_model)
         connect(_model->getOptionsModel(), &OptionsModel::displayUnitChanged, this, &SendCoinsDialog::coinControlUpdateLabels);
         connect(_model->getOptionsModel(), &OptionsModel::coinControlFeaturesChanged, this, &SendCoinsDialog::coinControlFeatureChanged);
         ui->frameCoinControl->setVisible(_model->getOptionsModel()->getCoinControlFeatures());
+        updateSourceAddresses();
+        updateFeeOptions();
         coinControlUpdateLabels();
 
         if (model->wallet().hasExternalSigner()) {
@@ -193,6 +267,7 @@ bool SendCoinsDialog::PrepareSendText(QString& question_string, QString& informa
     m_current_transaction = std::make_unique<WalletModelTransaction>(recipients);
     WalletModel::SendCoinsReturn prepareStatus;
 
+    applyFeeSelection();
     updateCoinControlState();
 
     CCoinControl coin_control = *m_coin_control;
@@ -465,8 +540,20 @@ void SendCoinsDialog::clear()
 
     // Clear coin control settings
     m_coin_control->UnSelectAll();
+    m_coin_control->m_feerate.reset();
+    m_coin_control->fOverrideFeeRate = false;
     ui->checkBoxCoinControlChange->setChecked(false);
     ui->lineEditCoinControlChange->clear();
+    if (sourceAddressCombo) {
+        QSignalBlocker block(sourceAddressCombo);
+        sourceAddressCombo->setCurrentIndex(0);
+    }
+    if (feeModeCombo) {
+        QSignalBlocker block(feeModeCombo);
+        const int autoIndex = feeModeCombo->findData(FEE_AUTO);
+        if (autoIndex >= 0) feeModeCombo->setCurrentIndex(autoIndex);
+    }
+    if (feeRateSpin) feeRateSpin->setEnabled(false);
     coinControlUpdateLabels();
 
     // Remove entries until only one left
@@ -616,6 +703,16 @@ void SendCoinsDialog::setBalance(const interfaces::WalletBalances& balances)
             ui->labelBalanceName->setText(tr("Watch-only balance:"));
         }
         ui->labelBalance->setText(BitcoinUnits::formatWithUnit(model->getOptionsModel()->getDisplayUnit(), balance));
+        if (isVisible()) updateSourceAddresses();
+    }
+}
+
+void SendCoinsDialog::showEvent(QShowEvent* event)
+{
+    QDialog::showEvent(event);
+    if (model && model->getOptionsModel()) {
+        updateSourceAddresses();
+        updateFeeOptions();
     }
 }
 
@@ -750,7 +847,10 @@ void SendCoinsDialog::coinControlFeatureChanged(bool checked)
 void SendCoinsDialog::coinControlButtonClicked()
 {
     auto dlg = new CoinControlDialog(*m_coin_control, model, platformStyle);
-    connect(dlg, &QDialog::finished, this, &SendCoinsDialog::coinControlUpdateLabels);
+    connect(dlg, &QDialog::finished, this, [this] {
+        syncSourceSelection();
+        coinControlUpdateLabels();
+    });
     GUIUtil::ShowModalDialogAsynchronously(dlg);
 }
 
@@ -863,6 +963,166 @@ void SendCoinsDialog::coinControlUpdateLabels()
         ui->widgetCoinControl->hide();
         ui->labelCoinControlInsuffFunds->hide();
     }
+}
+
+void SendCoinsDialog::updateSourceAddresses()
+{
+    if (!sourceAddressCombo) return;
+    const QString previous = sourceAddressCombo->currentData().toString();
+    const bool hadPrevious = !previous.isEmpty();
+    {
+        QSignalBlocker block(sourceAddressCombo);
+        sourceAddressCombo->clear();
+        sourceAddressCombo->addItem(tr("Any address (automatic)"), QString());
+        if (model && model->getOptionsModel() && model->getAddressTableModel()) {
+            const BitcoinUnit unit = model->getOptionsModel()->getDisplayUnit();
+            for (const auto& [dest, coins] : model->wallet().listCoins()) {
+                CAmount total{0};
+                for (const auto& [outpoint, out] : coins) {
+                    if (out.is_spent || out.depth_in_main_chain < 0) continue;
+                    if (model->wallet().isLockedCoin(outpoint)) continue;
+                    total += out.txout.nValue;
+                }
+                if (total <= 0) continue;
+                const QString address = QString::fromStdString(EncodeDestination(dest));
+                QString label = model->getAddressTableModel()->labelForAddress(address);
+                if (label.isEmpty()) label = tr("(no label)");
+                const QString display = QString("%1 — %2 — %3").arg(label, address, BitcoinUnits::formatWithUnit(unit, total));
+                const int index = sourceAddressCombo->count();
+                sourceAddressCombo->addItem(display, address);
+                sourceAddressCombo->setItemData(index, display, Qt::ToolTipRole);
+            }
+        }
+        int index = 0;
+        if (hadPrevious) {
+            const int found = sourceAddressCombo->findData(previous);
+            if (found >= 0) index = found;
+        }
+        sourceAddressCombo->setCurrentIndex(index);
+    }
+    if (hadPrevious) {
+        // Funds or labels of the selected source may have changed.
+        selectSourceCoins(previous);
+    }
+    coinControlUpdateLabels();
+}
+
+void SendCoinsDialog::updateFeeOptions()
+{
+    if (!feeModeCombo || !feeRateSpin) return;
+    updatingFee = true;
+    const int previousMode = feeModeCombo->count() ? feeModeCombo->currentData().toInt() : FEE_AUTO;
+    double minimum_rate = 10.0;
+    if (model && model->getOptionsModel()) {
+        const CAmount min_per_kvb = model->wallet().getMinimumFee(1000, CCoinControl{}, GetAdjustedTimeSeconds());
+        minimum_rate = std::max(1.0, std::ceil(static_cast<double>(min_per_kvb) / 1000.0));
+    }
+    {
+        QSignalBlocker block(feeModeCombo);
+        feeModeCombo->clear();
+        auto add_mode = [&](const QString& text, int mode, double rate) {
+            const int index = feeModeCombo->count();
+            feeModeCombo->addItem(text, mode);
+            feeModeCombo->setItemData(index, rate, Qt::UserRole + 1);
+        };
+        add_mode(tr("Automatic (wallet default)"), FEE_AUTO, 0.0);
+        add_mode(tr("Minimum (%1 sat/vB)").arg(minimum_rate, 0, 'g', 10), FEE_MIN, minimum_rate);
+        add_mode(tr("Normal (%1 sat/vB)").arg(minimum_rate * 2, 0, 'g', 10), FEE_NORMAL, minimum_rate * 2);
+        add_mode(tr("Fast (%1 sat/vB)").arg(minimum_rate * 5, 0, 'g', 10), FEE_FAST, minimum_rate * 5);
+        add_mode(tr("Custom…"), FEE_CUSTOM, 0.0);
+        const int found = feeModeCombo->findData(previousMode);
+        feeModeCombo->setCurrentIndex(found >= 0 ? found : 0);
+    }
+    feeRateSpin->setMinimum(minimum_rate);
+    if (feeRateSpin->value() < minimum_rate) feeRateSpin->setValue(minimum_rate * 2);
+    updatingFee = false;
+    feeModeChanged(feeModeCombo->currentIndex());
+}
+
+void SendCoinsDialog::selectSourceCoins(const QString& address)
+{
+    if (!m_coin_control) return;
+    m_coin_control->UnSelectAll();
+    if (address.isEmpty() || !model) return;
+    const CTxDestination wanted = DecodeDestination(address.toStdString());
+    if (!IsValidDestination(wanted)) return;
+    for (const auto& [dest, coins] : model->wallet().listCoins()) {
+        if (!(dest == wanted)) continue;
+        for (const auto& [outpoint, out] : coins) {
+            if (out.is_spent || out.depth_in_main_chain < 0) continue;
+            if (model->wallet().isLockedCoin(outpoint)) continue;
+            m_coin_control->Select(outpoint);
+        }
+        break;
+    }
+}
+
+void SendCoinsDialog::applyFeeSelection()
+{
+    if (!m_coin_control || !feeModeCombo) return;
+    const int index = feeModeCombo->currentIndex();
+    if (index < 0) return;
+    const int mode = feeModeCombo->itemData(index).toInt();
+    if (mode == FEE_AUTO) {
+        m_coin_control->m_feerate.reset();
+        m_coin_control->fOverrideFeeRate = false;
+        return;
+    }
+    double rate = mode == FEE_CUSTOM ? (feeRateSpin ? feeRateSpin->value() : 0.0)
+                                     : feeModeCombo->itemData(index, Qt::UserRole + 1).toDouble();
+    if (rate <= 0.0) {
+        m_coin_control->m_feerate.reset();
+        m_coin_control->fOverrideFeeRate = false;
+        return;
+    }
+    m_coin_control->m_feerate = CFeeRate(static_cast<CAmount>(std::llround(rate * 1000.0)));
+    m_coin_control->fOverrideFeeRate = false;
+}
+
+void SendCoinsDialog::syncSourceSelection()
+{
+    if (!sourceAddressCombo || !m_coin_control || !model) return;
+    QSignalBlocker block(sourceAddressCombo);
+    if (!m_coin_control->HasSelected()) {
+        sourceAddressCombo->setCurrentIndex(0);
+        return;
+    }
+    const auto selected = m_coin_control->ListSelected();
+    const std::set<COutPoint> selected_set(selected.begin(), selected.end());
+    for (const auto& [dest, coins] : model->wallet().listCoins()) {
+        std::set<COutPoint> available;
+        for (const auto& [outpoint, out] : coins) {
+            if (out.is_spent || out.depth_in_main_chain < 0) continue;
+            if (model->wallet().isLockedCoin(outpoint)) continue;
+            available.insert(outpoint);
+        }
+        if (available == selected_set) {
+            const QString address = QString::fromStdString(EncodeDestination(dest));
+            const int index = sourceAddressCombo->findData(address);
+            if (index >= 0) {
+                sourceAddressCombo->setCurrentIndex(index);
+                return;
+            }
+        }
+    }
+    sourceAddressCombo->setCurrentIndex(0);
+}
+
+void SendCoinsDialog::sourceAddressChanged(int index)
+{
+    if (!sourceAddressCombo || !m_coin_control) return;
+    const QString address = index >= 0 ? sourceAddressCombo->itemData(index).toString() : QString();
+    selectSourceCoins(address);
+    coinControlUpdateLabels();
+}
+
+void SendCoinsDialog::feeModeChanged(int index)
+{
+    if (updatingFee || !feeModeCombo) return;
+    const bool custom = index >= 0 && feeModeCombo->itemData(index).toInt() == FEE_CUSTOM;
+    if (feeRateSpin) feeRateSpin->setEnabled(custom);
+    applyFeeSelection();
+    coinControlUpdateLabels();
 }
 
 SendConfirmationDialog::SendConfirmationDialog(const QString& title, const QString& text, const QString& informative_text, const QString& detailed_text, int _secDelay, bool enable_send, bool always_show_unsigned, QWidget* parent)

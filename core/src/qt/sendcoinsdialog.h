@@ -26,6 +26,9 @@ namespace Ui {
 }
 
 QT_BEGIN_NAMESPACE
+class QComboBox;
+class QDoubleSpinBox;
+class QShowEvent;
 class QUrl;
 QT_END_NAMESPACE
 
@@ -63,6 +66,9 @@ public Q_SLOTS:
 Q_SIGNALS:
     void coinsSent(const uint256& txid);
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private:
     Ui::SendCoinsDialog *ui;
     ClientModel* clientModel{nullptr};
@@ -71,6 +77,21 @@ private:
     std::unique_ptr<WalletModelTransaction> m_current_transaction;
     bool fNewRecipientAllowed{true};
     const PlatformStyle *platformStyle;
+    QComboBox* sourceAddressCombo{nullptr};
+    QComboBox* feeModeCombo{nullptr};
+    QDoubleSpinBox* feeRateSpin{nullptr};
+    bool updatingFee{false};
+
+    //! Fill the list of wallet addresses that can fund a payment
+    void updateSourceAddresses();
+    //! Fill the fee presets from the node minimum
+    void updateFeeOptions();
+    //! Select all spendable coins of the chosen source address
+    void selectSourceCoins(const QString& address);
+    //! Copy the fee choice into coin control
+    void applyFeeSelection();
+    //! Keep the source list in step with a manual coin control selection
+    void syncSourceSelection();
 
     // Copy PSBT to clipboard and offer to save it.
     void presentPSBT(PartiallySignedTransaction& psbt);
@@ -107,6 +128,8 @@ private Q_SLOTS:
     void coinControlClipboardAfterFee();
     void coinControlClipboardBytes();
     void coinControlClipboardChange();
+    void sourceAddressChanged(int index);
+    void feeModeChanged(int index);
 
 Q_SIGNALS:
     // Fired when a message should be reported to the user

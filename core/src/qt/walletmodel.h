@@ -167,8 +167,6 @@ public:
     //! Whether the user wants the wallet of this name to stake
     static bool isStakingWanted(const QString& wallet_name);
 
-    void refresh(bool pk_hash_only = false);
-
     uint256 getLastBlockProcessed() const;
 
     // Retrieve the cached wallet balance
